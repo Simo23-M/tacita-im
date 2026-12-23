@@ -12,6 +12,12 @@ There are no dates. A phase ends when its exit criterion is met.
 | **5. Launch** | Web, external audit, reproducible builds, GDPR work | Serious audit findings are fixed |
 | **6. Later** | Bluetooth mesh, third-party relays, advertising section, calls | Each has its own design |
 
+## Current status
+
+- **Phase 0:** done except for the spike on iOS, which needs a Mac.
+- **Phase 1:** started. First the [core](../core/README.md) in memory, then storage
+  on disk, the relay, the command-line client and the Android app.
+
 Until the audit is complete, Tacita is experimental and must say so in the app.
 
 ## Later features: constraints agreed now

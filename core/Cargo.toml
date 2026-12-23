@@ -1,0 +1,17 @@
+[package]
+name = "tacita-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+getrandom = "0.4"
+openmls = "0.10.0"
+openmls_basic_credential = "0.7.0"
+openmls_rust_crypto = "0.7.0"
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

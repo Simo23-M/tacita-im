@@ -1,6 +1,6 @@
 # Architecture
 
-Status: draft. Nothing here is implemented yet.
+Status: draft. Only the skeleton of the [core](../core/README.md) exists so far.
 
 ```mermaid
 flowchart LR
