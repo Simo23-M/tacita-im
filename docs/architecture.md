@@ -9,8 +9,8 @@ flowchart LR
     core --> db[(Encrypted database)]
   end
   core -->|encrypted envelopes| delivery[Delivery service]
-  core -->|encrypted blobs| blobs[Attachment store]
-  core -.->|opt-in| directory[Directory]
+  delivery -->|encrypted blobs| blobs[Attachment store]
+  delivery -.->|opt-in lookups| directory[Directory]
   delivery -.->|content-free wake-up| push[APNs / FCM]
 ```
 
@@ -38,6 +38,30 @@ A queue address always includes its relay, for example
 still treat the host as data, so third-party relays can be opened later without
 a protocol change.
 
+## IP addresses and forwarding
+
+A device connects only to its own relay, and its IP address goes no further. To
+reach a queue on another relay, the message is forwarded:
+
+```mermaid
+flowchart LR
+  a[Sender device] -->|sees sender IP| r1[Sender's relay]
+  r1 -->|sees only the first relay| r2[Recipient's relay]
+  r2 --> b[Recipient device]
+```
+
+The destination queue is encrypted for the recipient's relay, so the sender's
+relay knows which relay a message goes to, but not which queue. Neither side sees
+both ends unless the two relays cooperate or are the same.
+
+At launch there is one relay, so it sees both the sender's IP address and the
+queue. The protocol includes forwarding from the start, and tests cover it with
+two relays. See [ADR 0007](adr/0007-ip-addresses.md).
+
+The same rule applies to attachments: a device fetches them through its own relay,
+never directly from a host chosen by a contact. The directory is also reached
+through the relay.
+
 ## Conversations and devices
 
 Each *device* is an MLS member; an account is a set of devices. A 1:1 chat is a
@@ -59,8 +83,9 @@ separate ADR before groups or multi-device are built.
 
 1. The core encrypts the message with MLS and pads it.
 2. It writes the envelope to a local outbox, so a crash or lost connection loses nothing.
-3. It sends the envelope to the queues of the recipient devices.
-4. The relay stores it and, if needed, sends a content-free push.
+3. It sends the envelope to its own relay, addressed to the queues of the recipient
+   devices. If a queue is on another relay, the first relay forwards it.
+4. The recipient's relay stores it and, if needed, sends a content-free push.
 5. The recipient fetches, decrypts, stores, and only then confirms.
 6. The relay deletes the envelope.
 

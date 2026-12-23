@@ -19,6 +19,12 @@ Until the audit is complete, Tacita is experimental and must say so in the app.
 **Bluetooth mesh.** Android first. iOS restricts Bluetooth in the background, so
 there it can only be relied on with the app open.
 
+**Third-party relays.** Forwarding between relays must be mandatory first, so a
+contact running a relay cannot learn anyone's IP address
+([ADR 0007](adr/0007-ip-addresses.md)).
+
+**Calls.** Always through a server, because direct calls reveal IP addresses.
+
 **Advertising.** A separate section, off by default. People choose their own
 categories, which stay on the device. The app downloads the whole catalogue and
 filters it locally. No impression or click tracking; advertisers pay a flat fee

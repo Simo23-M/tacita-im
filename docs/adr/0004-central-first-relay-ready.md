@@ -23,3 +23,6 @@ and keep delivery separate from the directory, so third-party relays can follow.
 - At launch there is a single point of trust, cost and blocking.
 - Clients must never hard-code the relay host. Tests should run with two relays
   from phase 1, even though only one is public.
+- Third-party relays cannot open until messages are forwarded between relays, so
+  that a contact's relay never sees the sender's IP address. See
+  [ADR 0007](0007-ip-addresses.md).

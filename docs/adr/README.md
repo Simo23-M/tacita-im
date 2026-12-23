@@ -10,4 +10,5 @@ add a new record that supersedes the old one.
 | [0003](0003-flutter-ui.md) | Flutter for the UI | Accepted, pending spike |
 | [0004](0004-central-first-relay-ready.md) | Central service first, relay-ready | Accepted |
 | [0005](0005-identity-and-discovery.md) | Keys as identity, optional discovery | Accepted |
-| [0006](0006-license.md) | AGPL-3.0 with app store permission | Accepted, wording needs legal review |
+| [0006](0006-license.md) | AGPL-3.0 with app store permission | Accepted, app store wording needs legal review |
+| [0007](0007-ip-addresses.md) | Never share device IP addresses | Accepted |
