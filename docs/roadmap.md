@@ -1,0 +1,25 @@
+# Roadmap
+
+There are no dates. A phase ends when its exit criterion is met.
+
+| Phase | Contents | Exit criterion |
+|---|---|---|
+| **0. Foundations** | Threat model, decisions, license, Flutter-Rust spike | OpenMLS runs behind Flutter on Android, iOS and web |
+| **1. Does it stand up?** | Core, server, 1:1 chat by QR code: command line first, then Android | Two phones exchange messages after both have been offline |
+| **2. Daily use** | iOS, desktop, notifications, multi-device, backup and recovery | Used daily by a few testers |
+| **3. Core features** | Groups, photos, files, voice notes | Stable closed beta |
+| **4. Finding people** | Usernames, optional phone number, anti-spam | Bulk lookups are blocked |
+| **5. Launch** | Web, external audit, reproducible builds, GDPR work | Serious audit findings are fixed |
+| **6. Later** | Bluetooth mesh, third-party relays, advertising section, calls | Each has its own design |
+
+Until the audit is complete, Tacita is experimental and must say so in the app.
+
+## Later features: constraints agreed now
+
+**Bluetooth mesh.** Android first. iOS restricts Bluetooth in the background, so
+there it can only be relied on with the app open.
+
+**Advertising.** A separate section, off by default. People choose their own
+categories, which stay on the device. The app downloads the whole catalogue and
+filters it locally. No impression or click tracking; advertisers pay a flat fee
+per period.

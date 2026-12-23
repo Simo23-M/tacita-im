@@ -1,0 +1,13 @@
+# Decision records
+
+Each record states one decision, its reasons and its costs. To change a decision,
+add a new record that supersedes the old one.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-mls-openmls.md) | MLS through OpenMLS | Accepted |
+| [0002](0002-rust-core-and-server.md) | Rust for core and server | Accepted |
+| [0003](0003-flutter-ui.md) | Flutter for the UI | Accepted, pending spike |
+| [0004](0004-central-first-relay-ready.md) | Central service first, relay-ready | Accepted |
+| [0005](0005-identity-and-discovery.md) | Keys as identity, optional discovery | Accepted |
+| [0006](0006-license.md) | AGPL-3.0 with app store permission | Accepted, wording needs legal review |
