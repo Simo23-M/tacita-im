@@ -1,0 +1,110 @@
+# Threat model
+
+Status: draft. This describes the intended design, not something already built.
+
+## What we protect
+
+| Asset | Goal |
+|---|---|
+| Message and attachment contents | Readable only on the devices of the participants |
+| Who talks to whom | The delivery service is never told; see the limits below |
+| Group names and member lists | Not stored in readable form by the server |
+| Contacts and address book | Never uploaded without an explicit choice |
+| Advertising interests | Never leave the device |
+| Keys and local history | Encrypted at rest on the device |
+
+## IP address commitment
+
+**Tacita never shares a device's IP address with contacts, group members, the
+directory or other relays.** Only the relay a device connects to sees it, because
+no direct connection can work otherwise. That relay uses it to carry the
+connection and limit abuse, and does not record it beyond what requirement 5
+allows. See [ADR 0007](adr/0007-ip-addresses.md).
+
+This covers what Tacita's software and service do. It cannot bind a relay run by
+someone else, or the networks a connection crosses.
+
+## Adversaries in scope
+
+**The server operator, or whoever breaks into or seizes the server.** Assumed to
+be malicious. They may read everything stored, log everything in transit, and
+drop, delay, reorder or replay messages. They must not read contents, forge
+messages, or silently add a device to a conversation.
+
+**A network observer.** Sees that a device connects to Tacita, when, and how much
+data it exchanges. Must not learn contents or queue addresses.
+
+**A malicious contact or group member.** Can leak whatever they receive. Must not
+impersonate others, crash the app with crafted input, read messages sent before
+they joined or after they were removed, or learn another person's IP address,
+even by running their own relay.
+
+**A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
+scale, or write to people who never agreed to be contacted.
+
+**A thief with a locked device.** Must not read local history without unlocking it.
+
+**A temporary compromise of device keys.** Past messages already deleted from the
+device stay protected (forward secrecy). Security recovers once the device
+updates its keys and the attacker is gone (post-compromise security).
+
+## Out of scope
+
+- **A global adversary** correlating traffic across the network.
+- **Hiding a device's IP address from its own relay.** People who need that can
+  use a VPN, or Tor through the app's SOCKS5 proxy setting.
+- **An unlocked or malware-infected device.**
+- **Recipients** who screenshot, copy or forward.
+- **Legal or physical coercion** to unlock a device.
+- **Availability:** a hostile server can refuse to deliver. It cannot do so
+  without the missing messages eventually being noticeable.
+
+## What the server still learns
+
+These limits must be stated plainly to users.
+
+| Who | What they can observe |
+|---|---|
+| Your relay | Your IP address, connection times, activity of the queues you read, padded message sizes |
+| A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
+| Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
+| Directory (opt-in) | Which phone numbers and usernames are registered |
+| SMS provider (opt-in) | Phone numbers being verified |
+| Apple and Google | Which devices receive Tacita pushes, and when |
+| App stores | Who installed the app |
+
+Queue addresses are random and not tied to an account. That removes the *record*
+of who talks to whom; it does not make correlation impossible.
+
+## Platform caveats
+
+- **Web:** whoever serves the page can change the code on any visit, so the web
+  client cannot fully protect against a malicious operator. It is offered as a
+  linked device, with a visible warning.
+- **Bluetooth mesh:** nearby observers can detect that a device runs Tacita and
+  may track it. Needs its own threat model before implementation.
+
+## Deniability
+
+MLS messages are signed, so a participant could show others cryptographic
+evidence of what a key wrote. This is weaker deniability than Signal's 1:1
+protocol. We accept it and will not claim otherwise.
+
+## Requirements that follow
+
+1. Contacts can compare a safety code, and see a notice when a contact's devices change.
+2. Every device added to an account is visible to its owner and contacts.
+3. Message sizes are padded to fixed buckets.
+4. Push notifications contain no content, sender or conversation identifier.
+5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
+   only, for a short period still to be set.
+6. All parsing of remote input happens in memory-safe code and is fuzzed.
+7. No analytics or crash reporting without opt-in.
+8. No feature may expose a device's IP address to a contact. Calls go through a
+   server, and link previews are never fetched automatically by the recipient.
+
+## Open questions
+
+- How to admit senders to a queue without identifying them (anonymous tokens?).
+- How long undelivered messages and attachments are kept.
+- Whether to offer sealed backups on the server or only local ones.

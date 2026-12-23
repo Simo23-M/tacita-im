@@ -1,0 +1,26 @@
+[package]
+name = "rust_lib_flutter_rust"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+openmls = "0.10.0"
+openmls_basic_credential = "0.7.0"
+openmls_rust_crypto = "0.7.0"
+
+# Browsers provide randomness and time through JavaScript.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+openmls = { version = "0.10.0", features = ["js"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+# wasm-opt only shrinks the output; skipping it avoids a separate download.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
