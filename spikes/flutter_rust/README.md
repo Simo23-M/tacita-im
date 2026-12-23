@@ -16,7 +16,7 @@ Flutter 3.50.4, flutter_rust_bridge 2.13.0, OpenMLS 0.10.0.
 | Rust unit tests | Pass (round trip, tampering, replay, no plaintext on the wire) |
 | Linux desktop | Integration tests pass |
 | Web (Chromium) | Works, only with cross-origin isolation headers |
-| Android | Not tested: needs the Android SDK and NDK |
+| Android (arm64) | Release APK builds with the Rust core included; not yet run on a device |
 | iOS, macOS | Not tested: needs a Mac |
 | Windows | Not tested |
 
@@ -57,3 +57,11 @@ flutter build web --release --no-web-resources-cdn
 ```
 
 Serve `build/web` with the two headers above.
+
+For Android, with the SDK and NDK installed:
+
+```bash
+flutter build apk --release --target-platform android-arm64
+```
+
+The APK must show `OK: ciao da Tacita` on a phone. It is signed with a debug key.
