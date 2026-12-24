@@ -19,6 +19,14 @@ impl EnvelopeId {
     pub fn random() -> Result<Self> {
         todo!("step 2: like QueueId::random")
     }
+
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
 }
 
 /// What a relay handles: an opaque payload and where it goes.

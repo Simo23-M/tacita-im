@@ -20,6 +20,14 @@ impl QueueId {
     pub fn random() -> Result<Self> {
         todo!("step 1: fill 16 bytes with getrandom::fill")
     }
+
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
 }
 
 /// Hides the value, so that it cannot leak through a log.

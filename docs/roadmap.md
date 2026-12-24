@@ -15,8 +15,9 @@ There are no dates. A phase ends when its exit criterion is met.
 ## Current status
 
 - **Phase 0:** done except for the spike on iOS, which needs a Mac.
-- **Phase 1:** started. First the [core](../core/README.md) in memory, then storage
-  on disk, the relay, the command-line client and the Android app.
+- **Phase 1:** started. A development relay and [command-line client](../cli/README.md)
+  exist and wait for the [core](../core/README.md). First milestone: a message
+  between two Linux computers. Then storage on disk, TLS and the Android app.
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 

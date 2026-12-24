@@ -47,7 +47,11 @@ cargo fmt
   data that is well formed but wrong. `KeyPackageIn::validate` must be called
   before a received key package is used.
 
+`src/invite.rs` is already complete. With steps 1 to 3 done, you can send the
+[first message between two computers](../cli/README.md).
+
 ## Not covered yet
 
-Saving to disk, more than two devices, group changes, the real relay and the
-command-line client.
+- Saving to disk, more than two devices and group changes.
+- `join` does not check that a welcome describes a conversation of exactly two
+  devices. This is needed before real use.

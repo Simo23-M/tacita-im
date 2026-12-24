@@ -26,6 +26,10 @@ pub const PADDING: usize = 256;
 pub struct Identity(Vec<u8>);
 
 impl Identity {
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }

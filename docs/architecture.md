@@ -1,6 +1,7 @@
 # Architecture
 
-Status: draft. Only the skeleton of the [core](../core/README.md) exists so far.
+Status: draft. So far there are a skeleton of the [core](../core/README.md), an
+in-memory relay and a [command-line client](../cli/README.md).
 
 ```mermaid
 flowchart LR
@@ -102,7 +103,8 @@ is reachable.
 ```text
 core/      Rust: protocol, storage, sync
 server/    Rust: delivery, attachments, directory
-app/       Flutter
+cli/       Rust: command-line client for development
+app/       Flutter (not started)
 docs/      Design documents and decisions
 spikes/    Throwaway experiments, never shipped
 ```

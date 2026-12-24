@@ -5,5 +5,6 @@ pub mod address;
 pub mod delivery;
 pub mod device;
 mod error;
+pub mod invite;
 
 pub use error::{Error, Result};
