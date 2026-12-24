@@ -1,15 +1,19 @@
-//! Step 2: surviving a bad connection.
+//! Surviving a bad connection.
 //!
 //! The network may lose, repeat or reorder envelopes. The sender keeps each one
 //! until the relay confirms it, and the recipient ignores repeats. Both live in
 //! memory for now; saving them to disk comes later.
 
-#![allow(dead_code, unused_variables)] // Remove once this step is implemented.
-
 use std::collections::{HashSet, VecDeque};
 
 use crate::Result;
 use crate::address::QueueAddress;
+use crate::random::random_id;
+
+/// How many received ids an [`Inbox`] remembers. Repeats arrive soon after the
+/// original, and MLS rejects an older one anyway, so forgetting is safe. Without
+/// a limit a stranger could fill the memory.
+const REMEMBERED_IDS: usize = 4096;
 
 /// Random, chosen by the sender. The same envelope keeps its id when resent.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -17,7 +21,7 @@ pub struct EnvelopeId([u8; 16]);
 
 impl EnvelopeId {
     pub fn random() -> Result<Self> {
-        todo!("step 2: like QueueId::random")
+        random_id().map(Self)
     }
 
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
@@ -50,7 +54,9 @@ impl Outbox {
 
     /// Queues a payload and returns the id it was given.
     pub fn push(&mut self, to: QueueAddress, payload: Vec<u8>) -> Result<EnvelopeId> {
-        todo!("step 2")
+        let id = EnvelopeId::random()?;
+        self.pending.push_back(Envelope { id, to, payload });
+        Ok(id)
     }
 
     /// Everything still to be sent, oldest first. Sending does not remove an
@@ -62,14 +68,20 @@ impl Outbox {
     /// Forgets a delivered envelope. Returns `false` if the id is not pending,
     /// which is normal when a confirmation arrives twice.
     pub fn confirm(&mut self, id: EnvelopeId) -> bool {
-        todo!("step 2")
+        let position = self.pending.iter().position(|envelope| envelope.id == id);
+        position
+            .and_then(|index| self.pending.remove(index))
+            .is_some()
     }
 }
 
-/// Remembers what was already received.
+/// Remembers what was received recently.
 #[derive(Default)]
 pub struct Inbox {
+    /// For fast lookups. Always holds the same ids as `oldest_first`.
     seen: HashSet<EnvelopeId>,
+    /// For knowing which id to forget.
+    oldest_first: VecDeque<EnvelopeId>,
 }
 
 impl Inbox {
@@ -79,12 +91,43 @@ impl Inbox {
 
     /// Whether this envelope was already processed.
     pub fn is_duplicate(&self, id: EnvelopeId) -> bool {
-        todo!("step 2")
+        self.seen.contains(&id)
     }
 
     /// Records an envelope. Call it only after processing succeeded, or a crash
     /// in between would lose the message.
     pub fn mark_processed(&mut self, id: EnvelopeId) {
-        todo!("step 2")
+        if !self.seen.insert(id) {
+            return;
+        }
+        self.oldest_first.push_back(id);
+        if self.oldest_first.len() > REMEMBERED_IDS
+            && let Some(oldest) = self.oldest_first.pop_front()
+        {
+            self.seen.remove(&oldest);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_inbox_forgets_the_oldest_id_when_full() {
+        let id = |n: usize| EnvelopeId::from_bytes((n as u128).to_be_bytes());
+        let mut inbox = Inbox::new();
+        for n in 0..REMEMBERED_IDS {
+            inbox.mark_processed(id(n));
+        }
+        // Marking twice must not use up a second place.
+        inbox.mark_processed(id(0));
+        assert!(inbox.is_duplicate(id(0)));
+
+        inbox.mark_processed(id(REMEMBERED_IDS));
+        assert!(!inbox.is_duplicate(id(0)));
+        assert!(inbox.is_duplicate(id(1)));
+        assert!(inbox.is_duplicate(id(REMEMBERED_IDS)));
+        assert_eq!(inbox.seen.len(), inbox.oldest_first.len());
     }
 }

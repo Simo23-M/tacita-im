@@ -1,5 +1,4 @@
 //! The first milestone: two clients exchange messages through a real relay.
-//! Fails until steps 1 to 3 of the core are implemented.
 
 use tacita_cli::relay::Relay;
 use tacita_cli::session::{Event, Session};

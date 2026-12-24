@@ -3,8 +3,7 @@
 > Development tools. Conversations live in memory and are lost on exit, traffic is
 > plain HTTP, and nothing has been audited. Use them on a network you trust.
 
-They work once steps 1 to 3 of the [core](../core/README.md) are implemented. Until
-then the client stops with `not yet implemented`. Check first:
+Check first that the tests pass:
 
 ```bash
 cargo test --workspace

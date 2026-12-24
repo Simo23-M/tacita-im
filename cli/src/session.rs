@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use tacita_core::address::{QueueAddress, QueueId};
+use tacita_core::content::Content;
 use tacita_core::delivery::{EnvelopeId, Inbox, Outbox};
 use tacita_core::device::{ConversationId, Device, Identity};
 use tacita_core::invite::Invite;
@@ -10,10 +11,6 @@ use crate::relay::{ReadKey, Relay};
 
 /// Longest text accepted, so that the envelope fits the relay's limit.
 const MAX_TEXT: usize = 32 * 1024;
-
-/// What the first byte of a decrypted message means.
-const TEXT: u8 = 0;
-const REPLY_ADDRESS: u8 = 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
@@ -76,9 +73,9 @@ impl Session {
         session.conversation = Some(conversation);
         session.peer_address = Some(invite.address.clone());
 
-        // Sent encrypted, so the relay is not told that the two queues are related.
-        let reply_to = session.address.to_string();
-        session.enqueue(REPLY_ADDRESS, reply_to.as_bytes())?;
+        // Sent encrypted, so the relay cannot read it.
+        let reply_to = session.address.clone();
+        session.enqueue(&Content::ReplyAddress(reply_to))?;
         Ok(session)
     }
 
@@ -98,16 +95,14 @@ impl Session {
     /// Encrypts a text and queues it. Call [`Session::flush`] to send it.
     pub fn write(&mut self, text: &str) -> Result<()> {
         ensure!(text.len() <= MAX_TEXT, "the message is too long");
-        self.enqueue(TEXT, text.as_bytes())
+        self.enqueue(&Content::Text(text.to_owned()))
     }
 
-    fn enqueue(&mut self, kind: u8, content: &[u8]) -> Result<()> {
+    fn enqueue(&mut self, content: &Content) -> Result<()> {
         let (Some(conversation), Some(to)) = (&self.conversation, &self.peer_address) else {
             bail!("nobody has joined yet");
         };
-        let mut plaintext = vec![kind];
-        plaintext.extend_from_slice(content);
-        let payload = self.device.encrypt(conversation, &plaintext)?;
+        let payload = self.device.encrypt(conversation, &content.encode())?;
         self.outbox.push(to.clone(), payload)?;
         Ok(())
     }
@@ -146,13 +141,10 @@ impl Session {
             return Ok(None);
         };
         let plaintext = self.device.decrypt(conversation, payload)?;
-        let (kind, content) = plaintext.split_first().context("empty message")?;
-        let content = std::str::from_utf8(content)?;
-        match *kind {
-            TEXT => Ok(Some(Event::Text(content.to_owned()))),
+        match Content::decode(&plaintext)? {
+            Content::Text(text) => Ok(Some(Event::Text(text))),
             // Accepted once, so a conversation cannot be moved elsewhere later.
-            REPLY_ADDRESS if self.peer_address.is_none() => {
-                let address: QueueAddress = content.parse()?;
+            Content::ReplyAddress(address) if self.peer_address.is_none() => {
                 ensure_same_relay(&self.relay, &address)?;
                 self.peer_address = Some(address);
                 Ok(Some(Event::Connected(self.device.peer(conversation)?)))
@@ -170,4 +162,34 @@ fn ensure_same_relay(relay: &Relay, address: &QueueAddress) -> Result<()> {
         "the other side uses a different relay, which is not supported yet"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_peer_cannot_move_the_conversation_elsewhere_later() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let relay = Relay::new(&listener.local_addr().unwrap().to_string());
+        runtime.spawn(async { axum::serve(listener, tacita_relay::app()).await });
+
+        let (mut alice, invite) = Session::invite(relay.clone()).unwrap();
+        let mut bob = Session::join(relay.clone(), &invite).unwrap();
+        let elsewhere = QueueAddress::new(relay.host(), QueueId::random().unwrap()).unwrap();
+        bob.enqueue(&Content::ReplyAddress(elsewhere)).unwrap();
+
+        let results: Vec<_> = bob
+            .outbox
+            .pending()
+            .map(|envelope| alice.receive(envelope.id, &envelope.payload))
+            .collect();
+        assert!(matches!(results[0], Ok(None)));
+        assert!(matches!(results[1], Ok(Some(Event::Connected(_)))));
+        assert!(results[2].is_err());
+        assert_eq!(alice.peer_address, Some(bob.address));
+    }
 }

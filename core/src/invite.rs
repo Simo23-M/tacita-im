@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use crate::address::QueueAddress;
 use crate::device::Identity;
-use crate::{Error, Result};
+use crate::{Error, Result, hex};
 
 /// Far more than a key package needs; limits what a hostile link can cost.
 const MAX_LEN: usize = 16 * 1024;
@@ -25,9 +25,9 @@ pub struct Invite {
 impl fmt::Display for Invite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}#", self.address)?;
-        write_hex(f, self.identity.as_bytes())?;
+        hex::write(f, self.identity.as_bytes())?;
         f.write_str(".")?;
-        write_hex(f, &self.key_package)
+        hex::write(f, &self.key_package)
     }
 }
 
@@ -42,32 +42,17 @@ impl FromStr for Invite {
         let (identity, key_package) = secret.split_once('.').ok_or(Error::Malformed)?;
         Ok(Self {
             address: address.parse()?,
-            identity: Identity::from_bytes(&read_hex(identity)?),
-            key_package: read_hex(key_package)?,
+            identity: Identity::from_bytes(&read_field(identity)?),
+            key_package: read_field(key_package)?,
         })
     }
 }
 
-fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
-    bytes.iter().try_for_each(|b| write!(f, "{b:02x}"))
-}
-
-fn read_hex(text: &str) -> Result<Vec<u8>> {
-    fn digit(c: u8) -> Result<u8> {
-        match c {
-            b'0'..=b'9' => Ok(c - b'0'),
-            b'a'..=b'f' => Ok(c - b'a' + 10),
-            _ => Err(Error::Malformed),
-        }
-    }
-    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
-    if pairs.is_empty() || !rest.is_empty() {
-        return Err(Error::Malformed);
-    }
-    pairs
-        .iter()
-        .map(|[high, low]| Ok(digit(*high)? << 4 | digit(*low)?))
-        .collect()
+/// Like [`hex::read`], but empty is not acceptable either.
+fn read_field(text: &str) -> Result<Vec<u8>> {
+    hex::read(text)
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or(Error::Malformed)
 }
 
 #[cfg(test)]
@@ -75,17 +60,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hex_round_trip_and_rejection() {
-        assert_eq!(read_hex("00ff1a"), Ok(vec![0, 255, 26]));
-        for bad in ["", "0", "0g", "FF", "+1", "é"] {
-            assert_eq!(read_hex(bad), Err(Error::Malformed), "{bad:?}");
-        }
-    }
-
-    #[test]
     fn incomplete_invites_are_malformed() {
-        for bad in ["", "tacita://relay.example", "x#", "x#00", "x#.00", "x#00."] {
-            assert!(bad.parse::<Invite>().is_err(), "{bad:?}");
+        const ADDRESS: &str = "tacita://relay.example/q/00112233445566778899aabbccddeeff";
+        assert!(format!("{ADDRESS}#00.11").parse::<Invite>().is_ok());
+        for secret in [
+            "",
+            "#",
+            "#00",
+            "#.00",
+            "#00.",
+            "#00.1",
+            "#00.11.22",
+            "#00.GG",
+        ] {
+            assert_eq!(
+                format!("{ADDRESS}{secret}").parse::<Invite>(),
+                Err(Error::Malformed),
+                "{secret:?}"
+            );
         }
+        let too_long = format!("{ADDRESS}#00.{}", "00".repeat(MAX_LEN));
+        assert_eq!(too_long.parse::<Invite>(), Err(Error::Malformed));
     }
 }

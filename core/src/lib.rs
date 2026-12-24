@@ -1,10 +1,21 @@
 //! Tacita's core: protocol, storage and sync, with no user interface and no
-//! network code. See `README.md` for the order in which to implement it.
+//! network code.
+//!
+//! | Module | Responsibility |
+//! |---|---|
+//! | [`address`] | Where to deliver an envelope |
+//! | [`delivery`] | Resending and recognising repeats |
+//! | [`device`] | Encrypted conversations (the only module that uses MLS) |
+//! | [`content`] | What a decrypted message means |
+//! | [`invite`] | Starting a conversation from a link or QR code |
 
 pub mod address;
+pub mod content;
 pub mod delivery;
 pub mod device;
 mod error;
+mod hex;
 pub mod invite;
+mod random;
 
 pub use error::{Error, Result};

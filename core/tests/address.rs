@@ -17,7 +17,12 @@ fn parses_and_prints_the_same_text() {
 
 #[test]
 fn a_new_address_survives_a_round_trip() {
-    for relay in ["relay.example", "localhost:8080", "a-b.example"] {
+    for relay in [
+        "relay.example",
+        "localhost:8080",
+        "a-b.example",
+        "192.168.1.10:8080",
+    ] {
         let address = QueueAddress::new(relay, QueueId::random().unwrap()).unwrap();
         assert_eq!(address.to_string().parse(), Ok(address));
     }
@@ -37,6 +42,14 @@ fn rejects_bad_relays() {
         "relay.example:",
         "relay.example:port",
         "relay.example:99999",
+        "relay.example:0",
+        "relay.example:080",
+        "relay.example:+80",
+        "relay..example",
+        ".example",
+        "-a.example",
+        "a-.example",
+        "[::1]:8080",
         ":8080",
         "rélay.example",
     ] {
@@ -72,4 +85,18 @@ fn rejects_malformed_addresses() {
             "{text:?}"
         );
     }
+}
+
+#[test]
+fn enforces_the_dns_length_limits() {
+    let queue = QueueId::random().unwrap();
+    let accepts = |relay: &str| QueueAddress::new(relay, queue).is_ok();
+    let label = "a".repeat(63);
+    assert!(accepts(&label));
+    assert!(!accepts(&"a".repeat(64)));
+
+    let longest = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+    assert_eq!(longest.len(), 253);
+    assert!(accepts(&longest));
+    assert!(!accepts(&format!("{longest}a")));
 }

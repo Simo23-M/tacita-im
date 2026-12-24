@@ -1,6 +1,5 @@
 //! The phase 1 goal in miniature: two devices talk through a relay although they
-//! are never online together, and although the network repeats envelopes. There is
-//! nothing new to implement: this passes once steps 1 to 3 do.
+//! are never online together, and although the network repeats envelopes.
 
 use std::collections::HashMap;
 
