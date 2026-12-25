@@ -93,16 +93,6 @@ fn messages_may_arrive_out_of_order() {
 }
 
 #[test]
-fn padding_hides_short_lengths_on_both_sides() {
-    let (mut alice, mut bob, id) = connected();
-    for device in [&mut alice, &mut bob] {
-        let short = device.encrypt(&id, b"a").unwrap();
-        let longer = device.encrypt(&id, &[b'a'; 100]).unwrap();
-        assert_eq!(short.len(), longer.len());
-    }
-}
-
-#[test]
 fn conversations_are_separate() {
     let (mut alice, mut bob, first) = connected();
     let key_package = bob.key_package().unwrap();

@@ -8,7 +8,8 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::Result;
 use crate::address::QueueAddress;
-use crate::random::random_id;
+use crate::mailbox::Destination;
+use crate::random::random_bytes;
 
 /// How many received ids an [`Inbox`] remembers. Repeats arrive soon after the
 /// original, and MLS rejects an older one anyway, so forgetting is safe. Without
@@ -21,7 +22,7 @@ pub struct EnvelopeId([u8; 16]);
 
 impl EnvelopeId {
     pub fn random() -> Result<Self> {
-        random_id().map(Self)
+        random_bytes().map(Self)
     }
 
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
@@ -33,7 +34,7 @@ impl EnvelopeId {
     }
 }
 
-/// What a relay handles: an opaque payload and where it goes.
+/// What a relay handles: where it goes and a payload it cannot read.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Envelope {
     pub id: EnvelopeId,
@@ -52,10 +53,15 @@ impl Outbox {
         Self::default()
     }
 
-    /// Queues a payload and returns the id it was given.
-    pub fn push(&mut self, to: QueueAddress, payload: Vec<u8>) -> Result<EnvelopeId> {
+    /// Seals a message, queues it and returns the id it was given. Sealing happens
+    /// here so that nothing can leave the device without it.
+    pub fn push(&mut self, to: &Destination, message: &[u8]) -> Result<EnvelopeId> {
         let id = EnvelopeId::random()?;
-        self.pending.push_back(Envelope { id, to, payload });
+        self.pending.push_back(Envelope {
+            id,
+            to: to.address().clone(),
+            payload: to.seal(message)?,
+        });
         Ok(id)
     }
 

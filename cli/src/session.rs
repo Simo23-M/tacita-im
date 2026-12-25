@@ -6,6 +6,7 @@ use tacita_core::content::Content;
 use tacita_core::delivery::{EnvelopeId, Inbox, Outbox};
 use tacita_core::device::{ConversationId, Device, Identity};
 use tacita_core::invite::Invite;
+use tacita_core::mailbox::{Destination, Mailbox};
 
 use crate::relay::{ReadKey, Relay};
 
@@ -22,31 +23,31 @@ pub enum Event {
 pub struct Session {
     device: Device,
     relay: Relay,
-    address: QueueAddress,
+    mailbox: Mailbox,
     read_key: ReadKey,
     outbox: Outbox,
     inbox: Inbox,
     conversation: Option<ConversationId>,
-    peer_address: Option<QueueAddress>,
+    peer: Option<Destination>,
 }
 
 impl Session {
     fn new(relay: Relay) -> Result<Self> {
-        let address = QueueAddress::new(relay.host(), QueueId::random()?)
-            .context("write the relay as host:port, in lowercase")?;
+        let mailbox =
+            Mailbox::new(relay.host()).context("write the relay as host:port, in lowercase")?;
         let read_key = ReadKey::random()?;
         relay
-            .create_queue(address.queue(), read_key)
+            .create_queue(mailbox.address().queue(), read_key)
             .context("cannot reach the relay")?;
         Ok(Self {
             device: Device::new()?,
             relay,
-            address,
+            mailbox,
             read_key,
             outbox: Outbox::new(),
             inbox: Inbox::new(),
             conversation: None,
-            peer_address: None,
+            peer: None,
         })
     }
 
@@ -54,7 +55,7 @@ impl Session {
     pub fn invite(relay: Relay) -> Result<(Self, Invite)> {
         let mut session = Self::new(relay)?;
         let invite = Invite {
-            address: session.address.clone(),
+            destination: session.mailbox.destination()?,
             identity: session.device.identity(),
             key_package: session.device.key_package()?,
         };
@@ -63,18 +64,18 @@ impl Session {
 
     /// Starts the conversation that an invite offers.
     pub fn join(relay: Relay, invite: &Invite) -> Result<Self> {
-        ensure_same_relay(&relay, &invite.address)?;
+        ensure_same_relay(&relay, invite.destination.address())?;
         let mut session = Self::new(relay)?;
         let (conversation, welcome) = session
             .device
             .start_conversation(&invite.identity, &invite.key_package)
             .context("the invite is not valid")?;
-        session.outbox.push(invite.address.clone(), welcome)?;
+        session.outbox.push(&invite.destination, &welcome)?;
         session.conversation = Some(conversation);
-        session.peer_address = Some(invite.address.clone());
+        session.peer = Some(invite.destination.clone());
 
         // Sent encrypted, so the relay cannot read it.
-        let reply_to = session.address.clone();
+        let reply_to = session.mailbox.destination()?;
         session.enqueue(&Content::ReplyAddress(reply_to))?;
         Ok(session)
     }
@@ -89,7 +90,8 @@ impl Session {
 
     /// What a receiving thread needs to fetch envelopes.
     pub fn receiver(&self) -> (Relay, QueueId, ReadKey) {
-        (self.relay.clone(), self.address.queue(), self.read_key)
+        let queue = self.mailbox.address().queue();
+        (self.relay.clone(), queue, self.read_key)
     }
 
     /// Encrypts a text and queues it. Call [`Session::flush`] to send it.
@@ -99,11 +101,11 @@ impl Session {
     }
 
     fn enqueue(&mut self, content: &Content) -> Result<()> {
-        let (Some(conversation), Some(to)) = (&self.conversation, &self.peer_address) else {
+        let (Some(conversation), Some(to)) = (&self.conversation, &self.peer) else {
             bail!("nobody has joined yet");
         };
-        let payload = self.device.encrypt(conversation, &content.encode())?;
-        self.outbox.push(to.clone(), payload)?;
+        let message = self.device.encrypt(conversation, &content.encode())?;
+        self.outbox.push(to, &message)?;
         Ok(())
     }
 
@@ -130,23 +132,24 @@ impl Session {
         if self.inbox.is_duplicate(id) {
             return Ok(None);
         }
-        let event = self.process(payload)?;
+        let message = self.mailbox.open(payload)?;
+        let event = self.process(&message)?;
         self.inbox.mark_processed(id);
         Ok(event)
     }
 
-    fn process(&mut self, payload: &[u8]) -> Result<Option<Event>> {
+    fn process(&mut self, message: &[u8]) -> Result<Option<Event>> {
         let Some(conversation) = &self.conversation else {
-            self.conversation = Some(self.device.join(payload)?);
+            self.conversation = Some(self.device.join(message)?);
             return Ok(None);
         };
-        let plaintext = self.device.decrypt(conversation, payload)?;
+        let plaintext = self.device.decrypt(conversation, message)?;
         match Content::decode(&plaintext)? {
             Content::Text(text) => Ok(Some(Event::Text(text))),
             // Accepted once, so a conversation cannot be moved elsewhere later.
-            Content::ReplyAddress(address) if self.peer_address.is_none() => {
-                ensure_same_relay(&self.relay, &address)?;
-                self.peer_address = Some(address);
+            Content::ReplyAddress(destination) if self.peer.is_none() => {
+                ensure_same_relay(&self.relay, destination.address())?;
+                self.peer = Some(destination);
                 Ok(Some(Event::Connected(self.device.peer(conversation)?)))
             }
             _ => bail!("unexpected message"),
@@ -179,7 +182,7 @@ mod tests {
 
         let (mut alice, invite) = Session::invite(relay.clone()).unwrap();
         let mut bob = Session::join(relay.clone(), &invite).unwrap();
-        let elsewhere = QueueAddress::new(relay.host(), QueueId::random().unwrap()).unwrap();
+        let elsewhere = Mailbox::new(relay.host()).unwrap().destination().unwrap();
         bob.enqueue(&Content::ReplyAddress(elsewhere)).unwrap();
 
         let results: Vec<_> = bob
@@ -190,6 +193,6 @@ mod tests {
         assert!(matches!(results[0], Ok(None)));
         assert!(matches!(results[1], Ok(Some(Event::Connected(_)))));
         assert!(results[2].is_err());
-        assert_eq!(alice.peer_address, Some(bob.address));
+        assert_eq!(alice.peer, Some(bob.mailbox.destination().unwrap()));
     }
 }

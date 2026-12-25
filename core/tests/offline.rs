@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use tacita_core::address::{QueueAddress, QueueId};
 use tacita_core::delivery::{Envelope, Inbox, Outbox};
 use tacita_core::device::{ConversationId, Device};
+use tacita_core::mailbox::Mailbox;
 
 /// Stores opaque envelopes until the recipient confirms them.
 #[derive(Default)]
@@ -33,7 +34,7 @@ impl FakeRelay {
 
 struct Phone {
     device: Device,
-    address: QueueAddress,
+    mailbox: Mailbox,
     outbox: Outbox,
     inbox: Inbox,
 }
@@ -42,15 +43,16 @@ impl Phone {
     fn new() -> Self {
         Self {
             device: Device::new().unwrap(),
-            address: QueueAddress::new("relay.example", QueueId::random().unwrap()).unwrap(),
+            mailbox: Mailbox::new("relay.example").unwrap(),
             outbox: Outbox::new(),
             inbox: Inbox::new(),
         }
     }
 
     fn write(&mut self, to: &Phone, id: &ConversationId, text: &str) {
-        let payload = self.device.encrypt(id, text.as_bytes()).unwrap();
-        self.outbox.push(to.address.clone(), payload).unwrap();
+        let message = self.device.encrypt(id, text.as_bytes()).unwrap();
+        let destination = to.mailbox.destination().unwrap();
+        self.outbox.push(&destination, &message).unwrap();
     }
 
     fn upload(&mut self, relay: &mut FakeRelay, confirmed: bool) {
@@ -66,15 +68,16 @@ impl Phone {
 
     fn download(&mut self, relay: &mut FakeRelay, id: &ConversationId) -> Vec<String> {
         let mut texts = Vec::new();
-        for envelope in relay.fetch(&self.address) {
+        for envelope in relay.fetch(self.mailbox.address()) {
             if self.inbox.is_duplicate(envelope.id) {
                 continue;
             }
-            let plaintext = self.device.decrypt(id, &envelope.payload).unwrap();
+            let message = self.mailbox.open(&envelope.payload).unwrap();
+            let plaintext = self.device.decrypt(id, &message).unwrap();
             texts.push(String::from_utf8(plaintext).unwrap());
             self.inbox.mark_processed(envelope.id);
         }
-        relay.clear(&self.address);
+        relay.clear(self.mailbox.address());
         texts
     }
 }

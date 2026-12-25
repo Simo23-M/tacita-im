@@ -6,7 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::random::random_id;
+use crate::random::random_bytes;
 use crate::{Error, Result, hex};
 
 const SCHEME: &str = "tacita://";
@@ -16,14 +16,14 @@ const QUEUE_PATH: &str = "/q/";
 const MAX_HOST_LEN: usize = 253;
 const MAX_LABEL_LEN: usize = 63;
 
-/// A random queue name. It must be impossible to guess and must not be derived
+/// A random 128-bit queue name. It must be impossible to guess and must not be derived
 /// from anything about its owner.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct QueueId([u8; 16]);
 
 impl QueueId {
     pub fn random() -> Result<Self> {
-        random_id().map(Self)
+        random_bytes().map(Self)
     }
 
     pub fn from_bytes(bytes: [u8; 16]) -> Self {

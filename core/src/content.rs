@@ -3,7 +3,7 @@
 //! To add a kind, add a variant to [`Content`] and a number below. The compiler
 //! then points out `encode`; `decode` needs a new arm too. Never reuse a number.
 
-use crate::address::QueueAddress;
+use crate::mailbox::Destination;
 use crate::{Error, Result};
 
 const TEXT: u8 = 0;
@@ -14,7 +14,7 @@ const REPLY_ADDRESS: u8 = 1;
 pub enum Content {
     Text(String),
     /// Where the sender wants to receive messages of this conversation.
-    ReplyAddress(QueueAddress),
+    ReplyAddress(Destination),
 }
 
 impl Content {
@@ -46,7 +46,7 @@ fn read_text(data: &[u8]) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address::QueueId;
+    use crate::mailbox::Mailbox;
 
     // `Content` has no `Debug`, so that a message cannot end up in a log.
     fn check(content: Content) {
@@ -57,10 +57,8 @@ mod tests {
     fn every_kind_survives_a_round_trip() {
         check(Content::Text(String::new()));
         check(Content::Text("ciao 🤫".into()));
-        let queue = QueueId::random().unwrap();
-        check(Content::ReplyAddress(
-            QueueAddress::new("relay.example", queue).unwrap(),
-        ));
+        let mailbox = Mailbox::new("relay.example").unwrap();
+        check(Content::ReplyAddress(mailbox.destination().unwrap()));
     }
 
     #[test]
@@ -68,7 +66,7 @@ mod tests {
         let error = |bytes: &[u8]| Content::decode(bytes).err();
         assert_eq!(error(b""), Some(Error::Malformed));
         assert_eq!(error(&[TEXT, 0xff]), Some(Error::Malformed));
-        assert_eq!(error(&[REPLY_ADDRESS, b'x']), Some(Error::InvalidAddress));
+        assert_eq!(error(&[REPLY_ADDRESS, b'x']), Some(Error::Malformed));
         assert_eq!(error(&[200, 1, 2]), Some(Error::Unsupported));
     }
 }

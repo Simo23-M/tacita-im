@@ -13,3 +13,4 @@ add a new record that supersedes the old one.
 | [0006](0006-license.md) | AGPL-3.0 with app store permission | Accepted, app store wording needs legal review |
 | [0007](0007-ip-addresses.md) | Never share device IP addresses | Accepted |
 | [0008](0008-delivery-protocol.md) | First delivery protocol and invites | Accepted for development |
+| [0009](0009-sealed-envelopes.md) | Sealed envelopes | Accepted for development |

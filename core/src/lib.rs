@@ -4,6 +4,7 @@
 //! | Module | Responsibility |
 //! |---|---|
 //! | [`address`] | Where to deliver an envelope |
+//! | [`mailbox`] | Sealing envelopes, so that the relay sees only the address |
 //! | [`delivery`] | Resending and recognising repeats |
 //! | [`device`] | Encrypted conversations (the only module that uses MLS) |
 //! | [`content`] | What a decrypted message means |
@@ -16,6 +17,7 @@ pub mod device;
 mod error;
 mod hex;
 pub mod invite;
+pub mod mailbox;
 mod random;
 
 pub use error::{Error, Result};

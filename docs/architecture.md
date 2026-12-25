@@ -82,12 +82,13 @@ separate ADR before groups or multi-device are built.
 
 ## A message, end to end
 
-1. The core encrypts the message with MLS and pads it.
+1. The core encrypts the message with MLS, then pads it and seals it for the
+   recipient's queue ([ADR 0009](adr/0009-sealed-envelopes.md)).
 2. It writes the envelope to a local outbox, so a crash or lost connection loses nothing.
 3. It sends the envelope to its own relay, addressed to the queues of the recipient
    devices. If a queue is on another relay, the first relay forwards it.
 4. The recipient's relay stores it and, if needed, sends a content-free push.
-5. The recipient fetches, decrypts, stores, and only then confirms.
+5. The recipient fetches, opens the seal, decrypts, stores, and only then confirms.
 6. The relay deletes the envelope.
 
 Delivery is at least once, so the core must discard duplicates.

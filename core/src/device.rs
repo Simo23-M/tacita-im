@@ -2,7 +2,10 @@
 //!
 //! A device is one MLS member (see `docs/architecture.md`). All data goes in and
 //! out as bytes, because it comes from and goes to an untrusted network. No other
-//! module knows about OpenMLS.
+//! module uses MLS.
+//!
+//! The output still shows a group id and its true length. It must be sealed
+//! before it leaves the device: see [`mailbox`](crate::mailbox).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -21,9 +24,6 @@ use crate::{Error, Result};
 
 /// See ADR 0001.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-
-/// Plaintexts are padded to a multiple of this, to hide their exact length.
-pub const PADDING: usize = 256;
 
 /// Both devices of a 1:1 conversation. Multi-device support will change this.
 const MEMBERS: usize = 2;
@@ -139,8 +139,13 @@ impl Device {
     /// package up, even if it is then rejected.
     pub fn join(&mut self, welcome: &[u8]) -> Result<ConversationId> {
         let welcome = decode_welcome(welcome)?;
-        let staged = StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, None)
-            .map_err(|_| Error::Rejected)?;
+        let staged = StagedWelcome::new_from_welcome(
+            &self.provider,
+            &MlsGroupJoinConfig::default(),
+            welcome,
+            None,
+        )
+        .map_err(|_| Error::Rejected)?;
         // Without this check a third device could listen in unnoticed.
         if staged.members().count() != MEMBERS {
             return Err(Error::Rejected);
@@ -211,14 +216,9 @@ impl Device {
 fn create_config() -> MlsGroupCreateConfig {
     MlsGroupCreateConfig::builder()
         .ciphersuite(CIPHERSUITE)
-        .padding_size(PADDING)
         // Puts the member list inside the encrypted welcome.
         .use_ratchet_tree_extension(true)
         .build()
-}
-
-fn join_config() -> MlsGroupJoinConfig {
-    MlsGroupJoinConfig::builder().padding_size(PADDING).build()
 }
 
 fn encode(message: &MlsMessageOut) -> Result<Vec<u8>> {

@@ -76,9 +76,9 @@ These limits must be stated plainly to users.
 Queue addresses are random and not tied to an account. That removes the *record*
 of who talks to whom; it does not make correlation impossible.
 
-**Not achieved yet:** MLS leaves a group id readable in each message, which lets the
-relay link the two queues of a conversation. This must be fixed before others use
-Tacita. See [ADR 0008](adr/0008-delivery-protocol.md).
+Envelopes are sealed for their queue, so nothing in them links the two directions of
+a conversation ([ADR 0009](adr/0009-sealed-envelopes.md)). While there is only one
+relay, IP addresses and timing still can.
 
 ## Platform caveats
 
