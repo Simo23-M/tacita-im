@@ -1,19 +1,27 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
 
 import 'fake.dart';
+import 'fake_camera.dart';
 
 void main() {
   Future<FakeTacita> start(
     WidgetTester tester, [
     void Function(FakeTacita)? prepare,
+    Size size = const Size(360, 780), // An ordinary phone.
   ]) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final tacita = FakeTacita();
     prepare?.call(tacita);
     await tester.pumpWidget(TacitaApp(open: () async => tacita));
@@ -30,7 +38,8 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'Bob');
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
-    expect(find.text(goodInvite), findsOneWidget);
+    expect(find.byType(QrView), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -75,6 +84,84 @@ void main() {
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();
     expect(find.text('You are connected'), findsOneWidget);
+  });
+
+  group('scanning', () {
+    Future<FakeCamera> scan(WidgetTester tester, [FakeCamera? camera]) async {
+      final fake = camera ?? FakeCamera();
+      CameraPlatform.instance = fake;
+      await start(tester);
+      await tester.tap(find.text('I have an invite'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scan a QR code'));
+      await tester.pumpAndSettle();
+      return fake;
+    }
+
+    testWidgets('an invite is read and its relay shown', (tester) async {
+      final camera = await scan(tester);
+      expect(camera.audio, isFalse);
+      camera.show('');
+      camera.show('https://example.com');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('not a Tacita invite'), findsOneWidget);
+      // More pictures than can be read at once.
+      for (var i = 0; i < 5; i++) {
+        camera.show(goodInvite);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('relay.example'), findsOneWidget);
+      expect(find.text('Accept'), findsOneWidget);
+      expect(camera.open, 0);
+      expect(camera.streaming, isFalse);
+    });
+
+    testWidgets('the camera is released in the background', (tester) async {
+      final camera = await scan(tester);
+      expect(camera.open, 1);
+      final states = [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ];
+      states.forEach(tester.binding.handleAppLifecycleStateChanged);
+      await tester.pumpAndSettle();
+      expect(camera.open, 0);
+      expect(camera.streaming, isFalse);
+      for (final state in [
+        ...states.reversed.skip(1),
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(camera.open, 1);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(camera.open, 0);
+      expect(camera.streaming, isFalse);
+    });
+
+    testWidgets('leaving while the camera starts releases it', (tester) async {
+      final camera = FakeCamera()..starting = Completer();
+      await scan(tester, camera);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      camera.starting!.complete();
+      await tester.pumpAndSettle();
+      expect(camera.open, 0);
+      expect(camera.streaming, isFalse);
+    });
+
+    testWidgets('a refused permission is explained', (tester) async {
+      await scan(tester, FakeCamera()..error = 'CameraAccessDenied');
+      expect(find.textContaining('may not use the camera'), findsOneWidget);
+    });
+
+    testWidgets('a missing camera is explained', (tester) async {
+      await scan(tester, FakeCamera()..cameras.clear());
+      expect(find.textContaining('does not work right now'), findsOneWidget);
+    });
   });
 
   testWidgets('messages are sent, received and marked while waiting', (
@@ -205,15 +292,12 @@ void main() {
   testWidgets('large text fits on a small screen in both languages', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(320, 568);
-    tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
-    addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     for (final locale in const [Locale('en'), Locale('it')]) {
       tester.platformDispatcher.localesTestValue = [locale];
       await tester.pumpWidget(const SizedBox());
-      await start(tester);
+      await start(tester, null, const Size(320, 568));
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
     }

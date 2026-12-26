@@ -71,6 +71,42 @@ impl Destination {
     }
 }
 
+impl Destination {
+    /// The compact form used in invites: relay key, host length, host, queue, key.
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+        let relay = self.address.relay();
+        let host = relay.host().as_bytes();
+        // Names are limited to 253 characters, plus the port.
+        let length = u16::try_from(host.len()).expect("a valid host is short");
+        [
+            relay.key().as_slice(),
+            &length.to_be_bytes(),
+            host,
+            &self.address.queue().to_bytes(),
+            &self.key,
+        ]
+        .concat()
+    }
+
+    /// Reads what [`Destination::to_bytes`] wrote and returns the bytes after it.
+    pub(crate) fn read_from(bytes: &[u8]) -> Result<(Self, &[u8])> {
+        let (relay_key, rest) = bytes.split_first_chunk().ok_or(Error::Malformed)?;
+        let (length, rest) = rest.split_first_chunk().ok_or(Error::Malformed)?;
+        let (host, rest) = rest
+            .split_at_checked(u16::from_be_bytes(*length).into())
+            .ok_or(Error::Malformed)?;
+        let (queue, rest) = rest.split_first_chunk().ok_or(Error::Malformed)?;
+        let (key, rest) = rest.split_first_chunk().ok_or(Error::Malformed)?;
+        let host = std::str::from_utf8(host).map_err(|_| Error::Malformed)?;
+        let relay = RelayAddress::new(*relay_key, host).map_err(|_| Error::Malformed)?;
+        let destination = Self {
+            address: QueueAddress::new(relay, QueueId::from_bytes(*queue)),
+            key: *key,
+        };
+        Ok((destination, rest))
+    }
+}
+
 impl fmt::Debug for Destination {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Destination(..)")

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/strings.dart';
 import '../model.dart';
 import '../problem.dart';
+import '../qr_view.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'chats.dart';
@@ -71,13 +72,19 @@ class _InvitePanel extends StatefulWidget {
 
 class _InvitePanelState extends State<_InvitePanel> {
   static const _share = MethodChannel('im.tacita.app/share');
-  Future<String?>? _invite;
+  Future<(String, QrCode?)?>? _invite;
   bool _copied = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _invite ??= ModelScope.of(context).tacita.inviteText(chat: widget.id);
+    _invite ??= _read(ModelScope.of(context).tacita);
+  }
+
+  Future<(String, QrCode?)?> _read(Tacita tacita) async {
+    final text = await tacita.inviteText(chat: widget.id);
+    if (text == null) return null;
+    return (text, await tacita.inviteQr(chat: widget.id));
   }
 
   Future<void> _copy(String invite) async {
@@ -91,14 +98,15 @@ class _InvitePanelState extends State<_InvitePanel> {
     return FutureBuilder(
       future: _invite,
       builder: (context, snapshot) {
-        final invite = snapshot.data;
+        final data = snapshot.data;
         if (snapshot.hasError) {
           return Padding(
             padding: const EdgeInsets.all(24),
             child: Text(explain(snapshot.error!, strings)),
           );
         }
-        if (invite == null) return const SizedBox.shrink();
+        if (data == null) return const SizedBox.shrink();
+        final (invite, code) = data;
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [
@@ -112,20 +120,18 @@ class _InvitePanelState extends State<_InvitePanel> {
               style: TextStyle(color: Palette.of(context).muted),
             ),
             const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Palette.of(context).received,
-                borderRadius: BorderRadius.circular(12),
+            if (code != null) ...[
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: QrView(code, label: strings.qrLabel),
+                  ),
+                ),
               ),
-              child: Text(
-                invite,
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-              ),
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 24),
+            ],
             if (defaultTargetPlatform == TargetPlatform.android) ...[
               FilledButton(
                 onPressed: () =>

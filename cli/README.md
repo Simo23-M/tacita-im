@@ -34,6 +34,9 @@ cargo run -p tacita-cli -- invite --relay ADDRESS
 The first time it asks you to choose a passphrase, which protects the messages on
 that computer. It cannot be recovered.
 
+A phone with the [app](../app/README.md) can scan the code printed below the invite,
+instead of the next step.
+
 ## On computer B
 
 Copy the relay's address and the whole invite to B. Use the same address, and paste

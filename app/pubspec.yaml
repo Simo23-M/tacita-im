@@ -1,12 +1,13 @@
 name: tacita
 description: "Private messenger. Experimental and not audited."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.14.4
 
 dependencies:
+  camera: ^0.12.2
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -21,11 +22,13 @@ dependencies:
     path: rust_builder
 
 dev_dependencies:
+  camera_platform_interface: ^2.15.1
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
   integration_test:
     sdk: flutter
+  plugin_platform_interface: ^2.1.8
 
 flutter:
   generate: true

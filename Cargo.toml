@@ -1,4 +1,4 @@
 [workspace]
 resolver = "3"
-members = ["app/rust", "cli", "core", "net", "server"]
+members = ["app/rust", "cli", "core", "net", "qr", "server"]
 exclude = ["spikes"]

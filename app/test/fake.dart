@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:tacita/src/rust/api.dart';
 
@@ -68,6 +69,19 @@ class FakeTacita implements Tacita {
 
   @override
   Future<String?> inviteText({required String chat}) async => goodInvite;
+
+  @override
+  Future<QrCode?> inviteQr({required String chat}) async =>
+      QrCode(size: 2, border: 4, squares: Uint8List.fromList([1, 0, 0, 1]));
+
+  /// Pretends that the picture itself is the text.
+  @override
+  Future<String?> scan({
+    required List<int> luma,
+    required int width,
+    required int height,
+    required int stride,
+  }) async => luma.isEmpty ? null : String.fromCharCodes(luma);
 
   @override
   Future<String> inviteHost({required String invite}) async =>

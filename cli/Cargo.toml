@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 rpassword = "7"
 tacita-core = { path = "../core" }
 tacita-net = { path = "../net" }
+tacita-qr = { path = "../qr" }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -33,7 +33,7 @@ address ([ADR 0007](0007-ip-addresses.md)).
 
 - **There are no notifications.** Messages arrive while the app is open, or as soon as
   it is opened again. Notifications without revealing activity need their own decision.
-- Invites travel as text through another app, which can read them. That is why people
-  compare codes. Scanning a QR code in person would avoid it, but needs a shorter invite.
+- An invite sent through another app can be read there. That is why people compare
+  codes. Scanning it in person avoids that ([ADR 0014](0014-qr-codes.md)).
 - Losing or resetting the phone loses all chats.
 - Chats and unused invites cannot be deleted yet.

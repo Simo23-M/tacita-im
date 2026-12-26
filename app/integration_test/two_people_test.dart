@@ -2,11 +2,13 @@
 
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
 
@@ -46,6 +48,24 @@ void main() {
     await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     final invite = (await Clipboard.getData('text/plain'))!.text!;
+
+    // What the screen shows is what a camera reads.
+    final painted = find.descendant(
+      of: find.byType(QrView),
+      matching: find.byType(RepaintBoundary),
+    );
+    final boundary = tester.renderObject<RenderRepaintBoundary>(painted);
+    final image = await boundary.toImage(pixelRatio: 2);
+    final pixels = (await image.toByteData())!;
+    final scanned = await bob.scan(
+      luma: [
+        for (var i = 0; i < pixels.lengthInBytes; i += 4) pixels.getUint8(i),
+      ],
+      width: image.width,
+      height: image.height,
+      stride: image.width,
+    );
+    expect(scanned, invite);
 
     // Broken into lines, as some chat apps do.
     final broken = '${invite.substring(0, 200)}\n${invite.substring(200)}\n';

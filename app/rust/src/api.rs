@@ -14,6 +14,7 @@ use tacita_core::invite::Invite;
 use tacita_core::store::{Secret, Store};
 use tacita_net::messenger::{self, Messenger, Update};
 use tacita_net::relay;
+use tacita_qr::Code;
 
 use crate::frb_generated::StreamSink;
 use crate::updates::{Updates, lock};
@@ -80,6 +81,15 @@ pub struct ChatMessage {
 pub struct SafetyCodes {
     pub yours: String,
     pub theirs: String,
+}
+
+/// A QR code to draw: `size` rows of `size` squares. Leave a border as wide as
+/// `border` squares around it.
+pub struct QrCode {
+    pub size: u32,
+    pub border: u32,
+    /// Row by row: 1 is dark, 0 is light.
+    pub squares: Vec<u8>,
 }
 
 /// The running messenger. The app has one, open as long as it runs.
@@ -170,6 +180,22 @@ impl Tacita {
             .into_iter()
             .find(|invite| hex(&invite.destination.address().queue().to_bytes()) == chat)
             .map(|invite| invite.to_string()))
+    }
+
+    /// The same invite as [`Tacita::invite_text`], for a camera.
+    pub fn invite_qr(&self, chat: String) -> Result<Option<QrCode>, Problem> {
+        let code = self.invite_text(chat)?.and_then(|text| Code::new(&text));
+        Ok(code.map(|code| QrCode {
+            size: code.size() as u32,
+            border: tacita_qr::BORDER as u32,
+            squares: code.squares().iter().copied().map(u8::from).collect(),
+        }))
+    }
+
+    /// Looks for a QR code in a camera image and returns its text. `luma` holds one
+    /// brightness byte per pixel, in rows that start every `stride` bytes.
+    pub fn scan(&self, luma: Vec<u8>, width: u32, height: u32, stride: u32) -> Option<String> {
+        tacita_qr::read(&luma, width as usize, height as usize, stride as usize)
     }
 
     /// The host that will see this device's IP address if the invite is accepted.

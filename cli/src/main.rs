@@ -103,6 +103,10 @@ fn main() -> Result<()> {
 
     if let Some(invite) = messenger.with_client(Client::invites)?.pop() {
         println!("Send this invite to one person. It works once:\n\n{invite}\n");
+        if let Some(code) = tacita_qr::Code::new(&invite.to_string()) {
+            println!("A phone can scan it instead. If it does not fit, enlarge the window:\n");
+            println!("{code}");
+        }
         println!("Waiting for them to join...");
     }
     if let Some(conversation) = conversation(&messenger)? {

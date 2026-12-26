@@ -93,4 +93,8 @@ class ModelScope extends InheritedNotifier<AppModel> {
 
   static AppModel of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ModelScope>()!.notifier!;
+
+  /// Without rebuilding when it changes. For use outside of `build`.
+  static AppModel read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ModelScope>()!.notifier!;
 }

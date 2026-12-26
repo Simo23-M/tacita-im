@@ -1,0 +1,15 @@
+[package]
+name = "tacita-qr"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+qrcodegen = "1.8"
+# Reads far more blurred and tilted pictures than the smaller alternatives.
+rxing = { version = "0.9.4", default-features = false, features = ["decoders", "encoding_rs", "qrcode"] }
+
+[lints.rust]
+unsafe_code = "forbid"

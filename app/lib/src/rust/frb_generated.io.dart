@@ -62,6 +62,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage dco_decode_box_autoadd_chat_message(dynamic raw);
 
   @protected
+  QrCode dco_decode_box_autoadd_qr_code(dynamic raw);
+
+  @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw);
 
   @protected
@@ -98,10 +101,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage? dco_decode_opt_box_autoadd_chat_message(dynamic raw);
 
   @protected
+  QrCode? dco_decode_opt_box_autoadd_qr_code(dynamic raw);
+
+  @protected
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw);
 
   @protected
   Problem dco_decode_problem(dynamic raw);
+
+  @protected
+  QrCode dco_decode_qr_code(dynamic raw);
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
@@ -157,6 +166,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage sse_decode_box_autoadd_chat_message(SseDeserializer deserializer);
 
   @protected
+  QrCode sse_decode_box_autoadd_qr_code(SseDeserializer deserializer);
+
+  @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(SseDeserializer deserializer);
 
   @protected
@@ -195,12 +207,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  QrCode? sse_decode_opt_box_autoadd_qr_code(SseDeserializer deserializer);
+
+  @protected
   SafetyCodes? sse_decode_opt_box_autoadd_safety_codes(
     SseDeserializer deserializer,
   );
 
   @protected
   Problem sse_decode_problem(SseDeserializer deserializer);
+
+  @protected
+  QrCode sse_decode_qr_code(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
@@ -266,6 +284,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_qr_code(QrCode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_safety_codes(
     SafetyCodes self,
     SseSerializer serializer,
@@ -317,6 +338,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_qr_code(
+    QrCode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_safety_codes(
     SafetyCodes? self,
     SseSerializer serializer,
@@ -324,6 +351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_problem(Problem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_qr_code(QrCode self, SseSerializer serializer);
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);

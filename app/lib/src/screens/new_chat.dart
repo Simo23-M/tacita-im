@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
@@ -7,6 +8,7 @@ import '../model.dart';
 import '../problem.dart';
 import '../theme.dart';
 import 'chat.dart';
+import 'scan.dart';
 
 class NewChatScreen extends StatelessWidget {
   const NewChatScreen({super.key});
@@ -197,6 +199,14 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
     super.dispose();
   }
 
+  Future<void> _scan() async {
+    final invite = await Navigator.of(context)
+        .push(MaterialPageRoute<String>(builder: (_) => const ScanScreen()));
+    if (invite == null || !mounted) return;
+    _invite.text = invite;
+    await _read();
+  }
+
   Future<void> _read() => submit((model) async {
     final host = await model.tacita.inviteHost(invite: _invite.text);
     if (mounted) setState(() => _host = host);
@@ -224,6 +234,13 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
             _NameField(_name),
             const SizedBox(height: 24),
             _Label(strings.inviteLabel),
+            if (defaultTargetPlatform == TargetPlatform.android) ...[
+              OutlinedButton(
+                onPressed: busy ? null : _scan,
+                child: Text(strings.scan),
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: _invite,
               enabled: !busy,

@@ -11,7 +11,7 @@ Protocol, storage and sync, with no user interface and no network code.
 | `src/delivery.rs` | Resend until confirmed, ignore repeats |
 | `src/device.rs` | Encrypted 1:1 conversations. The only file that uses MLS |
 | `src/content.rs` | What a decrypted message means |
-| `src/invite.rs` | The link or QR code that starts a conversation |
+| `src/invite.rs` | The text or QR code that starts a conversation |
 | `src/error.rs` | The errors everything above returns |
 | `src/random.rs`, `src/hex.rs` | Small shared helpers |
 

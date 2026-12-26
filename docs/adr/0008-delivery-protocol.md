@@ -19,8 +19,8 @@ address, so without it they could read or delete each other's pending envelopes.
 
 **Payload.** Sealed for the queue, see [ADR 0009](0009-sealed-envelopes.md).
 
-**Invite.** `<queue address>#<queue key>.<identity>.<key package>`. It carries the key package,
-so the relay never sees it. The person who joins sends the MLS welcome, then their
+**Invite.** The queue address, its key, the identity and the key package, in the form
+described in [ADR 0014](0014-qr-codes.md). It carries the key package, so the relay never sees it. The person who joins sends the MLS welcome, then their
 own destination *inside* an encrypted message, so that the relay cannot read it.
 
 ## Alternatives
@@ -33,8 +33,6 @@ own destination *inside* an encrypted message, so that the relay cannot read it.
 
 - An invite works once. Anyone who intercepts it can use it first, so people must
   compare identity codes after connecting.
-- An invite is about 860 characters. That fits in a QR code but not in one that is
-  comfortable to scan; a more compact encoding is needed before the app can use one.
 - The person who sent the invite learns who joined only from the code they compare.
 
 ## Before anyone else uses it

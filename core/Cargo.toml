@@ -7,6 +7,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+data-encoding = "2"
 getrandom = "0.4"
 openmls = "0.10.0"
 openmls_basic_credential = "0.7.0"

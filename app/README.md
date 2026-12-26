@@ -37,7 +37,8 @@ flutter build apk --release --target-platform android-arm64
 
 The phone needs a relay it can reach: start one as explained in the
 [command-line guide](../cli/README.md), on the same network. The app and the
-command-line client can talk to each other.
+command-line client can talk to each other, and the app can scan the code that the
+other prints.
 
 ## Tests
 

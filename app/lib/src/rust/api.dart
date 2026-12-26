@@ -28,6 +28,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The host that will see this device's IP address if the invite is accepted.
   Future<String> inviteHost({required String invite});
 
+  /// The same invite as [`Tacita::invite_text`], for a camera.
+  Future<QrCode?> inviteQr({required String chat});
+
   /// The text to send to the person invited, until they use it.
   Future<String?> inviteText({required String chat});
 
@@ -49,6 +52,15 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> refresh();
 
   Future<void> rename({required String chat, required String name});
+
+  /// Looks for a QR code in a camera image and returns its text. `luma` holds one
+  /// brightness byte per pixel, in rows that start every `stride` bytes.
+  Future<String?> scan({
+    required List<int> luma,
+    required int width,
+    required int height,
+    required int stride,
+  });
 
   Future<void> send({required String chat, required String text});
 
@@ -162,6 +174,34 @@ enum Problem {
 
   /// This device could not save or read, for example because its disk is full.
   storage,
+}
+
+/// A QR code to draw: `size` rows of `size` squares. Leave a border as wide as
+/// `border` squares around it.
+class QrCode {
+  final int size;
+  final int border;
+
+  /// Row by row: 1 is dark, 0 is light.
+  final Uint8List squares;
+
+  const QrCode({
+    required this.size,
+    required this.border,
+    required this.squares,
+  });
+
+  @override
+  int get hashCode => size.hashCode ^ border.hashCode ^ squares.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QrCode &&
+          runtimeType == other.runtimeType &&
+          size == other.size &&
+          border == other.border &&
+          squares == other.squares;
 }
 
 /// What two people compare to be sure that nobody is between them.

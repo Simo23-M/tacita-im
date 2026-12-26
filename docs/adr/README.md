@@ -18,3 +18,4 @@ add a new record that supersedes the old one.
 | [0011](0011-relay-connections.md) | Encrypted connections and relay identity | Accepted for development |
 | [0012](0012-relay-storage.md) | What the relay keeps, and for how long | Accepted for development |
 | [0013](0013-mobile-app.md) | The mobile app | Accepted for development |
+| [0014](0014-qr-codes.md) | Invites as QR codes | Accepted for development |
