@@ -1,0 +1,114 @@
+import 'dart:async';
+
+import 'package:tacita/src/rust/api.dart';
+
+const goodRelay = 'key@relay.example';
+const goodInvite = 'invite';
+
+/// Stands in for the Rust side: same answers, no network and no disk.
+class FakeTacita implements Tacita {
+  final _updates = StreamController<AppUpdate>();
+  final chatList = <ChatSummary>[];
+  final messageLists = <String, List<ChatMessage>>{};
+  final sent = <String>[];
+  Problem? failure;
+  int refreshes = 0;
+
+  void update(AppUpdate update) => _updates.add(update);
+
+  void add(
+    String name,
+    ChatState state, [
+    List<ChatMessage> messages = const [],
+  ]) {
+    messageLists[name] = [...messages];
+    chatList.add(_chat(name, state));
+  }
+
+  ChatSummary _chat(String name, ChatState state) => ChatSummary(
+    id: name,
+    name: name,
+    state: state,
+    last: messageLists[name]?.firstOrNull,
+  );
+
+  T _answer<T>(T value) => failure == null ? value : throw failure!;
+
+  @override
+  Stream<AppUpdate> updates() {
+    update(AppUpdate.chats);
+    return _updates.stream;
+  }
+
+  @override
+  Future<List<ChatSummary>> chats() async => _answer([...chatList]);
+
+  @override
+  Future<List<ChatMessage>> messages({
+    required String chat,
+    required int limit,
+  }) async => _answer(messageLists[chat]!.take(limit).toList());
+
+  @override
+  Future<void> send({required String chat, required String text}) async {
+    _answer(null);
+    sent.add(text);
+    messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
+  }
+
+  @override
+  Future<String?> lastRelay() async => goodRelay;
+
+  @override
+  Future<String> invite({required String name, required String relay}) async {
+    if (relay != goodRelay) throw Problem.invalidRelay;
+    add(name, ChatState.invited);
+    return _answer(name);
+  }
+
+  @override
+  Future<String?> inviteText({required String chat}) async => goodInvite;
+
+  @override
+  Future<String> inviteHost({required String invite}) async =>
+      invite == goodInvite ? 'relay.example' : throw Problem.invalidInvite;
+
+  @override
+  Future<String> accept({required String name, required String invite}) async {
+    _answer(null);
+    add(name, ChatState.ready);
+    return name;
+  }
+
+  @override
+  Future<void> rename({required String chat, required String name}) async {
+    final index = chatList.indexWhere((candidate) => candidate.id == chat);
+    chatList[index] = ChatSummary(
+      id: chat,
+      name: name,
+      state: chatList[index].state,
+    );
+  }
+
+  @override
+  Future<SafetyCodes?> codes({required String chat}) async =>
+      const SafetyCodes(yours: '11 22', theirs: '33 44');
+
+  @override
+  Future<void> refresh() async => refreshes++;
+
+  @override
+  void dispose() {}
+
+  @override
+  bool get isDisposed => false;
+}
+
+extension Texts on String {
+  ChatMessage from({
+    required bool outgoing,
+    bool waiting = false,
+    int time = 1767000000,
+  }) =>
+      ChatMessage(text: this, outgoing: outgoing, waiting: waiting, time: time);
+}

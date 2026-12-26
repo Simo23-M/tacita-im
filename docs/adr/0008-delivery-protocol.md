@@ -34,7 +34,7 @@ own destination *inside* an encrypted message, so that the relay cannot read it.
 - An invite works once. Anyone who intercepts it can use it first, so people must
   compare identity codes after connecting.
 - An invite is about 860 characters. That fits in a QR code but not in one that is
-  comfortable to scan; a more compact encoding is needed before the Android app.
+  comfortable to scan; a more compact encoding is needed before the app can use one.
 - The person who sent the invite learns who joined only from the code they compare.
 
 ## Before anyone else uses it

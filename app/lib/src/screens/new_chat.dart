@@ -1,0 +1,306 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/strings.dart';
+import '../model.dart';
+import '../problem.dart';
+import '../theme.dart';
+import 'chat.dart';
+
+class NewChatScreen extends StatelessWidget {
+  const NewChatScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(Strings.of(context).newChat)),
+    body: const SafeArea(
+      child: Padding(padding: EdgeInsets.all(24), child: NewChatOptions()),
+    ),
+  );
+}
+
+/// The two ways to start: only one of the two people creates the invite.
+class NewChatOptions extends StatelessWidget {
+  const NewChatOptions({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    void open(Widget screen) => unawaited(
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => screen)),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FilledButton(
+          onPressed: () => open(const InviteScreen()),
+          child: Text(strings.createInvite),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: () => open(const AcceptScreen()),
+          child: Text(strings.haveInvite),
+        ),
+      ],
+    );
+  }
+}
+
+/// Runs one action at a time and shows what went wrong.
+mixin _Submitting<T extends StatefulWidget> on State<T> {
+  bool busy = false;
+  String? problem;
+
+  Future<void> submit(Future<void> Function(AppModel model) action) async {
+    if (busy) return;
+    final model = ModelScope.of(context);
+    setState(() {
+      busy = true;
+      problem = null;
+    });
+    try {
+      await action(model);
+    } catch (error) {
+      if (mounted) problem = explain(error, Strings.of(context));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Leaves the list of chats behind the new one.
+  void showChat(String id) {
+    if (!mounted) return;
+    unawaited(
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => ChatScreen(id: id)),
+        (route) => route.isFirst,
+      ),
+    );
+  }
+
+  Widget get problemText => problem == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              problem!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        );
+}
+
+class InviteScreen extends StatefulWidget {
+  const InviteScreen({super.key});
+
+  @override
+  State<InviteScreen> createState() => _InviteScreenState();
+}
+
+class _InviteScreenState extends State<InviteScreen> with _Submitting {
+  final _name = TextEditingController();
+  final _relay = TextEditingController();
+  bool _proposed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_proposed) return;
+    _proposed = true;
+    unawaited(_proposeRelay(ModelScope.of(context)));
+  }
+
+  Future<void> _proposeRelay(AppModel model) async {
+    try {
+      final last = await model.tacita.lastRelay();
+      if (mounted && last != null && _relay.text.isEmpty) _relay.text = last;
+    } catch (_) {
+      // Only a convenience: the field stays empty.
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _relay.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() => submit((model) async {
+    final chat = await model.tacita.invite(
+      name: _name.text,
+      relay: _relay.text,
+    );
+    await model.reload();
+    showChat(chat);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(strings.createInvite)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            _NameField(_name),
+            const SizedBox(height: 24),
+            _Label(strings.relayLabel),
+            TextField(
+              controller: _relay,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              keyboardType: TextInputType.multiline,
+              minLines: 2,
+              maxLines: 4,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+              decoration: InputDecoration(helperText: strings.relayHelp),
+            ),
+            const SizedBox(height: 32),
+            FilledButton(
+              onPressed: busy ? null : _create,
+              child: Text(busy ? strings.connecting : strings.create),
+            ),
+            problemText,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AcceptScreen extends StatefulWidget {
+  const AcceptScreen({super.key});
+
+  @override
+  State<AcceptScreen> createState() => _AcceptScreenState();
+}
+
+class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
+  final _name = TextEditingController();
+  final _invite = TextEditingController();
+
+  /// Set once the invite has been read. Accepting shows this device's IP address
+  /// to that host, so people decide first (ADR 0007).
+  String? _host;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _invite.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() => submit((model) async {
+    final host = await model.tacita.inviteHost(invite: _invite.text);
+    if (mounted) setState(() => _host = host);
+  });
+
+  Future<void> _accept() => submit((model) async {
+    final chat = await model.tacita.accept(
+      name: _name.text,
+      invite: _invite.text,
+    );
+    await model.reload();
+    showChat(chat);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final host = _host;
+    return Scaffold(
+      appBar: AppBar(title: Text(strings.haveInvite)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            _NameField(_name),
+            const SizedBox(height: 24),
+            _Label(strings.inviteLabel),
+            TextField(
+              controller: _invite,
+              enabled: !busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              keyboardType: TextInputType.multiline,
+              minLines: 3,
+              maxLines: 6,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+              decoration: InputDecoration(hintText: strings.inviteHint),
+              onChanged: (_) => setState(() => _host = null),
+            ),
+            if (host != null) ...[
+              const SizedBox(height: 24),
+              Text(host, style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text(
+                strings.relayNotice,
+                style: TextStyle(color: Palette.of(context).muted),
+              ),
+            ],
+            const SizedBox(height: 32),
+            FilledButton(
+              onPressed: busy ? null : (host == null ? _read : _accept),
+              child: Text(
+                busy
+                    ? strings.connecting
+                    : host == null
+                    ? strings.next
+                    : strings.accept,
+              ),
+            ),
+            problemText,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NameField extends StatelessWidget {
+  const _NameField(this.controller);
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Label(strings.nameLabel),
+        TextField(
+          controller: controller,
+          maxLength: 60,
+          enableIMEPersonalizedLearning: false,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.next,
+          decoration: InputDecoration(
+            helperText: strings.nameHelp,
+            counterText: '',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Label extends StatelessWidget {
+  const _Label(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
+  );
+}

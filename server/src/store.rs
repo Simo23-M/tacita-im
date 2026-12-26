@@ -261,6 +261,22 @@ mod tests {
     }
 
     #[test]
+    fn envelopes_come_out_in_the_order_they_arrived() {
+        let mut store = Store::in_memory();
+        store.create(&QUEUE, &KEY, DAY).unwrap();
+        // Ids are random, so their order must not matter.
+        let order = [[9; 16], [3; 16], [7; 16], [1; 16]];
+        for id in &order {
+            store.deliver(&QUEUE, id, b"envelope", DAY).unwrap();
+        }
+        for id in &order {
+            assert_eq!(ids(&mut store, DAY), Some(*id));
+            store.confirm(&QUEUE, &KEY, id, DAY).unwrap();
+        }
+        assert_eq!(ids(&mut store, DAY), None);
+    }
+
+    #[test]
     fn uncollected_envelopes_expire() {
         let mut store = Store::in_memory();
         store.create(&QUEUE, &KEY, DAY).unwrap();

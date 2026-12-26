@@ -1,7 +1,8 @@
 # Architecture
 
 Status: draft. So far there are 1:1 conversations in the [core](../core/README.md),
-a relay and a [command-line client](../cli/README.md).
+a relay, a [command-line client](../cli/README.md) and an
+[app](../app/README.md).
 
 ```mermaid
 flowchart LR

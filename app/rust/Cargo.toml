@@ -1,0 +1,19 @@
+[package]
+name = "tacita_app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[dependencies]
+# The same version as in pubspec.yaml and in the code generator.
+flutter_rust_bridge = "=2.13.0"
+tacita-core = { path = "../../core" }
+tacita-net = { path = "../../net" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(frb_expand)"] }

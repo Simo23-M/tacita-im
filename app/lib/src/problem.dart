@@ -1,0 +1,17 @@
+import '../l10n/strings.dart';
+import 'rust/api.dart';
+
+/// Explains what went wrong. Takes any error, because a bug must also end up as a
+/// sentence on the screen and not as a frozen button.
+String explain(Object error, Strings strings) => switch (error) {
+  Problem.invalidRelay => strings.problemInvalidRelay,
+  Problem.invalidInvite => strings.problemInvalidInvite,
+  Problem.otherRelay => strings.problemOtherRelay,
+  Problem.relayUnreachable => strings.problemUnreachable,
+  Problem.wrongRelay => strings.problemWrongRelay,
+  Problem.messageTooLong => strings.problemTooLong,
+  Problem.locked => strings.problemLocked,
+  Problem.newerDatabase => strings.problemNewer,
+  Problem.storage => strings.problemStorage,
+  _ => strings.problemUnexpected,
+};

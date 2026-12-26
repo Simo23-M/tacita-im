@@ -1,0 +1,86 @@
+// The whole app with the real core and a real relay. See ../README.md.
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:tacita/src/app.dart';
+import 'package:tacita/src/rust/api.dart';
+import 'package:tacita/src/rust/frb_generated.dart';
+
+const relay = String.fromEnvironment('RELAY');
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('two people meet and talk', (tester) async {
+    expect(relay, isNotEmpty, reason: 'pass --dart-define=RELAY=<address>');
+    await RustLib.init();
+    final folder = await Directory.systemTemp.createTemp('tacita');
+    addTearDown(() => folder.delete(recursive: true));
+    Future<Tacita> open(String name) => Tacita.open(
+      path: '${folder.path}/$name.db',
+      key: List.filled(32, name.length),
+    );
+    Future<void> waitFor(Finder finder) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (finder.evaluate().isEmpty) {
+        if (DateTime.now().isAfter(end)) fail('never appeared: $finder');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    // Alice uses the app, Bob the same bridge without a screen.
+    final bob = await open('bob');
+    await tester.pumpWidget(TacitaApp(open: () => open('alice')));
+    await waitFor(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Bob');
+    await tester.enterText(find.byType(TextField).last, relay);
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.byType(OutlinedButton));
+    await tester.tap(find.byType(OutlinedButton).last);
+    await tester.pumpAndSettle();
+    final invite = (await Clipboard.getData('text/plain'))!.text!;
+
+    // Broken into lines, as some chat apps do.
+    final broken = '${invite.substring(0, 200)}\n${invite.substring(200)}\n';
+    expect(relay, endsWith(await bob.inviteHost(invite: broken)));
+    final chat = await bob.accept(name: 'Alice', invite: broken);
+    await bob.send(chat: chat, text: 'ciao da Bob');
+
+    // The invite gives way to the conversation by itself.
+    await waitFor(find.text('ciao da Bob'));
+    await tester.enterText(find.byType(TextField), 'ciao da Alice');
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await waitFor(find.text('ciao da Alice'));
+    final end = DateTime.now().add(const Duration(seconds: 20));
+    List<ChatMessage> messages;
+    do {
+      await tester.pump(const Duration(milliseconds: 50));
+      messages = await bob.messages(chat: chat, limit: 10);
+    } while (messages.length < 2 && DateTime.now().isBefore(end));
+    expect(messages.first.text, 'ciao da Alice');
+    expect(messages.first.outgoing, isFalse);
+
+    // Both see the same two codes, the other way round.
+    final codes = (await bob.codes(chat: chat))!;
+    await tester.tap(find.byIcon(Icons.info_outline));
+    await tester.pumpAndSettle();
+    final shown = tester
+        .widgetList<SelectableText>(find.byType(SelectableText))
+        .map((text) => text.data!.split(RegExp(r'\s+')).join(' '));
+    expect(shown, containsAllInOrder([codes.theirs, codes.yours]));
+
+    // Its own invite is of no use to Alice.
+    await expectLater(
+      bob.accept(name: '', invite: 'tacita://nonsense'),
+      throwsA(Problem.invalidInvite),
+    );
+    bob.dispose();
+  });
+}
