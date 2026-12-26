@@ -1,12 +1,15 @@
 //! What a contact with modified software could send. OpenMLS is used directly
-//! here, because `Device` cannot produce these messages.
+//! here, because `TestDevice` cannot produce these messages.
 
+mod common;
+
+use common::TestDevice;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use tacita_core::Error;
-use tacita_core::device::{CIPHERSUITE, ConversationId, Device};
+use tacita_core::device::{CIPHERSUITE, ConversationId};
 
 struct Attacker {
     provider: OpenMlsRustCrypto,
@@ -71,9 +74,9 @@ fn received(bytes: &[u8]) -> KeyPackage {
         .unwrap()
 }
 
-fn joined(id: &[u8]) -> (Attacker, MlsGroup, Device, ConversationId) {
+fn joined(id: &[u8]) -> (Attacker, MlsGroup, TestDevice, ConversationId) {
     let attacker = Attacker::new();
-    let mut victim = Device::new().unwrap();
+    let mut victim = TestDevice::new().unwrap();
     let key_package = received(&victim.key_package().unwrap());
     let (group, welcome) = attacker.invite(id, &[key_package]);
     let conversation = victim.join(&welcome).unwrap();
@@ -83,7 +86,7 @@ fn joined(id: &[u8]) -> (Attacker, MlsGroup, Device, ConversationId) {
 #[test]
 fn a_hidden_third_member_is_refused() {
     let (attacker, accomplice) = (Attacker::new(), Attacker::new());
-    let mut victim = Device::new().unwrap();
+    let mut victim = TestDevice::new().unwrap();
     let members = [
         received(&victim.key_package().unwrap()),
         accomplice.key_package(CIPHERSUITE),
@@ -140,7 +143,7 @@ fn group_changes_are_refused_and_leave_the_conversation_intact() {
 #[test]
 fn another_ciphersuite_is_refused() {
     let attacker = Attacker::new();
-    let mut victim = Device::new().unwrap();
+    let mut victim = TestDevice::new().unwrap();
     let other = Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519;
     let key_package = MlsMessageOut::from(attacker.key_package(other))
         .tls_serialize_detached()
@@ -154,7 +157,7 @@ fn another_ciphersuite_is_refused() {
 
 #[test]
 fn a_device_cannot_talk_to_itself_or_read_its_own_messages() {
-    let mut device = Device::new().unwrap();
+    let mut device = TestDevice::new().unwrap();
     let key_package = device.key_package().unwrap();
     let identity = device.identity();
     assert_eq!(
@@ -179,7 +182,7 @@ fn altered(bytes: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
 
 #[test]
 fn changing_any_single_byte_is_detected_and_never_panics() {
-    let (mut alice, mut bob) = (Device::new().unwrap(), Device::new().unwrap());
+    let (mut alice, mut bob) = (TestDevice::new().unwrap(), TestDevice::new().unwrap());
     let identity = bob.identity();
     let key_package = bob.key_package().unwrap();
     for bad in altered(&key_package) {

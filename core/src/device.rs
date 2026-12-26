@@ -6,20 +6,28 @@
 //!
 //! The output still shows a group id and its true length. It must be sealed
 //! before it leaves the device: see [`mailbox`](crate::mailbox).
+//!
+//! Nothing is kept in memory between calls. Each one reads the state from the
+//! database and writes it back in the caller's transaction, so if that is undone,
+//! everything here is too.
 
-use std::collections::HashMap;
 use std::fmt;
 
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
-    BasicCredential, Ciphersuite, CredentialWithKey, KeyPackage, KeyPackageIn, MlsGroup,
-    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
-    OpenMlsProvider as _, ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome,
-    Welcome,
+    BasicCredential, Ciphersuite, CreationFromExternalError, CredentialWithKey, GroupId,
+    KeyPackage, KeyPackageIn, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
+    MlsMessageIn, MlsMessageOut, OpenMlsProvider, ProcessMessageError, ProcessedMessageContent,
+    ProtocolMessage, ProtocolVersion, StagedWelcome, Welcome, WelcomeError,
 };
 use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_rust_crypto::RustCrypto;
+use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
+use rusqlite::{Connection, OptionalExtension as _};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
+use crate::store::Transaction;
 use crate::{Error, Result};
 
 /// See ADR 0001.
@@ -28,9 +36,46 @@ pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_
 /// Both devices of a 1:1 conversation. Multi-device support will change this.
 const MEMBERS: usize = 2;
 
-/// Cryptography, randomness and key storage for OpenMLS. This one keeps keys in
-/// memory. Saving them to disk means changing this type.
-type Provider = OpenMlsRustCrypto;
+/// Cryptography, randomness and key storage for OpenMLS.
+struct Provider<'a> {
+    crypto: RustCrypto,
+    storage: SqliteStorageProvider<Json, &'a Connection>,
+}
+
+impl<'a> OpenMlsProvider for Provider<'a> {
+    type CryptoProvider = RustCrypto;
+    type RandProvider = RustCrypto;
+    type StorageProvider = SqliteStorageProvider<Json, &'a Connection>;
+
+    fn storage(&self) -> &Self::StorageProvider {
+        &self.storage
+    }
+
+    fn crypto(&self) -> &RustCrypto {
+        &self.crypto
+    }
+
+    fn rand(&self) -> &RustCrypto {
+        &self.crypto
+    }
+}
+
+/// How OpenMLS state is written in the database. Changing it would make existing
+/// databases unreadable.
+#[derive(Default)]
+pub(crate) struct Json;
+
+impl Codec for Json {
+    type Error = serde_json::Error;
+
+    fn to_vec<T: Serialize>(value: &T) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(value)
+    }
+
+    fn from_slice<T: DeserializeOwned>(slice: &[u8]) -> serde_json::Result<T> {
+        serde_json::from_slice(slice)
+    }
+}
 
 /// A device's public signature key. This is what a QR code carries.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -60,24 +105,45 @@ impl ConversationId {
     fn of(group: &MlsGroup) -> Self {
         Self(group.group_id().to_vec())
     }
+
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
 }
 
-pub struct Device {
-    provider: Provider,
+/// The device whose keys and conversations are in the database.
+pub struct Device<'a> {
+    provider: Provider<'a>,
     signer: SignatureKeyPair,
-    conversations: HashMap<ConversationId, MlsGroup>,
 }
 
-impl Device {
-    /// Creates a device with a new identity.
-    pub fn new() -> Result<Self> {
-        let signer = SignatureKeyPair::new(CIPHERSUITE.signature_algorithm())
-            .map_err(|_| Error::Crypto("create signature keys"))?;
-        Ok(Self {
-            provider: Provider::default(),
-            signer,
-            conversations: HashMap::new(),
-        })
+impl<'a> Device<'a> {
+    /// Loads the device, or creates one with a new identity if there is none.
+    pub fn open(db: &'a Transaction) -> Result<Self> {
+        let provider = Provider {
+            crypto: RustCrypto::default(),
+            storage: SqliteStorageProvider::new(&db.sql),
+        };
+        let scheme = CIPHERSUITE.signature_algorithm();
+        let sql = "SELECT identity FROM device";
+        let identity: Option<Vec<u8>> = db.sql.query_row(sql, [], |row| row.get(0)).optional()?;
+        let signer = match identity {
+            Some(identity) => SignatureKeyPair::read(&provider.storage, &identity, scheme)
+                .ok_or(Error::Damaged)?,
+            None => {
+                let signer = SignatureKeyPair::new(scheme)
+                    .map_err(|_| Error::Crypto("create signature keys"))?;
+                signer.store(&provider.storage)?;
+                let sql = "INSERT INTO device (identity) VALUES (?1)";
+                db.sql.execute(sql, [signer.public()])?;
+                signer
+            }
+        };
+        Ok(Self { provider, signer })
     }
 
     pub fn identity(&self) -> Identity {
@@ -86,7 +152,7 @@ impl Device {
 
     /// Creates a single-use key package, which lets someone start a conversation
     /// with this device while it is offline.
-    pub fn key_package(&mut self) -> Result<Vec<u8>> {
+    pub fn key_package(&self) -> Result<Vec<u8>> {
         // The private half stays in the provider's storage.
         let bundle = KeyPackage::builder()
             .build(CIPHERSUITE, &self.provider, &self.signer, self.credential())
@@ -100,7 +166,7 @@ impl Device {
     /// belong to `expected`, the identity read from the invite. Otherwise a third
     /// person could substitute their own.
     pub fn start_conversation(
-        &mut self,
+        &self,
         expected: &Identity,
         key_package: &[u8],
     ) -> Result<(ConversationId, Vec<u8>)> {
@@ -130,14 +196,12 @@ impl Device {
             .map_err(|_| Error::Crypto("apply commit"))?;
 
         let welcome = encode(&welcome)?;
-        Ok((self.remember(group), welcome))
+        Ok((ConversationId::of(&group), welcome))
     }
 
-    /// Joins the conversation described by a welcome message.
-    ///
-    /// Any welcome addressed to one of this device's key packages uses that key
-    /// package up, even if it is then rejected.
-    pub fn join(&mut self, welcome: &[u8]) -> Result<ConversationId> {
+    /// Joins the conversation described by a welcome message, using up the key
+    /// package it was made for.
+    pub fn join(&self, welcome: &[u8]) -> Result<ConversationId> {
         let welcome = decode_welcome(welcome)?;
         let staged = StagedWelcome::new_from_welcome(
             &self.provider,
@@ -145,23 +209,18 @@ impl Device {
             welcome,
             None,
         )
-        .map_err(|_| Error::Rejected)?;
+        .map_err(welcome_error)?;
         // Without this check a third device could listen in unnoticed.
         if staged.members().count() != MEMBERS {
             return Err(Error::Rejected);
         }
-        let group = staged
-            .into_group(&self.provider)
-            .map_err(|_| Error::Rejected)?;
-        Ok(self.remember(group))
+        let group = staged.into_group(&self.provider).map_err(welcome_error)?;
+        Ok(ConversationId::of(&group))
     }
 
     /// The identity of the other device in the conversation.
     pub fn peer(&self, conversation: &ConversationId) -> Result<Identity> {
-        let group = self
-            .conversations
-            .get(conversation)
-            .ok_or(Error::UnknownConversation)?;
+        let group = self.group(conversation)?;
         group
             .members()
             .find(|member| member.index != group.own_leaf_index())
@@ -169,11 +228,8 @@ impl Device {
             .ok_or(Error::Crypto("find the other member"))
     }
 
-    pub fn encrypt(&mut self, conversation: &ConversationId, plaintext: &[u8]) -> Result<Vec<u8>> {
-        let group = self
-            .conversations
-            .get_mut(conversation)
-            .ok_or(Error::UnknownConversation)?;
+    pub fn encrypt(&self, conversation: &ConversationId, plaintext: &[u8]) -> Result<Vec<u8>> {
+        let mut group = self.group(conversation)?;
         let message = group
             .create_message(&self.provider, &self.signer, plaintext)
             .map_err(|_| Error::Crypto("encrypt"))?;
@@ -182,14 +238,14 @@ impl Device {
 
     /// Decrypts a message. Accepts application messages only: changes to the
     /// group are [`Error::Rejected`] until multi-device exists.
-    pub fn decrypt(&mut self, conversation: &ConversationId, message: &[u8]) -> Result<Vec<u8>> {
-        let group = self
-            .conversations
-            .get_mut(conversation)
-            .ok_or(Error::UnknownConversation)?;
+    pub fn decrypt(&self, conversation: &ConversationId, message: &[u8]) -> Result<Vec<u8>> {
+        let mut group = self.group(conversation)?;
         let processed = group
             .process_message(&self.provider, decode_protocol_message(message)?)
-            .map_err(|_| Error::Rejected)?;
+            .map_err(|error| match error {
+                ProcessMessageError::StorageError(error) => error.into(),
+                _ => Error::Rejected,
+            })?;
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
             // Nothing has been applied yet, so dropping it leaves the group as it was.
@@ -206,10 +262,20 @@ impl Device {
         }
     }
 
-    fn remember(&mut self, group: MlsGroup) -> ConversationId {
-        let id = ConversationId::of(&group);
-        self.conversations.insert(id.clone(), group);
-        id
+    fn group(&self, conversation: &ConversationId) -> Result<MlsGroup> {
+        let id = GroupId::from_slice(conversation.as_bytes());
+        MlsGroup::load(self.provider.storage(), &id)?.ok_or(Error::UnknownConversation)
+    }
+}
+
+/// A full disk must not look like a bad welcome, or a good one would be lost.
+fn welcome_error(error: WelcomeError<rusqlite::Error>) -> Error {
+    match error {
+        WelcomeError::StorageError(error)
+        | WelcomeError::PublicGroupError(CreationFromExternalError::WriteToStorageError(error)) => {
+            error.into()
+        }
+        _ => Error::Rejected,
     }
 }
 

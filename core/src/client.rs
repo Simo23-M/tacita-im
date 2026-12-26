@@ -1,0 +1,403 @@
+//! Everything an app needs, one method per action.
+//!
+//! Each action is one database transaction. This is where the rule "save together
+//! what belongs together" is applied, so apps should use [`Client`] and not the
+//! modules below it.
+
+use std::time::{Duration, SystemTime};
+
+use rusqlite::{OptionalExtension as _, params};
+
+use crate::address::{QueueAddress, QueueId};
+use crate::content::Content;
+use crate::delivery::{Envelope, EnvelopeId, Inbox, Outbox};
+use crate::device::{ConversationId, Device, Identity};
+use crate::invite::Invite;
+use crate::mailbox::{Destination, Mailbox};
+use crate::store::{Store, Transaction};
+use crate::{Error, Result};
+
+/// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
+const MAX_TEXT: usize = 32 * 1024;
+
+/// What an incoming envelope caused. Like [`Content`], it has no `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Event {
+    /// The other side can now be written to. People should compare identities.
+    Connected(ConversationId),
+    /// Already saved in the history.
+    Message(ConversationId, Content),
+    /// The envelope was invalid, or from a newer version of Tacita.
+    Refused(Error),
+}
+
+/// A message in the history.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Message {
+    /// Written on this device, not received.
+    pub outgoing: bool,
+    /// By this device's clock.
+    pub time: SystemTime,
+    pub content: Content,
+}
+
+pub struct Client {
+    store: Store,
+}
+
+impl Client {
+    /// Creates the device's identity if the database is new.
+    pub fn open(mut store: Store) -> Result<Self> {
+        store.transaction(|db| Device::open(db).map(drop))?;
+        Ok(Self { store })
+    }
+
+    pub fn identity(&mut self) -> Result<Identity> {
+        self.store
+            .transaction(|db| Ok(Device::open(db)?.identity()))
+    }
+
+    /// Creates an invite for one person, who will write to a new queue on `relay`.
+    pub fn invite(&mut self, relay: &str) -> Result<Invite> {
+        self.store.transaction(|db| {
+            let device = Device::open(db)?;
+            let mailbox = Mailbox::new(relay)?;
+            mailbox.save(db)?;
+            let invite = Invite {
+                destination: mailbox.destination()?,
+                identity: device.identity(),
+                key_package: device.key_package()?,
+            };
+            db.sql.execute(
+                "UPDATE mailboxes SET key_package = ?2 WHERE queue = ?1",
+                params![mailbox.address().queue().to_bytes(), invite.key_package],
+            )?;
+            Ok(invite)
+        })
+    }
+
+    /// The invites that nobody has used yet, oldest first.
+    pub fn invites(&mut self) -> Result<Vec<Invite>> {
+        self.store.transaction(|db| {
+            let identity = Device::open(db)?.identity();
+            let mut invites = Vec::new();
+            for mailbox in Mailbox::load_all(db)? {
+                let key_package: Option<Vec<u8>> = db.sql.query_row(
+                    "SELECT key_package FROM mailboxes WHERE queue = ?1",
+                    [mailbox.address().queue().to_bytes()],
+                    |row| row.get(0),
+                )?;
+                if let Some(key_package) = key_package {
+                    invites.push(Invite {
+                        destination: mailbox.destination()?,
+                        identity: identity.clone(),
+                        key_package,
+                    });
+                }
+            }
+            Ok(invites)
+        })
+    }
+
+    /// Accepts an invite, receiving on a new queue on `relay`. Queues what the
+    /// other side needs to join.
+    pub fn accept(&mut self, invite: &Invite, relay: &str) -> Result<ConversationId> {
+        ensure_same_relay(relay, &invite.destination)?;
+        self.store.transaction(|db| {
+            let device = Device::open(db)?;
+            let mailbox = Mailbox::new(relay)?;
+            mailbox.save(db)?;
+            let (conversation, welcome) =
+                device.start_conversation(&invite.identity, &invite.key_package)?;
+            Outbox::new(db).push(&invite.destination, &welcome)?;
+            db.sql.execute(
+                "INSERT INTO conversations (id, mailbox, peer) VALUES (?1, ?2, ?3)",
+                params![
+                    conversation.as_bytes(),
+                    mailbox.address().queue().to_bytes(),
+                    invite.destination.to_string(),
+                ],
+            )?;
+            // Sent encrypted, so the relay cannot read it.
+            let reply_to = Content::ReplyAddress(mailbox.destination()?);
+            enqueue(db, &conversation, &reply_to)?;
+            Ok(conversation)
+        })
+    }
+
+    /// Every conversation, oldest first.
+    pub fn conversations(&mut self) -> Result<Vec<ConversationId>> {
+        self.store.transaction(|db| {
+            db.sql
+                .prepare("SELECT id FROM conversations ORDER BY rowid")?
+                .query_map([], |row| row.get(0).map(ConversationId::from_bytes))?
+                .map(|id| Ok(id?))
+                .collect()
+        })
+    }
+
+    /// Who the other side is.
+    pub fn peer(&mut self, conversation: &ConversationId) -> Result<Identity> {
+        self.store
+            .transaction(|db| Device::open(db)?.peer(conversation))
+    }
+
+    /// The last `limit` messages of a conversation, oldest first.
+    pub fn history(&mut self, conversation: &ConversationId, limit: u32) -> Result<Vec<Message>> {
+        self.store.transaction(|db| {
+            let sql = "SELECT outgoing, time, content FROM messages
+                       WHERE conversation = ?1 ORDER BY number DESC LIMIT ?2";
+            let mut messages = db
+                .sql
+                .prepare(sql)?
+                .query_map(params![conversation.as_bytes(), limit], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get::<_, Vec<u8>>(2)?))
+                })?
+                .map(|row| {
+                    let (outgoing, seconds, content) = row?;
+                    Ok(Message {
+                        outgoing,
+                        time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+                        content: Content::decode(&content).map_err(|_| Error::Damaged)?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            messages.reverse();
+            Ok(messages)
+        })
+    }
+
+    /// Encrypts a text, saves it in the history and queues it for sending.
+    pub fn send(&mut self, conversation: &ConversationId, text: &str) -> Result<()> {
+        if text.len() > MAX_TEXT {
+            return Err(Error::TooLong);
+        }
+        let content = Content::Text(text.to_owned());
+        self.store.transaction(|db| {
+            enqueue(db, conversation, &content)?;
+            record(db, conversation, true, &content)
+        })
+    }
+
+    /// The next envelope to give to the relay. Once the relay has it, call
+    /// [`Client::sent`].
+    pub fn next_to_send(&mut self) -> Result<Option<Envelope>> {
+        self.store.transaction(|db| Outbox::new(db).oldest())
+    }
+
+    pub fn sent(&mut self, id: EnvelopeId) -> Result<()> {
+        self.store
+            .transaction(|db| Outbox::new(db).confirm(id).map(drop))
+    }
+
+    /// How many envelopes are still to be sent.
+    pub fn unsent(&mut self) -> Result<usize> {
+        self.store.transaction(|db| Outbox::new(db).count())
+    }
+
+    /// The queues to fetch envelopes from, oldest first.
+    pub fn mailboxes(&mut self) -> Result<Vec<Mailbox>> {
+        self.store.transaction(Mailbox::load_all)
+    }
+
+    /// Processes an envelope fetched from one of the mailboxes.
+    ///
+    /// `Ok`, even if the envelope was refused, means that it has been dealt with
+    /// and saved: tell the relay to delete it. `Err` means that this device had a
+    /// problem, such as a full disk, and nothing changed: leave the envelope on
+    /// the relay and try again later, or the message is lost.
+    pub fn receive(
+        &mut self,
+        queue: QueueId,
+        id: EnvelopeId,
+        payload: &[u8],
+    ) -> Result<Option<Event>> {
+        let result = self.store.transaction(|db| {
+            let inbox = Inbox::new(db);
+            if inbox.is_duplicate(id)? {
+                return Ok(None);
+            }
+            let mailbox = Mailbox::load(db, queue)?.ok_or(Error::UnknownConversation)?;
+            let event = process(db, &mailbox, &mailbox.open(payload)?)?;
+            inbox.mark_processed(id)?;
+            Ok(event)
+        });
+        match result {
+            Err(error) if error.blames_the_envelope() => Ok(Some(Event::Refused(error))),
+            result => result,
+        }
+    }
+}
+
+fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option<Event>> {
+    let device = Device::open(db)?;
+    let queue = mailbox.address().queue().to_bytes();
+    let row: Option<(Vec<u8>, bool)> = db
+        .sql
+        .query_row(
+            "SELECT id, peer IS NOT NULL FROM conversations WHERE mailbox = ?1",
+            [queue],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((conversation, connected)) = row else {
+        let conversation = device.join(message)?;
+        let sql = "INSERT INTO conversations (id, mailbox) VALUES (?1, ?2)";
+        db.sql
+            .execute(sql, params![conversation.as_bytes(), queue])?;
+        let sql = "UPDATE mailboxes SET key_package = NULL WHERE queue = ?1";
+        db.sql.execute(sql, [queue])?;
+        return Ok(None);
+    };
+
+    let conversation = ConversationId::from_bytes(conversation);
+    let plaintext = device.decrypt(&conversation, message)?;
+    // From here on the message is genuine and its key is used up. That must be
+    // saved even if the content is no use, so a problem is an event, not an error.
+    let content = match Content::decode(&plaintext) {
+        Ok(content) => content,
+        Err(error) => return Ok(Some(Event::Refused(error))),
+    };
+    let event = match content {
+        // Accepted once, so a conversation cannot be moved elsewhere later.
+        Content::ReplyAddress(_) if connected => Event::Refused(Error::Rejected),
+        Content::ReplyAddress(peer) => {
+            if let Err(error) = ensure_same_relay(mailbox.address().relay(), &peer) {
+                return Ok(Some(Event::Refused(error)));
+            }
+            db.sql.execute(
+                "UPDATE conversations SET peer = ?2 WHERE id = ?1",
+                params![conversation.as_bytes(), peer.to_string()],
+            )?;
+            Event::Connected(conversation)
+        }
+        Content::Text(_) => {
+            record(db, &conversation, false, &content)?;
+            Event::Message(conversation, content)
+        }
+    };
+    Ok(Some(event))
+}
+
+/// Encrypts for the other side and queues the result.
+fn enqueue(db: &Transaction, conversation: &ConversationId, content: &Content) -> Result<()> {
+    let sql = "SELECT peer FROM conversations WHERE id = ?1";
+    let peer: Option<String> = db
+        .sql
+        .query_row(sql, [conversation.as_bytes()], |row| row.get(0))
+        .optional()?
+        .ok_or(Error::UnknownConversation)?;
+    let peer = peer.ok_or(Error::NotConnected)?;
+    let peer: Destination = peer.parse().map_err(|_| Error::Damaged)?;
+    let message = Device::open(db)?.encrypt(conversation, &content.encode())?;
+    Outbox::new(db).push(&peer, &message)?;
+    Ok(())
+}
+
+/// Adds a message to the history.
+fn record(
+    db: &Transaction,
+    conversation: &ConversationId,
+    outgoing: bool,
+    content: &Content,
+) -> Result<()> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    // A clock set before 1970 is not worth losing a message for.
+    let seconds = now.unwrap_or_default().as_secs();
+    db.sql.execute(
+        "INSERT INTO messages (conversation, outgoing, time, content) VALUES (?1, ?2, ?3, ?4)",
+        params![conversation.as_bytes(), outgoing, seconds, content.encode()],
+    )?;
+    Ok(())
+}
+
+/// Until relays can forward messages, both sides must use the same one: contacting
+/// another would show it this device's IP address (ADR 0007).
+fn ensure_same_relay(relay: &str, peer: &Destination) -> Result<()> {
+    let address: &QueueAddress = peer.address();
+    if address.relay() != relay {
+        return Err(Error::OtherRelay);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Limits the database to `pages`, and returns its current size.
+    fn limit(client: &mut Client, pages: u32) -> u32 {
+        let work = |db: &Transaction| {
+            db.sql.pragma_update(None, "max_page_count", pages)?;
+            let count = |row: &rusqlite::Row| row.get(0);
+            Ok(db.sql.pragma_query_value(None, "page_count", count)?)
+        };
+        client.store.transaction(work).unwrap()
+    }
+
+    fn run(client: &mut Client, sql: &str) {
+        let work = |db: &Transaction| Ok(db.sql.execute_batch(sql)?);
+        client.store.transaction(work).unwrap();
+    }
+
+    #[test]
+    fn a_failure_while_saving_keys_loses_nothing() {
+        let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let (mut alice, mut bob) = (client(), client());
+        let invite = alice.invite("relay.example").unwrap();
+        let queue = invite.destination.address().queue();
+        let conversation = bob.accept(&invite, "relay.example").unwrap();
+        bob.send(&conversation, "ciao").unwrap();
+
+        while let Some(envelope) = bob.next_to_send().unwrap() {
+            // Fails inside OpenMLS, whose errors also cover invalid messages.
+            let fail = "CREATE TRIGGER fail BEFORE INSERT ON openmls_group_data
+                        BEGIN SELECT RAISE(ABORT, 'disk failure'); END";
+            run(&mut alice, fail);
+            let result = alice.receive(queue, envelope.id, &envelope.payload);
+            assert!(matches!(result, Err(Error::Storage(_))));
+
+            run(&mut alice, "DROP TRIGGER fail");
+            let result = alice.receive(queue, envelope.id, &envelope.payload);
+            assert!(!matches!(result, Ok(Some(Event::Refused(_))) | Err(_)));
+            bob.sent(envelope.id).unwrap();
+        }
+        assert_eq!(alice.history(&conversation, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_full_disk_loses_nothing() {
+        let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let (mut alice, mut bob) = (client(), client());
+        let invite = alice.invite("relay.example").unwrap();
+        let queue = invite.destination.address().queue();
+        let conversation = bob.accept(&invite, "relay.example").unwrap();
+        let texts = ["short".to_owned(), "x".repeat(30_000), "last".to_owned()];
+        for text in &texts {
+            bob.send(&conversation, text).unwrap();
+        }
+
+        // Every envelope, the welcome included, first meets a full disk.
+        let mut failures = 0;
+        while let Some(envelope) = bob.next_to_send().unwrap() {
+            let size = limit(&mut alice, 1);
+            limit(&mut alice, size);
+            let event = match alice.receive(queue, envelope.id, &envelope.payload) {
+                Err(error) => {
+                    assert_eq!(error, Error::Storage(rusqlite::ffi::SQLITE_FULL));
+                    failures += 1;
+                    limit(&mut alice, u32::MAX);
+                    alice.receive(queue, envelope.id, &envelope.payload)
+                }
+                event => event,
+            };
+            assert!(!matches!(event, Ok(Some(Event::Refused(_))) | Err(_)));
+            bob.sent(envelope.id).unwrap();
+        }
+        assert!(failures > 1, "the test must provoke failures");
+        let history = alice.history(&conversation, 10).unwrap();
+        let received: Vec<_> = history.into_iter().map(|message| message.content).collect();
+        assert!(received == texts.map(Content::Text));
+    }
+}

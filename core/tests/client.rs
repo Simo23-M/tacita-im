@@ -1,0 +1,231 @@
+//! That each action is saved completely or not at all.
+
+use tacita_core::Error;
+use tacita_core::address::QueueId;
+use tacita_core::client::{Client, Event};
+use tacita_core::content::Content;
+use tacita_core::delivery::{Envelope, EnvelopeId, Outbox};
+use tacita_core::device::{ConversationId, Device};
+use tacita_core::mailbox::{Destination, Mailbox};
+use tacita_core::store::{Store, Transaction};
+
+const RELAY: &str = "relay.example";
+
+fn client() -> Client {
+    Client::open(Store::in_memory().unwrap()).unwrap()
+}
+
+/// Takes everything `from` wants to send.
+fn sent_by(from: &mut Client) -> Vec<Envelope> {
+    std::iter::from_fn(|| {
+        let envelope = from.next_to_send().unwrap()?;
+        from.sent(envelope.id).unwrap();
+        Some(envelope)
+    })
+    .collect()
+}
+
+fn receive(client: &mut Client, envelope: &Envelope) -> Option<Event> {
+    let queue = envelope.to.queue();
+    client
+        .receive(queue, envelope.id, &envelope.payload)
+        .unwrap()
+}
+
+fn connected() -> (Client, Client, ConversationId) {
+    let (mut alice, mut bob) = (client(), client());
+    let invite = alice.invite(RELAY).unwrap();
+    let conversation = bob.accept(&invite, RELAY).unwrap();
+    let envelopes = sent_by(&mut bob);
+    assert!(receive(&mut alice, &envelopes[0]).is_none());
+    let connected = Event::Connected(conversation.clone());
+    assert!(receive(&mut alice, &envelopes[1]) == Some(connected));
+    (alice, bob, conversation)
+}
+
+fn is_text(event: Option<Event>, expected: &str) -> bool {
+    matches!(event, Some(Event::Message(_, Content::Text(text))) if text == expected)
+}
+
+#[test]
+fn a_repeated_envelope_has_no_effect() {
+    let (mut alice, mut bob, conversation) = connected();
+    bob.send(&conversation, "ciao").unwrap();
+    let envelope = sent_by(&mut bob).remove(0);
+    assert!(is_text(receive(&mut alice, &envelope), "ciao"));
+    assert!(receive(&mut alice, &envelope).is_none());
+    assert_eq!(alice.history(&conversation, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn a_refused_envelope_does_not_block_the_genuine_one() {
+    let (mut alice, mut bob, conversation) = connected();
+    bob.send(&conversation, "ciao").unwrap();
+    let envelope = sent_by(&mut bob).remove(0);
+
+    // Same id, altered contents: a relay can do this.
+    let mut altered = envelope.clone();
+    *altered.payload.last_mut().unwrap() ^= 1;
+    let refused = Event::Refused(Error::Rejected);
+    assert!(receive(&mut alice, &altered) == Some(refused));
+    assert!(is_text(receive(&mut alice, &envelope), "ciao"));
+}
+
+#[test]
+fn a_problem_of_this_device_is_not_blamed_on_the_envelope() {
+    let (mut alice, mut bob, conversation) = connected();
+    bob.send(&conversation, "ciao").unwrap();
+    let envelope = sent_by(&mut bob).remove(0);
+    // `Err`, not `Refused`: the relay must keep the envelope.
+    let unknown = QueueId::random().unwrap();
+    let result = alice.receive(unknown, envelope.id, &envelope.payload);
+    assert!(result.err() == Some(Error::UnknownConversation));
+    assert!(is_text(receive(&mut alice, &envelope), "ciao"));
+}
+
+#[test]
+fn a_text_that_cannot_be_delivered_is_not_queued() {
+    let (mut alice, mut bob, conversation) = connected();
+    let longest = "x".repeat(32 * 1024);
+    let result = bob.send(&conversation, &format!("{longest}x"));
+    assert_eq!(result, Err(Error::TooLong));
+    assert_eq!(bob.unsent(), Ok(0));
+
+    bob.send(&conversation, &longest).unwrap();
+    let envelope = sent_by(&mut bob).remove(0);
+    assert!(envelope.payload.len() <= 64 * 1024); // the relay's limit
+    assert!(is_text(receive(&mut alice, &envelope), &longest));
+}
+
+#[test]
+fn nothing_can_be_sent_before_the_other_side_can_receive() {
+    let (mut alice, mut bob) = (client(), client());
+    let invite = alice.invite(RELAY).unwrap();
+    let conversation = bob.accept(&invite, RELAY).unwrap();
+    let envelopes = sent_by(&mut bob);
+    let too_early = alice.send(&conversation, "x");
+    assert_eq!(too_early, Err(Error::UnknownConversation));
+    receive(&mut alice, &envelopes[0]);
+    let too_early = alice.send(&conversation, "x");
+    assert_eq!(too_early, Err(Error::NotConnected));
+    receive(&mut alice, &envelopes[1]);
+    alice.send(&conversation, "x").unwrap();
+}
+
+#[test]
+fn a_failed_accept_leaves_nothing_behind() {
+    let (mut alice, mut bob) = (client(), client());
+    let mut invite = alice.invite(RELAY).unwrap();
+    assert_eq!(bob.accept(&invite, "other.example"), Err(Error::OtherRelay));
+    *invite.key_package.last_mut().unwrap() ^= 1;
+    assert_eq!(bob.accept(&invite, RELAY), Err(Error::Rejected));
+    assert!(bob.mailboxes().unwrap().is_empty());
+    assert!(bob.conversations().unwrap().is_empty());
+    assert_eq!(bob.unsent(), Ok(0));
+}
+
+#[test]
+fn history_returns_the_latest_messages_in_order() {
+    let (_, mut bob, conversation) = connected();
+    for text in ["one", "two", "three"] {
+        bob.send(&conversation, text).unwrap();
+    }
+    let texts: Vec<_> = bob.history(&conversation, 2).unwrap();
+    let texts: Vec<_> = texts.into_iter().map(|message| message.content).collect();
+    assert!(texts == ["two", "three"].map(|text| Content::Text(text.into())));
+}
+
+/// A contact with modified software, who can send any content.
+struct Modified {
+    store: Store,
+    victim: Client,
+    to: Destination,
+    conversation: ConversationId,
+}
+
+impl Modified {
+    fn joined() -> Self {
+        let mut victim = client();
+        let invite = victim.invite(RELAY).unwrap();
+        let mut store = Store::in_memory().unwrap();
+        let (conversation, welcome) = store
+            .transaction(|db| {
+                Device::open(db)?.start_conversation(&invite.identity, &invite.key_package)
+            })
+            .unwrap();
+        let mut this = Self {
+            store,
+            victim,
+            to: invite.destination,
+            conversation,
+        };
+        assert!(this.deliver(&welcome).is_none());
+        this
+    }
+
+    fn deliver(&mut self, message: &[u8]) -> Option<Event> {
+        let payload = self.to.seal(message).unwrap();
+        let id = EnvelopeId::random().unwrap();
+        self.victim
+            .receive(self.to.address().queue(), id, &payload)
+            .unwrap()
+    }
+
+    fn encrypt(&mut self, content: &[u8]) -> Vec<u8> {
+        let work = |db: &Transaction| Device::open(db)?.encrypt(&self.conversation, content);
+        self.store.transaction(work).unwrap()
+    }
+
+    fn send(&mut self, content: &[u8]) -> Option<Event> {
+        let message = self.encrypt(content);
+        self.deliver(&message)
+    }
+}
+
+fn reply_address(relay: &str) -> Vec<u8> {
+    let mailbox = Mailbox::new(relay).unwrap();
+    Content::ReplyAddress(mailbox.destination().unwrap()).encode()
+}
+
+#[test]
+fn a_peer_cannot_choose_another_relay_or_move_the_conversation_later() {
+    let mut peer = Modified::joined();
+    let elsewhere = peer.send(&reply_address("evil.example"));
+    assert!(elsewhere == Some(Event::Refused(Error::OtherRelay)));
+    let first = peer.send(&reply_address(RELAY));
+    assert!(matches!(first, Some(Event::Connected(_))));
+    let conversation = peer.conversation.clone();
+    peer.victim.send(&conversation, "before").unwrap();
+    let before = peer.victim.next_to_send().unwrap().unwrap();
+    peer.victim.sent(before.id).unwrap();
+
+    let second = peer.send(&reply_address(RELAY));
+    assert!(second == Some(Event::Refused(Error::Rejected)));
+    peer.victim.send(&conversation, "after").unwrap();
+    let after = peer.victim.next_to_send().unwrap().unwrap();
+    assert_eq!(after.to, before.to);
+}
+
+#[test]
+fn the_key_of_unsupported_content_is_still_used_up() {
+    let mut peer = Modified::joined();
+    let message = peer.encrypt(&[200, 1, 2]);
+    let unsupported = Event::Refused(Error::Unsupported);
+    assert!(peer.deliver(&message) == Some(unsupported));
+    // Forward secrecy: the same message cannot be decrypted a second time.
+    assert!(peer.deliver(&message) == Some(Event::Refused(Error::Rejected)));
+}
+
+#[test]
+fn undone_work_leaves_no_trace() {
+    let mut store = Store::in_memory().unwrap();
+    let mailbox = Mailbox::new(RELAY).unwrap();
+    let to = mailbox.destination().unwrap();
+    let failed: Result<(), _> = store.transaction(|db| {
+        Outbox::new(db).push(&to, b"x")?;
+        Device::open(db)?.key_package()?;
+        Err(Error::Rejected)
+    });
+    assert_eq!(failed, Err(Error::Rejected));
+    assert_eq!(store.transaction(|db| Outbox::new(db).count()), Ok(0));
+}

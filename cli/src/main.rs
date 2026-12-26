@@ -1,20 +1,31 @@
-use std::io::BufRead;
+use std::fs::DirBuilder;
+use std::io::{BufRead, IsTerminal};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use tacita_cli::relay::Relay;
-use tacita_cli::session::{Event, Session};
+use tacita_cli::session::Session;
+use tacita_core::client::{Client, Event, Message};
+use tacita_core::content::Content;
 use tacita_core::delivery::EnvelopeId;
 use tacita_core::device::Identity;
 use tacita_core::invite::Invite;
+use tacita_core::store::{Secret, Store};
 
-/// Development client: one conversation, forgotten on exit. Not audited.
+/// How much of the history to show when reopening.
+const HISTORY: u32 = 20;
+
+/// Development client: one conversation, saved encrypted. Not audited.
 #[derive(Parser)]
 #[command(name = "tacita", version)]
 struct Args {
+    /// Folder for the database [default: ~/.local/share/tacita]. Each folder
+    /// holds one conversation.
+    #[arg(long, global = true)]
+    data: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -34,39 +45,47 @@ enum Command {
         /// The invite. If missing, it is read from the first line of input.
         invite: Option<String>,
     },
+    /// Continue the saved conversation.
+    Open,
 }
 
 enum Input {
     Line(String),
     Closed,
-    /// The receiving thread waits for an answer before confirming.
-    Envelope(EnvelopeId, Vec<u8>, SyncSender<()>),
+    /// The receiving thread waits to know whether to confirm it.
+    Envelope(EnvelopeId, Vec<u8>, SyncSender<bool>),
 }
 
 fn main() -> Result<()> {
-    let mut session = match Args::parse().command {
-        Command::Invite { relay } => {
-            let (session, invite) = Session::invite(Relay::new(&relay))?;
-            println!("Send this invite to one person. It works once:\n\n{invite}\n");
-            println!("Waiting for them to join...");
-            session
-        }
+    let args = Args::parse();
+    let folder = match args.data {
+        Some(folder) => folder,
+        None => default_folder()?,
+    };
+    let mut session = match args.command {
+        Command::Invite { relay } => Session::invite(open_client(&folder, true)?, &relay)?,
         Command::Join { relay, invite } => {
+            let client = open_client(&folder, true)?;
             let invite = match invite {
                 Some(invite) => invite,
                 None => {
                     println!("Paste the invite:");
-                    let mut line = String::new();
-                    std::io::stdin().read_line(&mut line)?;
-                    line
+                    read_line()?
                 }
             };
             let invite: Invite = invite.trim().parse().context("the invite is not valid")?;
-            let session = Session::join(Relay::new(&relay), &invite)?;
-            announce(&session, session.peer().as_ref());
-            session
+            Session::join(client, &relay, &invite)?
         }
+        Command::Open => Session::open(open_client(&folder, false)?)?,
     };
+
+    if let Some(invite) = session.pending_invite()? {
+        println!("Send this invite to one person. It works once:\n\n{invite}\n");
+        println!("Waiting for them to join...");
+    } else {
+        announce(&mut session)?;
+        session.history(HISTORY)?.iter().for_each(show);
+    }
 
     let (sender, inputs) = mpsc::channel();
     spawn_reader(sender.clone());
@@ -94,31 +113,106 @@ fn main() -> Result<()> {
                 }
             }
             Ok(Input::Envelope(id, payload, processed)) => {
-                match session.receive(id, &payload) {
-                    Ok(Some(Event::Connected(peer))) => announce(&session, Some(&peer)),
-                    Ok(Some(Event::Text(text))) => println!("> {}", printable(&text)),
-                    Ok(None) => {}
-                    Err(error) => println!("* Ignored an invalid message: {error}"),
+                let result = session.receive(id, &payload);
+                let _ = processed.send(result.is_ok());
+                match result {
+                    Ok(Some(Event::Connected(_))) => announce(&mut session)?,
+                    Ok(Some(Event::Message(_, content))) => show_received(&content),
+                    Ok(Some(Event::Refused(error))) => {
+                        println!("* Ignored an invalid message: {error}");
+                    }
+                    Ok(_) => {}
+                    Err(error) => println!("* Cannot save a message, will retry: {error}"),
                 }
-                let _ = processed.send(());
             }
             Ok(Input::Closed) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
-    if session.unsent() > 0 {
-        println!("* {} messages were never sent", session.unsent());
+    let unsent = session.unsent()?;
+    if unsent > 0 {
+        println!("* Not sent yet: {unsent}. They will leave when you reopen the conversation.");
     }
     Ok(())
 }
 
-fn announce(session: &Session, peer: Option<&Identity>) {
+fn default_folder() -> Result<PathBuf> {
+    let base = match std::env::var_os("XDG_DATA_HOME") {
+        Some(base) => PathBuf::from(base),
+        None => std::env::home_dir()
+            .context("no home folder: use --data")?
+            .join(".local/share"),
+    };
+    Ok(base.join("tacita"))
+}
+
+/// Opens the database, or creates it if `create` is set.
+fn open_client(folder: &Path, create: bool) -> Result<Client> {
+    let path = folder.join("tacita.db");
+    let exists = path.exists();
+    anyhow::ensure!(
+        exists || create,
+        "there is nothing in {}: use `invite` or `join` first",
+        folder.display()
+    );
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    // The contents are encrypted, but other users have no business here anyway.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(folder)
+        .with_context(|| format!("cannot create {}", folder.display()))?;
+
+    let passphrase = if exists {
+        ask("Passphrase: ")?
+    } else {
+        println!("Choose a passphrase. It protects the messages on this computer.");
+        println!("There is no way to recover them if you forget it.");
+        let passphrase = ask("New passphrase: ")?;
+        anyhow::ensure!(passphrase == ask("Again: ")?, "they are different");
+        passphrase
+    };
+    let store = Store::open(&path, &Secret::Passphrase(passphrase))?;
+    Ok(Client::open(store)?)
+}
+
+/// Asks without showing what is typed. Scripts can give it as a line of input.
+fn ask(prompt: &str) -> Result<String> {
+    if std::io::stdin().is_terminal() {
+        Ok(rpassword::prompt_password(prompt)?)
+    } else {
+        read_line()
+    }
+}
+
+fn read_line() -> Result<String> {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+fn announce(session: &mut Session) -> Result<()> {
     println!("* Conversation ready. Check that both screens show the same two codes:");
-    println!("    you:  {}", code(&session.identity()));
-    if let Some(peer) = peer {
-        println!("    them: {}", code(peer));
+    println!("    you:  {}", code(&session.identity()?));
+    if let Some(peer) = session.peer()? {
+        println!("    them: {}", code(&peer));
     }
     println!("* Write a message and press Enter. Ctrl+D to quit.");
+    Ok(())
+}
+
+fn show(message: &Message) {
+    match &message.content {
+        Content::Text(text) if message.outgoing => println!("  {}", printable(text)),
+        content => show_received(content),
+    }
+}
+
+fn show_received(content: &Content) {
+    if let Content::Text(text) = content {
+        println!("> {}", printable(text));
+    }
 }
 
 fn code(identity: &Identity) -> String {
@@ -158,9 +252,17 @@ fn spawn_receiver(session: &Session, sender: Sender<Input>) {
                     if sender
                         .send(Input::Envelope(id, payload, processed))
                         .is_err()
-                        || wait.recv().is_err()
                     {
                         return;
+                    }
+                    match wait.recv() {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            // Still on the relay, so it comes back.
+                            thread::sleep(Duration::from_secs(2));
+                            continue;
+                        }
+                        Err(_) => return,
                     }
                     // If this fails the envelope comes back and is recognised.
                     let _ = relay.confirm(queue, key, id);

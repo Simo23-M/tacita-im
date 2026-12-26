@@ -5,21 +5,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use tacita_core::address::QueueId;
 use tacita_core::delivery::{Envelope, EnvelopeId};
+use tacita_core::mailbox::ReadKey;
 use ureq::Agent;
 
 const MAX_PAYLOAD: u64 = 64 * 1024;
-
-/// Proves ownership of a queue. The address alone only allows writing to it.
-#[derive(Clone, Copy)]
-pub struct ReadKey([u8; 16]);
-
-impl ReadKey {
-    pub fn random() -> Result<Self> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).context("no randomness available")?;
-        Ok(Self(bytes))
-    }
-}
 
 /// The device's own relay: the only host this program ever contacts (ADR 0007).
 #[derive(Clone)]
@@ -43,6 +32,14 @@ impl Relay {
 
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    /// Fails if nothing answers at this address.
+    pub fn check(&self) -> Result<()> {
+        self.own_queue
+            .get(format!("http://{}/", self.host))
+            .call()?;
+        Ok(())
     }
 
     pub fn create_queue(&self, queue: QueueId, key: ReadKey) -> Result<()> {
@@ -117,7 +114,7 @@ fn expect(status: u16, allowed: &[u16]) -> Result<()> {
 }
 
 fn bearer(key: ReadKey) -> String {
-    format!("Bearer {}", hex(key.0))
+    format!("Bearer {}", hex(key.to_bytes()))
 }
 
 fn hex(bytes: [u8; 16]) -> String {

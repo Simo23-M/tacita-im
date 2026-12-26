@@ -43,6 +43,7 @@ even by running their own relay.
 scale, or write to people who never agreed to be contacted.
 
 **A thief with a locked device.** Must not read local history without unlocking it.
+Where a passphrase protects it, a weak one can be guessed offline.
 
 **A temporary compromise of device keys.** Past messages already deleted from the
 device stay protected (forward secrecy). Security recovers once the device

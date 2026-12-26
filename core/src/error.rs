@@ -29,6 +29,72 @@ pub enum Error {
     /// A local operation failed. Names the step, never the data.
     #[error("cryptographic operation failed: {0}")]
     Crypto(&'static str),
+
+    /// Contacting another relay would show it this device's IP address (ADR 0007).
+    #[error("the other side uses a different relay, which is not supported yet")]
+    OtherRelay,
+
+    #[error("the other side has not joined yet")]
+    NotConnected,
+
+    /// It would not fit in what a relay accepts, and would wait forever.
+    #[error("the message is too long")]
+    TooLong,
+
+    #[error("the passphrase must not be empty")]
+    EmptyPassphrase,
+
+    /// SQLCipher cannot tell a wrong key from a damaged or unrelated file.
+    #[error("wrong passphrase, or not a Tacita database")]
+    WrongKey,
+
+    #[error("the database is already open in another program")]
+    InUse,
+
+    #[error("the database was written by a newer version of Tacita")]
+    NewerDatabase,
+
+    /// What was read from the database does not make sense.
+    #[error("the database is damaged")]
+    Damaged,
+
+    /// Reading or writing failed, for example because the disk is full. Carries
+    /// the SQLite result code, never the data.
+    #[error("the database failed (SQLite code {0})")]
+    Storage(i32),
+}
+
+impl Error {
+    /// Whether an incoming envelope is itself to blame, so that trying it again
+    /// later would be useless. Any other error is a problem of this device: the
+    /// envelope must be kept. When adding a variant, choose with care, because a
+    /// wrong `true` loses messages.
+    pub(crate) fn blames_the_envelope(&self) -> bool {
+        matches!(
+            self,
+            Self::InvalidAddress
+                | Self::Malformed
+                | Self::Rejected
+                | Self::Unsupported
+                | Self::OtherRelay
+        )
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseCorrupt, DatabaseLocked, NotADatabase};
+        match error {
+            rusqlite::Error::SqliteFailure(error, _) => match error.code {
+                NotADatabase => Self::WrongKey,
+                DatabaseBusy | DatabaseLocked => Self::InUse,
+                DatabaseCorrupt => Self::Damaged,
+                _ => Self::Storage(error.extended_code),
+            },
+            // A missing row or a value of the wrong type or length.
+            _ => Self::Damaged,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

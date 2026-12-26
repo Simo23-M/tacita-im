@@ -1,4 +1,5 @@
-//! Command-line client for development. It holds one conversation, in memory.
+//! Command-line client for development. It holds one conversation, saved in an
+//! encrypted database.
 
 pub mod relay;
 pub mod session;

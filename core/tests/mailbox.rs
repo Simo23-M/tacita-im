@@ -1,7 +1,10 @@
+mod common;
+
 use std::collections::HashSet;
 
+use common::TestDevice;
 use tacita_core::Error;
-use tacita_core::device::Device;
+
 use tacita_core::mailbox::{BLOCK, Destination, Mailbox};
 
 fn mailbox() -> (Mailbox, Destination) {
@@ -64,7 +67,7 @@ fn windows(data: &[u8]) -> HashSet<&[u8]> {
 
 #[test]
 fn the_relay_cannot_link_the_two_directions_or_tell_messages_apart() {
-    let (mut alice, mut bob) = (Device::new().unwrap(), Device::new().unwrap());
+    let (mut alice, mut bob) = (TestDevice::new().unwrap(), TestDevice::new().unwrap());
     let (_, to_alice) = mailbox();
     let (_, to_bob) = mailbox();
     let key_package = alice.key_package().unwrap();

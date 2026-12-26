@@ -39,6 +39,6 @@ own destination *inside* an encrypted message, so that the relay cannot read it.
 ## Before anyone else uses it
 
 - TLS. Today the network can see queue ids and read keys. Contents stay encrypted.
-- Storage on disk, expiry of queues and envelopes, and limits per client.
+- Storage on disk for the relay, expiry of queues and envelopes, and limits per client.
 - Forwarding between relays (ADR 0007). Until then the client refuses to contact
   any relay but its own.

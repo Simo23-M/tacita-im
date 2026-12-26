@@ -84,7 +84,8 @@ separate ADR before groups or multi-device are built.
 
 1. The core encrypts the message with MLS, then pads it and seals it for the
    recipient's queue ([ADR 0009](adr/0009-sealed-envelopes.md)).
-2. It writes the envelope to a local outbox, so a crash or lost connection loses nothing.
+2. It saves the envelope, the history and the new key state together
+   ([ADR 0010](adr/0010-local-storage.md)), so a crash or lost connection loses nothing.
 3. It sends the envelope to its own relay, addressed to the queues of the recipient
    devices. If a queue is on another relay, the first relay forwards it.
 4. The recipient's relay stores it and, if needed, sends a content-free push.

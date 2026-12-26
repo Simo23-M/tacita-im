@@ -1,10 +1,13 @@
+mod common;
+
+use common::TestDevice;
 use tacita_core::Error;
-use tacita_core::device::{ConversationId, Device};
+use tacita_core::device::ConversationId;
 
 /// Alice has scanned Bob's QR code and started a conversation he joined.
-fn connected() -> (Device, Device, ConversationId) {
-    let mut alice = Device::new().unwrap();
-    let mut bob = Device::new().unwrap();
+fn connected() -> (TestDevice, TestDevice, ConversationId) {
+    let mut alice = TestDevice::new().unwrap();
+    let mut bob = TestDevice::new().unwrap();
     let key_package = bob.key_package().unwrap();
     let (id, welcome) = alice
         .start_conversation(&bob.identity(), &key_package)
@@ -24,7 +27,7 @@ fn messages_travel_both_ways() {
 
 #[test]
 fn each_side_knows_who_the_other_is() {
-    let (alice, bob, id) = connected();
+    let (mut alice, mut bob, id) = connected();
     assert_ne!(alice.identity(), bob.identity());
     assert_eq!(alice.peer(&id).unwrap(), bob.identity());
     assert_eq!(bob.peer(&id).unwrap(), alice.identity());
@@ -32,9 +35,9 @@ fn each_side_knows_who_the_other_is() {
 
 #[test]
 fn a_server_cannot_substitute_a_key_package() {
-    let mut alice = Device::new().unwrap();
-    let bob = Device::new().unwrap();
-    let mut mallory = Device::new().unwrap();
+    let mut alice = TestDevice::new().unwrap();
+    let mut bob = TestDevice::new().unwrap();
+    let mut mallory = TestDevice::new().unwrap();
     let substituted = mallory.key_package().unwrap();
     assert_eq!(
         alice.start_conversation(&bob.identity(), &substituted),
@@ -44,8 +47,8 @@ fn a_server_cannot_substitute_a_key_package() {
 
 #[test]
 fn an_altered_key_package_is_rejected() {
-    let mut alice = Device::new().unwrap();
-    let mut bob = Device::new().unwrap();
+    let mut alice = TestDevice::new().unwrap();
+    let mut bob = TestDevice::new().unwrap();
     let mut key_package = bob.key_package().unwrap();
     *key_package.last_mut().unwrap() ^= 1;
     assert_eq!(
@@ -56,14 +59,14 @@ fn an_altered_key_package_is_rejected() {
 
 #[test]
 fn a_welcome_works_once_and_only_for_its_recipient() {
-    let mut alice = Device::new().unwrap();
-    let mut bob = Device::new().unwrap();
+    let mut alice = TestDevice::new().unwrap();
+    let mut bob = TestDevice::new().unwrap();
     let key_package = bob.key_package().unwrap();
     let (_, welcome) = alice
         .start_conversation(&bob.identity(), &key_package)
         .unwrap();
 
-    let mut eve = Device::new().unwrap();
+    let mut eve = TestDevice::new().unwrap();
     assert_eq!(eve.join(&welcome), Err(Error::Rejected));
     bob.join(&welcome).unwrap();
     assert_eq!(bob.join(&welcome), Err(Error::Rejected));
@@ -110,7 +113,7 @@ fn conversations_are_separate() {
 #[test]
 fn unknown_conversations_are_reported() {
     let (_, _, id) = connected();
-    let mut stranger = Device::new().unwrap();
+    let mut stranger = TestDevice::new().unwrap();
     assert_eq!(stranger.encrypt(&id, b"x"), Err(Error::UnknownConversation));
     assert_eq!(stranger.decrypt(&id, b"x"), Err(Error::UnknownConversation));
     assert_eq!(stranger.peer(&id), Err(Error::UnknownConversation));

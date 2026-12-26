@@ -1,7 +1,8 @@
 //! What a message means once decrypted: one byte for the kind, then the data.
 //!
 //! To add a kind, add a variant to [`Content`] and a number below. The compiler
-//! then points out `encode`; `decode` needs a new arm too. Never reuse a number.
+//! then points out `encode` and `client.rs`; `decode` needs a new arm too. Never
+//! reuse a number.
 
 use crate::mailbox::Destination;
 use crate::{Error, Result};

@@ -1,20 +1,20 @@
 //! Surviving a bad connection.
 //!
 //! The network may lose, repeat or reorder envelopes. The sender keeps each one
-//! until the relay confirms it, and the recipient ignores repeats. Both live in
-//! memory for now; saving them to disk comes later.
+//! until the relay confirms it, and the recipient ignores repeats.
 
-use std::collections::{HashSet, VecDeque};
+use rusqlite::{OptionalExtension as _, params};
 
-use crate::Result;
 use crate::address::QueueAddress;
 use crate::mailbox::Destination;
 use crate::random::random_bytes;
+use crate::store::Transaction;
+use crate::{Error, Result};
 
 /// How many received ids an [`Inbox`] remembers. Repeats arrive soon after the
 /// original, and MLS rejects an older one anyway, so forgetting is safe. Without
-/// a limit a stranger could fill the memory.
-const REMEMBERED_IDS: usize = 4096;
+/// a limit a stranger could fill the disk.
+const REMEMBERED_IDS: i64 = 4096;
 
 /// Random, chosen by the sender. The same envelope keeps its id when resent.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -42,98 +42,107 @@ pub struct Envelope {
     pub payload: Vec<u8>,
 }
 
-/// Envelopes waiting for the relay's confirmation, oldest first.
-#[derive(Default)]
-pub struct Outbox {
-    pending: VecDeque<Envelope>,
-}
+/// Envelopes waiting for the relay's confirmation.
+pub struct Outbox<'a>(&'a Transaction<'a>);
 
-impl Outbox {
-    pub fn new() -> Self {
-        Self::default()
+impl<'a> Outbox<'a> {
+    pub fn new(db: &'a Transaction<'a>) -> Self {
+        Self(db)
     }
 
     /// Seals a message, queues it and returns the id it was given. Sealing happens
     /// here so that nothing can leave the device without it.
-    pub fn push(&mut self, to: &Destination, message: &[u8]) -> Result<EnvelopeId> {
+    pub fn push(&self, to: &Destination, message: &[u8]) -> Result<EnvelopeId> {
         let id = EnvelopeId::random()?;
-        self.pending.push_back(Envelope {
-            id,
-            to: to.address().clone(),
-            payload: to.seal(message)?,
-        });
+        self.0.sql.execute(
+            "INSERT INTO outbox (id, address, payload) VALUES (?1, ?2, ?3)",
+            params![id.0, to.address().to_string(), to.seal(message)?],
+        )?;
         Ok(id)
     }
 
-    /// Everything still to be sent, oldest first. Sending does not remove an
-    /// envelope: only [`Outbox::confirm`] does.
-    pub fn pending(&self) -> impl Iterator<Item = &Envelope> {
-        self.pending.iter()
+    /// The next envelope to send. Sending does not remove it: only
+    /// [`Outbox::confirm`] does.
+    pub fn oldest(&self) -> Result<Option<Envelope>> {
+        let sql = "SELECT id, address, payload FROM outbox ORDER BY number LIMIT 1";
+        let row = self.0.sql.query_row(sql, [], |row| {
+            Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))
+        });
+        let Some((id, address, payload)) = row.optional()? else {
+            return Ok(None);
+        };
+        Ok(Some(Envelope {
+            id: EnvelopeId(id),
+            to: address.parse().map_err(|_| Error::Damaged)?,
+            payload,
+        }))
+    }
+
+    pub fn count(&self) -> Result<usize> {
+        let sql = "SELECT count(*) FROM outbox";
+        Ok(self.0.sql.query_row(sql, [], |row| row.get(0))?)
     }
 
     /// Forgets a delivered envelope. Returns `false` if the id is not pending,
     /// which is normal when a confirmation arrives twice.
-    pub fn confirm(&mut self, id: EnvelopeId) -> bool {
-        let position = self.pending.iter().position(|envelope| envelope.id == id);
-        position
-            .and_then(|index| self.pending.remove(index))
-            .is_some()
+    pub fn confirm(&self, id: EnvelopeId) -> Result<bool> {
+        let sql = "DELETE FROM outbox WHERE id = ?1";
+        Ok(self.0.sql.execute(sql, [id.0])? > 0)
     }
 }
 
 /// Remembers what was received recently.
-#[derive(Default)]
-pub struct Inbox {
-    /// For fast lookups. Always holds the same ids as `oldest_first`.
-    seen: HashSet<EnvelopeId>,
-    /// For knowing which id to forget.
-    oldest_first: VecDeque<EnvelopeId>,
-}
+pub struct Inbox<'a>(&'a Transaction<'a>);
 
-impl Inbox {
-    pub fn new() -> Self {
-        Self::default()
+impl<'a> Inbox<'a> {
+    pub fn new(db: &'a Transaction<'a>) -> Self {
+        Self(db)
     }
 
     /// Whether this envelope was already processed.
-    pub fn is_duplicate(&self, id: EnvelopeId) -> bool {
-        self.seen.contains(&id)
+    pub fn is_duplicate(&self, id: EnvelopeId) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM inbox WHERE id = ?1)";
+        Ok(self.0.sql.query_row(sql, [id.0], |row| row.get(0))?)
     }
 
-    /// Records an envelope. Call it only after processing succeeded, or a crash
-    /// in between would lose the message.
-    pub fn mark_processed(&mut self, id: EnvelopeId) {
-        if !self.seen.insert(id) {
-            return;
-        }
-        self.oldest_first.push_back(id);
-        if self.oldest_first.len() > REMEMBERED_IDS
-            && let Some(oldest) = self.oldest_first.pop_front()
-        {
-            self.seen.remove(&oldest);
-        }
+    /// Records an envelope. Do it in the transaction that saves its effects, or
+    /// a crash in between would lose the message or show it twice.
+    pub fn mark_processed(&self, id: EnvelopeId) -> Result<()> {
+        let sql = "INSERT OR IGNORE INTO inbox (id) VALUES (?1)";
+        self.0.sql.execute(sql, [id.0])?;
+        let sql = "DELETE FROM inbox WHERE number <= (SELECT max(number) FROM inbox) - ?1";
+        self.0.sql.execute(sql, [REMEMBERED_IDS])?;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Store;
 
     #[test]
     fn the_inbox_forgets_the_oldest_id_when_full() {
-        let id = |n: usize| EnvelopeId::from_bytes((n as u128).to_be_bytes());
-        let mut inbox = Inbox::new();
-        for n in 0..REMEMBERED_IDS {
-            inbox.mark_processed(id(n));
-        }
-        // Marking twice must not use up a second place.
-        inbox.mark_processed(id(0));
-        assert!(inbox.is_duplicate(id(0)));
+        let id = |n: i64| EnvelopeId::from_bytes(i128::from(n).to_be_bytes());
+        let work = |db: &Transaction| {
+            let inbox = Inbox::new(db);
+            for n in 0..REMEMBERED_IDS {
+                inbox.mark_processed(id(n))?;
+            }
+            // Marking twice must not use up a second place.
+            inbox.mark_processed(id(0))?;
+            assert!(inbox.is_duplicate(id(0))?);
 
-        inbox.mark_processed(id(REMEMBERED_IDS));
-        assert!(!inbox.is_duplicate(id(0)));
-        assert!(inbox.is_duplicate(id(1)));
-        assert!(inbox.is_duplicate(id(REMEMBERED_IDS)));
-        assert_eq!(inbox.seen.len(), inbox.oldest_first.len());
+            inbox.mark_processed(id(REMEMBERED_IDS))?;
+            assert!(!inbox.is_duplicate(id(0))?);
+            assert!(inbox.is_duplicate(id(1))?);
+            assert!(inbox.is_duplicate(id(REMEMBERED_IDS))?);
+            let kept = db
+                .sql
+                .query_row("SELECT count(*) FROM inbox", [], |row| row.get(0));
+            assert_eq!(kept, Ok(REMEMBERED_IDS));
+            Ok(())
+        };
+        Store::in_memory().unwrap().transaction(work).unwrap();
     }
 }

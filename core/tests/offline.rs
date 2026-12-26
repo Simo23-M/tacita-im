@@ -1,12 +1,17 @@
 //! The phase 1 goal in miniature: two devices talk through a relay although they
-//! are never online together, and although the network repeats envelopes.
+//! are never online together, their programs are closed after every step, and the
+//! network repeats envelopes.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
-use tacita_core::address::{QueueAddress, QueueId};
-use tacita_core::delivery::{Envelope, Inbox, Outbox};
-use tacita_core::device::{ConversationId, Device};
-use tacita_core::mailbox::Mailbox;
+use tacita_core::address::QueueId;
+use tacita_core::client::{Client, Event};
+use tacita_core::content::Content;
+use tacita_core::delivery::Envelope;
+use tacita_core::store::{Secret, Store};
+
+const RELAY: &str = "relay.example";
 
 /// Stores opaque envelopes until the recipient confirms them.
 #[derive(Default)]
@@ -14,99 +19,97 @@ struct FakeRelay {
     queues: HashMap<QueueId, Vec<Envelope>>,
 }
 
-impl FakeRelay {
-    fn accept(&mut self, envelope: Envelope) {
-        let queue = self.queues.entry(envelope.to.queue()).or_default();
-        queue.push(envelope);
-    }
-
-    fn fetch(&self, address: &QueueAddress) -> Vec<Envelope> {
-        self.queues
-            .get(&address.queue())
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn clear(&mut self, address: &QueueAddress) {
-        self.queues.remove(&address.queue());
-    }
-}
-
 struct Phone {
-    device: Device,
-    mailbox: Mailbox,
-    outbox: Outbox,
-    inbox: Inbox,
+    database: PathBuf,
 }
 
 impl Phone {
-    fn new() -> Self {
-        Self {
-            device: Device::new().unwrap(),
-            mailbox: Mailbox::new("relay.example").unwrap(),
-            outbox: Outbox::new(),
-            inbox: Inbox::new(),
-        }
+    /// Starts the app from what is on the disk. It is closed when dropped.
+    fn open(&self) -> Client {
+        Client::open(Store::open(&self.database, &Secret::Key([7; 32])).unwrap()).unwrap()
     }
 
-    fn write(&mut self, to: &Phone, id: &ConversationId, text: &str) {
-        let message = self.device.encrypt(id, text.as_bytes()).unwrap();
-        let destination = to.mailbox.destination().unwrap();
-        self.outbox.push(&destination, &message).unwrap();
+    fn write(&self, text: &str) {
+        let mut client = self.open();
+        let conversation = client.conversations().unwrap().remove(0);
+        client.send(&conversation, text).unwrap();
     }
 
-    fn upload(&mut self, relay: &mut FakeRelay, confirmed: bool) {
-        let sent: Vec<_> = self.outbox.pending().cloned().collect();
-        for envelope in sent {
+    fn upload(&self, relay: &mut FakeRelay, confirmed: bool) {
+        loop {
+            let next = self.open().next_to_send().unwrap();
+            let Some(envelope) = next else { return };
             let id = envelope.id;
-            relay.accept(envelope);
-            if confirmed {
-                assert!(self.outbox.confirm(id));
+            let queue = relay.queues.entry(envelope.to.queue()).or_default();
+            queue.push(envelope);
+            if !confirmed {
+                return;
             }
+            self.open().sent(id).unwrap();
         }
     }
 
-    fn download(&mut self, relay: &mut FakeRelay, id: &ConversationId) -> Vec<String> {
+    fn download(&self, relay: &mut FakeRelay) -> Vec<String> {
+        let mailbox = self.open().mailboxes().unwrap().remove(0);
+        let queue = mailbox.address().queue();
         let mut texts = Vec::new();
-        for envelope in relay.fetch(self.mailbox.address()) {
-            if self.inbox.is_duplicate(envelope.id) {
-                continue;
+        for envelope in relay.queues.remove(&queue).unwrap_or_default() {
+            let event = self.open().receive(queue, envelope.id, &envelope.payload);
+            match event.unwrap() {
+                Some(Event::Message(_, Content::Text(text))) => texts.push(text),
+                Some(Event::Refused(error)) => panic!("{error}"),
+                _ => {}
             }
-            let message = self.mailbox.open(&envelope.payload).unwrap();
-            let plaintext = self.device.decrypt(id, &message).unwrap();
-            texts.push(String::from_utf8(plaintext).unwrap());
-            self.inbox.mark_processed(envelope.id);
         }
-        relay.clear(self.mailbox.address());
         texts
+    }
+
+    fn history(&self) -> Vec<(bool, String)> {
+        let mut client = self.open();
+        let conversation = client.conversations().unwrap().remove(0);
+        let messages = client.history(&conversation, 100).unwrap().into_iter();
+        messages
+            .map(|message| match message.content {
+                Content::Text(text) => (message.outgoing, text),
+                _ => panic!("only texts belong in the history"),
+            })
+            .collect()
     }
 }
 
 #[test]
 fn two_phones_talk_without_being_online_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let phone = |name| Phone {
+        database: folder.path().join(name),
+    };
+    let (alice, bob) = (phone("alice"), phone("bob"));
     let mut relay = FakeRelay::default();
-    let (mut alice, mut bob) = (Phone::new(), Phone::new());
 
-    let key_package = bob.device.key_package().unwrap();
-    let (id, welcome) = alice
-        .device
-        .start_conversation(&bob.device.identity(), &key_package)
-        .unwrap();
-    bob.device.join(&welcome).unwrap();
+    let invite = bob.open().invite(RELAY).unwrap();
+    assert!(bob.open().invites().unwrap() == [invite.clone()]);
+    alice.open().accept(&invite, RELAY).unwrap();
 
-    // Alice writes while offline. Her first upload arrives, but the
-    // confirmations are lost, so everything is sent again.
-    alice.write(&bob, &id, "ciao");
-    alice.write(&bob, &id, "ci sei?");
+    // Alice writes while offline. Uploads arrive, but some confirmations are
+    // lost, so envelopes are sent again.
+    alice.write("ciao");
+    alice.write("ci sei?");
+    alice.upload(&mut relay, false);
     alice.upload(&mut relay, false);
     alice.upload(&mut relay, true);
-    assert_eq!(alice.outbox.pending().count(), 0);
+    assert_eq!(alice.open().unsent(), Ok(0));
 
     // Bob comes online later and sees each message once, in order.
-    assert_eq!(bob.download(&mut relay, &id), ["ciao", "ci sei?"]);
-    assert!(bob.download(&mut relay, &id).is_empty());
+    assert_eq!(bob.download(&mut relay), ["ciao", "ci sei?"]);
+    assert!(bob.download(&mut relay).is_empty());
+    assert!(bob.open().invites().unwrap().is_empty());
 
-    bob.write(&alice, &id, "eccomi");
+    bob.write("eccomi");
     bob.upload(&mut relay, true);
-    assert_eq!(alice.download(&mut relay, &id), ["eccomi"]);
+    assert_eq!(alice.download(&mut relay), ["eccomi"]);
+
+    let texts = [(true, "ciao"), (true, "ci sei?"), (false, "eccomi")];
+    let expected = texts.map(|(outgoing, text)| (outgoing, text.to_owned()));
+    assert_eq!(alice.history(), expected);
+    assert_eq!(bob.history(), expected.map(|(out, text)| (!out, text)));
 }

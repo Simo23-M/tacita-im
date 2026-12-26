@@ -12,10 +12,12 @@ use std::str::FromStr;
 
 use openmls::prelude::{HpkeCiphertext, HpkeConfig, HpkeKeyPair, OpenMlsCrypto as _};
 use openmls_rust_crypto::RustCrypto;
+use rusqlite::{OptionalExtension as _, Row, params};
 
 use crate::address::{QueueAddress, QueueId};
 use crate::device::CIPHERSUITE;
 use crate::random::random_bytes;
+use crate::store::Transaction;
 use crate::{Error, Result, hex};
 
 /// First byte of every sealed message, so that the format can change.
@@ -96,10 +98,28 @@ impl FromStr for Destination {
     }
 }
 
+/// Proves to the relay that a queue is ours. The address alone, which contacts
+/// know, only allows writing to it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ReadKey([u8; 16]);
+
+impl ReadKey {
+    pub fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
+}
+
+impl fmt::Debug for ReadKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReadKey(..)")
+    }
+}
+
 /// A queue owned by this device, with the private key that opens its envelopes.
 /// Each conversation gets its own, so that contacts cannot compare addresses.
 pub struct Mailbox {
     address: QueueAddress,
+    read_key: ReadKey,
     keys: HpkeKeyPair,
 }
 
@@ -110,7 +130,63 @@ impl Mailbox {
         let keys = RustCrypto::default()
             .derive_hpke_keypair(hpke(), &random_bytes::<KEY_LEN>()?)
             .map_err(|_| Error::Crypto("create mailbox key"))?;
-        Ok(Self { address, keys })
+        Ok(Self {
+            address,
+            read_key: ReadKey(random_bytes()?),
+            keys,
+        })
+    }
+
+    pub(crate) fn save(&self, db: &Transaction) -> Result<()> {
+        db.sql.execute(
+            "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                self.address.queue().to_bytes(),
+                self.address.relay(),
+                self.read_key.0,
+                &*self.keys.private,
+                self.keys.public,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn load(db: &Transaction, queue: QueueId) -> Result<Option<Self>> {
+        let sql = "SELECT queue, relay, read_key, private_key, public_key
+                   FROM mailboxes WHERE queue = ?1";
+        db.sql
+            .query_row(sql, [queue.to_bytes()], |row| Ok(Self::from_row(row)))
+            .optional()?
+            .transpose()
+    }
+
+    /// Every mailbox of this device, oldest first.
+    pub(crate) fn load_all(db: &Transaction) -> Result<Vec<Self>> {
+        let sql = "SELECT queue, relay, read_key, private_key, public_key
+                   FROM mailboxes ORDER BY rowid";
+        db.sql
+            .prepare(sql)?
+            .query_map([], |row| Ok(Self::from_row(row)))?
+            .map(|mailbox| mailbox?)
+            .collect()
+    }
+
+    fn from_row(row: &Row) -> Result<Self> {
+        let queue = QueueId::from_bytes(row.get("queue")?);
+        let relay: String = row.get("relay")?;
+        Ok(Self {
+            address: QueueAddress::new(&relay, queue).map_err(|_| Error::Damaged)?,
+            read_key: ReadKey(row.get("read_key")?),
+            keys: HpkeKeyPair {
+                private: row.get::<_, Vec<u8>>("private_key")?.into(),
+                public: row.get("public_key")?,
+            },
+        })
+    }
+
+    pub fn read_key(&self) -> ReadKey {
+        self.read_key
     }
 
     pub fn address(&self) -> &QueueAddress {
@@ -213,6 +289,7 @@ mod tests {
         // Same key, different queue.
         let moved = Mailbox {
             address: QueueAddress::new("relay.example", QueueId::random().unwrap()).unwrap(),
+            read_key: mailbox.read_key,
             keys: mailbox.keys.clone(),
         };
         assert_eq!(moved.open(&sealed), Err(Error::Rejected));

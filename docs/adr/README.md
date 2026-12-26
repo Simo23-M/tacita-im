@@ -14,3 +14,4 @@ add a new record that supersedes the old one.
 | [0007](0007-ip-addresses.md) | Never share device IP addresses | Accepted |
 | [0008](0008-delivery-protocol.md) | First delivery protocol and invites | Accepted for development |
 | [0009](0009-sealed-envelopes.md) | Sealed envelopes | Accepted for development |
+| [0010](0010-local-storage.md) | Encrypted local storage | Accepted for development |

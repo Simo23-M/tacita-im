@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::{ConnectInfo, Request};
 use axum::middleware::{self, Next};
-use tacita_cli::relay::Relay;
 use tacita_cli::session::Session;
+use tacita_core::client::Client;
+use tacita_core::store::Store;
 
 #[test]
 fn no_connection_touches_two_queues() {
@@ -16,9 +17,12 @@ fn no_connection_touches_two_queues() {
     let record = seen.clone();
     let app = tacita_relay::app().layer(middleware::from_fn(
         move |ConnectInfo(client): ConnectInfo<SocketAddr>, request: Request, next: Next| {
-            let queue = request.uri().path().split('/').nth(2).unwrap().to_owned();
-            let mut seen = record.lock().unwrap();
-            seen.entry(client).or_default().insert(queue);
+            let queue = request.uri().path().split('/').nth(2);
+            // The first request only checks that the relay is there.
+            if let Some(queue) = queue {
+                let mut seen = record.lock().unwrap();
+                seen.entry(client).or_default().insert(queue.to_owned());
+            }
             next.run(request)
         },
     ));
@@ -30,8 +34,10 @@ fn no_connection_touches_two_queues() {
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
     runtime.spawn(async { axum::serve(listener, service).await });
 
-    let (mut alice, invite) = Session::invite(Relay::new(&host)).unwrap();
-    let mut bob = Session::join(Relay::new(&host), &invite).unwrap();
+    let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+    let mut alice = Session::invite(client(), &host).unwrap();
+    let invite = alice.pending_invite().unwrap().unwrap();
+    let mut bob = Session::join(client(), &host, &invite).unwrap();
     bob.flush().unwrap();
     let receive = |session: &mut Session| {
         let (relay, queue, key) = session.receiver();
