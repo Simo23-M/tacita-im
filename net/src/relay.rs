@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::mailbox::ReadKey;
@@ -10,53 +9,76 @@ use ureq::Agent;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector as _, TcpConnector};
 
-use crate::tls::TlsConnector;
+use crate::tls::{TlsConnector, WRONG_KEY};
 
 const MAX_PAYLOAD: u64 = 64 * 1024;
 
-/// The device's own relay: the only host this program ever contacts (ADR 0007).
-#[derive(Clone)]
-pub struct Relay {
-    /// Each agent keeps its own connections open. Using one connection both to
-    /// read our queue and to write to a contact's would tell the relay that the
-    /// two belong together.
-    own_queue: Agent,
-    contacts: Agent,
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("cannot reach the relay: {0}")]
+    Unreachable(ureq::Error),
+    /// Something else is answering in the relay's place.
+    #[error("{WRONG_KEY}")]
+    WrongKey,
+    #[error("the relay answered with status {0}")]
+    Refused(u16),
+    #[error("the relay sent an answer that makes no sense")]
+    Malformed,
+}
+
+impl From<ureq::Error> for Error {
+    fn from(error: ureq::Error) -> Self {
+        match error {
+            ureq::Error::Tls(WRONG_KEY) => Self::WrongKey,
+            error => Self::Unreachable(error),
+        }
+    }
+}
+
+/// A connection to the device's own relay, the only host ever contacted (ADR 0007).
+///
+/// Use each one for a single queue. The relay sees which requests arrive together,
+/// so sharing it would show that two queues belong to the same person (ADR 0009).
+pub struct Connection {
+    agent: Agent,
     host: String,
 }
 
-impl Relay {
-    pub fn new(address: &RelayAddress) -> Self {
+impl Connection {
+    pub fn new(relay: &RelayAddress) -> Self {
         Self {
-            own_queue: agent(address),
-            contacts: agent(address),
-            host: address.host().to_owned(),
+            agent: agent(relay),
+            host: relay.host().to_owned(),
         }
     }
 
     /// Fails if the relay does not answer, or is not the one in the address.
-    pub fn check(&self) -> Result<()> {
-        self.own_queue
-            .get(format!("https://{}/", self.host))
-            .call()?;
+    pub fn check(&self) -> Result<(), Error> {
+        self.agent.get(format!("https://{}/", self.host)).call()?;
         Ok(())
     }
 
-    pub fn create_queue(&self, queue: QueueId, key: ReadKey) -> Result<()> {
-        let request = self.own_queue.put(self.url(queue));
+    pub fn create_queue(&self, queue: QueueId, key: ReadKey) -> Result<(), Error> {
+        let request = self.agent.put(self.url(queue));
         let response = request.header("Authorization", bearer(key)).send_empty()?;
         expect(response.status().as_u16(), &[200, 201])
     }
 
-    pub fn deliver(&self, envelope: &Envelope) -> Result<()> {
+    pub fn deliver(&self, envelope: &Envelope) -> Result<(), Error> {
         let url = self.envelope_url(envelope.to.queue(), envelope.id);
-        let response = self.contacts.post(url).send(&envelope.payload)?;
+        let response = self.agent.post(url).send(&envelope.payload)?;
         expect(response.status().as_u16(), &[202])
     }
 
-    /// Waits up to 20 seconds for the oldest envelope, without removing it.
-    pub fn fetch(&self, queue: QueueId, key: ReadKey) -> Result<Option<(EnvelopeId, Vec<u8>)>> {
-        let request = self.own_queue.get(format!("{}?wait=20", self.url(queue)));
+    /// Waits up to `seconds`, at most 20, for the oldest envelope. Does not remove it.
+    pub fn fetch(
+        &self,
+        queue: QueueId,
+        key: ReadKey,
+        seconds: u8,
+    ) -> Result<Option<(EnvelopeId, Vec<u8>)>, Error> {
+        let url = format!("{}?wait={}", self.url(queue), seconds.min(20));
+        let request = self.agent.get(url);
         let mut response = request.header("Authorization", bearer(key)).call()?;
         let status = response.status().as_u16();
         if status == 204 {
@@ -69,7 +91,7 @@ impl Relay {
             .and_then(|value| value.to_str().ok())
             .filter(|text| text.len() == 32)
             .and_then(|text| u128::from_str_radix(text, 16).ok())
-            .context("the relay sent no valid envelope id")?;
+            .ok_or(Error::Malformed)?;
         let payload = response
             .body_mut()
             .with_config()
@@ -78,8 +100,8 @@ impl Relay {
         Ok(Some((EnvelopeId::from_bytes(id.to_be_bytes()), payload)))
     }
 
-    pub fn confirm(&self, queue: QueueId, key: ReadKey, envelope: EnvelopeId) -> Result<()> {
-        let request = self.own_queue.delete(self.envelope_url(queue, envelope));
+    pub fn confirm(&self, queue: QueueId, key: ReadKey, envelope: EnvelopeId) -> Result<(), Error> {
+        let request = self.agent.delete(self.envelope_url(queue, envelope));
         let response = request.header("Authorization", bearer(key)).call()?;
         expect(response.status().as_u16(), &[204])
     }
@@ -108,9 +130,9 @@ fn agent(relay: &RelayAddress) -> Agent {
     Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
-fn expect(status: u16, allowed: &[u16]) -> Result<()> {
+fn expect(status: u16, allowed: &[u16]) -> Result<(), Error> {
     if !allowed.contains(&status) {
-        bail!("the relay answered with status {status}");
+        return Err(Error::Refused(status));
     }
     Ok(())
 }

@@ -1,20 +1,19 @@
 use std::fs::DirBuilder;
 use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use tacita_cli::session::Session;
 use tacita_core::address::RelayAddress;
 use tacita_core::client::{Client, Event, Message};
 use tacita_core::content::Content;
-use tacita_core::delivery::EnvelopeId;
-use tacita_core::device::Identity;
+use tacita_core::device::{ConversationId, Identity};
 use tacita_core::invite::Invite;
 use tacita_core::store::{Secret, Store};
+use tacita_net::messenger::{Messenger, Update};
 
 /// How much of the history to show when reopening.
 const HISTORY: u32 = 20;
@@ -54,8 +53,7 @@ enum Command {
 enum Input {
     Line(String),
     Closed,
-    /// The receiving thread waits to know whether to confirm it.
-    Envelope(EnvelopeId, Vec<u8>, SyncSender<bool>),
+    Update(Update),
 }
 
 fn main() -> Result<()> {
@@ -64,10 +62,31 @@ fn main() -> Result<()> {
         Some(folder) => folder,
         None => default_folder()?,
     };
-    let mut session = match args.command {
-        Command::Invite { relay } => Session::invite(open_client(&folder, true)?, &relay)?,
+    let (sender, inputs) = mpsc::channel();
+    let start = |create| {
+        let sender = sender.clone();
+        let on_update = move |update| {
+            let _ = sender.send(Input::Update(update));
+        };
+        let messenger = Messenger::start(open_client(&folder, create)?, on_update)?;
+        ensure!(
+            create == messenger.with_client(Client::chats)?.is_empty(),
+            if create {
+                "there is already a conversation here: use `open`, or another folder with --data"
+            } else {
+                "there is no conversation here yet: use `invite` or `join`"
+            }
+        );
+        Ok(messenger)
+    };
+    let messenger = match args.command {
+        Command::Invite { relay } => {
+            let messenger = start(true)?;
+            messenger.invite(&relay)?;
+            messenger
+        }
         Command::Join { relay, invite } => {
-            let client = open_client(&folder, true)?;
+            let messenger = start(true)?;
             let invite = match invite {
                 Some(invite) => invite,
                 None => {
@@ -76,66 +95,72 @@ fn main() -> Result<()> {
                 }
             };
             let invite: Invite = invite.trim().parse().context("the invite is not valid")?;
-            Session::join(client, &relay, &invite)?
+            messenger.accept(&invite, &relay)?;
+            messenger
         }
-        Command::Open => Session::open(open_client(&folder, false)?)?,
+        Command::Open => start(false)?,
     };
 
-    if let Some(invite) = session.pending_invite()? {
+    if let Some(invite) = messenger.with_client(Client::invites)?.pop() {
         println!("Send this invite to one person. It works once:\n\n{invite}\n");
         println!("Waiting for them to join...");
-    } else {
-        announce(&mut session)?;
-        session.history(HISTORY)?.iter().for_each(show);
     }
-
-    let (sender, inputs) = mpsc::channel();
-    spawn_reader(sender.clone());
-    spawn_receiver(&session, sender);
-
-    let mut offline = false;
-    loop {
-        // Before waiting, so that the first messages leave immediately.
-        match session.flush() {
-            Ok(()) if offline => {
-                println!("* Connected again");
-                offline = false;
-            }
-            Err(error) if !offline => {
-                println!("* Not sent, will retry: {error}");
-                offline = true;
-            }
-            _ => {}
-        }
-        match inputs.recv_timeout(Duration::from_secs(2)) {
-            Ok(Input::Line(line)) if line.trim().is_empty() => {}
-            Ok(Input::Line(line)) => {
-                if let Err(error) = session.write(&line) {
-                    println!("* Not sent: {error}");
-                }
-            }
-            Ok(Input::Envelope(id, payload, processed)) => {
-                let result = session.receive(id, &payload);
-                let _ = processed.send(result.is_ok());
-                match result {
-                    Ok(Some(Event::Connected(_))) => announce(&mut session)?,
-                    Ok(Some(Event::Message(_, content))) => show_received(&content),
-                    Ok(Some(Event::Refused(error))) => {
-                        println!("* Ignored an invalid message: {error}");
+    if let Some(conversation) = conversation(&messenger)? {
+        announce(&messenger, &conversation)?;
+        let history = messenger.with_client(|client| client.history(&conversation, HISTORY))?;
+        history.iter().for_each(show);
+    }
+    spawn_reader(sender);
+    for input in inputs {
+        match input {
+            Input::Closed => break,
+            Input::Line(line) if line.trim().is_empty() => {}
+            Input::Line(line) => match conversation(&messenger)? {
+                None => println!("* Not sent: nobody has joined yet"),
+                Some(conversation) => {
+                    if let Err(error) = messenger.send(&conversation, &line) {
+                        println!("* Not sent: {error}");
                     }
-                    Ok(_) => {}
-                    Err(error) => println!("* Cannot save a message, will retry: {error}"),
                 }
-            }
-            Ok(Input::Closed) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
+            },
+            Input::Update(update) => match update {
+                Update::Received(Event::Connected(conversation)) => {
+                    announce(&messenger, &conversation)?;
+                }
+                Update::Received(Event::Message(_, content)) => show_received(&content),
+                Update::Received(Event::Refused(error)) => {
+                    println!("* Ignored an invalid message: {error}");
+                }
+                Update::Received(_) | Update::Sent => {}
+                Update::Offline(error) => println!("* Offline, will retry: {error}"),
+                Update::Online => println!("* Connected again"),
+                Update::NotSaved(error) => {
+                    println!("* Cannot save a message, will retry: {error}");
+                }
+            },
         }
     }
-    let unsent = session.unsent()?;
-    if unsent > 0 {
-        println!("* Not sent yet: {unsent}. They will leave when you reopen the conversation.");
+    finish_sending(&messenger)
+}
+
+/// Gives the last messages a moment to leave.
+fn finish_sending(messenger: &Messenger) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let unsent = messenger.with_client(Client::unsent)?;
+        if unsent == 0 {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            println!("* Not sent yet: {unsent}. They leave when you reopen the conversation.");
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20));
     }
-    Ok(())
+}
+
+fn conversation(messenger: &Messenger) -> Result<Option<ConversationId>> {
+    Ok(messenger.with_client(Client::conversations)?.pop())
 }
 
 fn parse_relay(text: &str) -> Result<RelayAddress, &'static str> {
@@ -157,7 +182,7 @@ fn default_folder() -> Result<PathBuf> {
 fn open_client(folder: &Path, create: bool) -> Result<Client> {
     let path = folder.join("tacita.db");
     let exists = path.exists();
-    anyhow::ensure!(
+    ensure!(
         exists || create,
         "there is nothing in {}: use `invite` or `join` first",
         folder.display()
@@ -177,7 +202,7 @@ fn open_client(folder: &Path, create: bool) -> Result<Client> {
         println!("Choose a passphrase. It protects the messages on this computer.");
         println!("There is no way to recover them if you forget it.");
         let passphrase = ask("New passphrase: ")?;
-        anyhow::ensure!(passphrase == ask("Again: ")?, "they are different");
+        ensure!(passphrase == ask("Again: ")?, "they are different");
         passphrase
     };
     let store = Store::open(&path, &Secret::Passphrase(passphrase))?;
@@ -199,12 +224,12 @@ fn read_line() -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-fn announce(session: &mut Session) -> Result<()> {
+fn announce(messenger: &Messenger, conversation: &ConversationId) -> Result<()> {
+    let you = messenger.with_client(Client::identity)?;
+    let them = messenger.with_client(|client| client.peer(conversation))?;
     println!("* Conversation ready. Check that both screens show the same two codes:");
-    println!("    you:  {}", code(&session.identity()?));
-    if let Some(peer) = session.peer()? {
-        println!("    them: {}", code(&peer));
-    }
+    println!("    you:  {}", code(&you));
+    println!("    them: {}", code(&them));
     println!("* Write a message and press Enter. Ctrl+D to quit.");
     Ok(())
 }
@@ -245,43 +270,6 @@ fn spawn_reader(sender: Sender<Input>) {
             }
         }
         let _ = sender.send(Input::Closed);
-    });
-}
-
-/// Fetches envelopes one at a time and confirms each only after it is processed.
-fn spawn_receiver(session: &Session, sender: Sender<Input>) {
-    let (relay, queue, key) = session.receiver();
-    thread::spawn(move || {
-        loop {
-            match relay.fetch(queue, key) {
-                Ok(Some((id, payload))) => {
-                    let (processed, wait) = mpsc::sync_channel(1);
-                    if sender
-                        .send(Input::Envelope(id, payload, processed))
-                        .is_err()
-                    {
-                        return;
-                    }
-                    match wait.recv() {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            // Still on the relay, so it comes back.
-                            thread::sleep(Duration::from_secs(2));
-                            continue;
-                        }
-                        Err(_) => return,
-                    }
-                    // If this fails the envelope comes back and is recognised.
-                    let _ = relay.confirm(queue, key, id);
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    // The relay may have restarted and forgotten the queue.
-                    thread::sleep(Duration::from_secs(2));
-                    let _ = relay.create_queue(queue, key);
-                }
-            }
-        }
     });
 }
 

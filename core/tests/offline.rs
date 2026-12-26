@@ -40,7 +40,7 @@ impl Phone {
 
     fn upload(&self, server: &mut FakeRelay, confirmed: bool) {
         loop {
-            let next = self.open().next_to_send().unwrap();
+            let next = self.open().next_to_send(&[]).unwrap();
             let Some(envelope) = next else { return };
             let id = envelope.id;
             let queue = server.queues.entry(envelope.to.queue()).or_default();

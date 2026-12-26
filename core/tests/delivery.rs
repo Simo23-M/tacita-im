@@ -24,7 +24,7 @@ fn mailbox() -> (Mailbox, Destination) {
 /// Sends and confirms everything, and returns what the recipient would read.
 fn drain(outbox: &Outbox, mailbox: &Mailbox) -> Vec<Vec<u8>> {
     std::iter::from_fn(|| {
-        let envelope = outbox.oldest().unwrap()?;
+        let envelope = outbox.oldest(&[]).unwrap()?;
         assert_eq!(&envelope.to, mailbox.address());
         assert!(outbox.confirm(envelope.id).unwrap());
         Some(mailbox.open(&envelope.payload).unwrap())
@@ -40,10 +40,26 @@ fn keeps_envelopes_in_order() {
         let id = outbox.push(&to, b"one").unwrap();
         outbox.push(&to, b"two").unwrap();
 
-        assert_eq!(outbox.oldest().unwrap().unwrap().id, id);
+        assert_eq!(outbox.oldest(&[]).unwrap().unwrap().id, id);
         assert_eq!(outbox.count(), Ok(2));
         assert_eq!(drain(&outbox, &mailbox), [b"one", b"two"]);
         assert_eq!(outbox.count(), Ok(0));
+    });
+}
+
+#[test]
+fn one_blocked_address_does_not_hold_up_the_others() {
+    with_db(|db| {
+        let outbox = Outbox::new(db);
+        let ((_, blocked), (_, other)) = (mailbox(), mailbox());
+        outbox.push(&blocked, b"one").unwrap();
+        outbox.push(&blocked, b"two").unwrap();
+        let id = outbox.push(&other, b"three").unwrap();
+
+        let skip = [blocked.address().clone()];
+        assert_eq!(outbox.oldest(&skip).unwrap().unwrap().id, id);
+        let skip = [skip[0].clone(), other.address().clone()];
+        assert_eq!(outbox.oldest(&skip), Ok(None));
     });
 }
 
@@ -53,9 +69,9 @@ fn an_unconfirmed_envelope_is_sent_again() {
         let (_, to) = mailbox();
         let outbox = Outbox::new(db);
         outbox.push(&to, b"one").unwrap();
-        let first = outbox.oldest().unwrap();
+        let first = outbox.oldest(&[]).unwrap();
         assert!(first.is_some());
-        assert_eq!(outbox.oldest().unwrap(), first);
+        assert_eq!(outbox.oldest(&[]).unwrap(), first);
     });
 }
 

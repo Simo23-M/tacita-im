@@ -14,17 +14,8 @@ path = "src/main.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 rpassword = "7"
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 tacita-core = { path = "../core" }
-# The connector interface that tls.rs implements may change in minor versions.
-ureq = { version = "~3.6", default-features = false }
-
-[dev-dependencies]
-aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tacita-relay = { path = "../server" }
-tempfile = "3"
-tokio = { version = "1", features = ["net", "rt-multi-thread"] }
+tacita-net = { path = "../net" }
 
 [lints.rust]
 unsafe_code = "forbid"

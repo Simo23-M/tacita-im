@@ -1,8 +1,6 @@
 # First message between two Linux computers
 
-> Development tools: nothing has been audited. Connections and saved conversations
-> are encrypted, but the relay keeps envelopes in memory: restarting it loses those
-> not yet collected.
+> Development tools: nothing has been audited.
 
 Building needs a C compiler, `make` and Perl. On Debian and Ubuntu:
 

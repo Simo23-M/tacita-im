@@ -1,0 +1,109 @@
+#![allow(dead_code, reason = "each test file uses some of these")]
+
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use tacita_core::address::RelayAddress;
+use tacita_core::client::{Chat, Client, Event};
+use tacita_core::content::Content;
+use tacita_core::store::Secret;
+use tacita_net::messenger::{Messenger, Update};
+use tacita_relay::store::Store;
+use tacita_relay::tls::{RelayKey, TlsListener};
+use tokio::runtime::Runtime;
+
+/// Runs a relay until the returned runtime is dropped.
+pub fn start_relay(host: &str, key: &RelayKey) -> (Runtime, RelayAddress) {
+    start_relay_with(host, key, Store::in_memory())
+}
+
+pub fn start_relay_with(host: &str, key: &RelayKey, store: Store) -> (Runtime, RelayAddress) {
+    let runtime = Runtime::new().unwrap();
+    let tcp = runtime
+        .block_on(tokio::net::TcpListener::bind(host))
+        .unwrap();
+    let host = tcp.local_addr().unwrap().to_string();
+    let listener = TlsListener::new(tcp, key).unwrap();
+    runtime.spawn(async { axum::serve(listener, tacita_relay::app(store)).await });
+    (runtime, RelayAddress::new(key.public(), &host).unwrap())
+}
+
+/// A running messenger and what it reported.
+pub struct User {
+    pub messenger: Messenger,
+    updates: Receiver<Update>,
+}
+
+impl User {
+    pub fn new() -> Self {
+        Self::start(Client::open(tacita_core::store::Store::in_memory().unwrap()).unwrap())
+    }
+
+    /// Continues from a file.
+    pub fn open(path: &Path) -> Self {
+        let store = tacita_core::store::Store::open(path, &Secret::Key([7; 32]));
+        Self::start(Client::open(store.unwrap()).unwrap())
+    }
+
+    fn start(client: Client) -> Self {
+        let (sender, updates) = mpsc::channel();
+        let on_update = move |update| {
+            let _ = sender.send(update);
+        };
+        Self {
+            messenger: Messenger::start(client, on_update).unwrap(),
+            updates,
+        }
+    }
+
+    pub fn chats(&self) -> Vec<Chat> {
+        self.messenger.with_client(Client::chats).unwrap()
+    }
+
+    /// Sends in the chat at this position in the list.
+    pub fn send(&self, chat: usize, text: &str) {
+        let conversation = self.chats()[chat].conversation.clone().unwrap();
+        self.messenger.send(&conversation, text).unwrap();
+    }
+
+    pub fn unsent(&self) -> usize {
+        self.messenger.with_client(Client::unsent).unwrap()
+    }
+
+    /// Waits for an update that `pick` accepts, ignoring the others.
+    pub fn wait<T>(&self, pick: impl Fn(Update) -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let Some(found) = pick(self.updates.recv_timeout(left).unwrap()) {
+                return found;
+            }
+        }
+    }
+
+    pub fn wait_connected(&self) {
+        self.wait(|update| matches!(update, Update::Received(Event::Connected(_))).then_some(()));
+    }
+
+    pub fn wait_text(&self) -> String {
+        self.wait(|update| match update {
+            Update::Received(Event::Message(_, Content::Text(text))) => Some(text),
+            _ => None,
+        })
+    }
+
+    pub fn wait_sent(&self) {
+        while self.unsent() > 0 {
+            self.wait(|update| matches!(update, Update::Sent).then_some(()));
+        }
+    }
+}
+
+/// Connects two users. The invite travels as text, as it does between two people.
+pub fn connect(relay: &RelayAddress, inviter: &User, guest: &User) {
+    let invite = inviter.messenger.invite(relay).unwrap().to_string();
+    let invite = invite.parse().unwrap();
+    guest.messenger.accept(&invite, relay).unwrap();
+    inviter.wait_connected();
+}

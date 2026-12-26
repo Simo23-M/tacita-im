@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use tacita_relay::store::Store;
 use ureq::Agent;
 
 const QUEUE: &str = "00112233445566778899aabbccddeeff";
@@ -15,7 +16,9 @@ fn start() -> (Agent, String) {
     std::thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            axum::serve(listener, tacita_relay::app()).await.unwrap();
+            axum::serve(listener, tacita_relay::app(Store::in_memory()))
+                .await
+                .unwrap();
         });
     });
     let agent = Agent::config_builder()
@@ -129,6 +132,9 @@ fn enforces_limits_and_rejects_bad_requests() {
     for envelope in 0..=255 {
         assert_eq!(deliver(&agent, &base, envelope, b"x"), 202);
     }
-    let url = format!("{base}/q/{QUEUE}/{:032x}", tacita_relay::MAX_QUEUE_LEN);
+    let url = format!(
+        "{base}/q/{QUEUE}/{:032x}",
+        tacita_relay::store::MAX_QUEUE_LEN
+    );
     assert_eq!(agent.post(url).send(b"x").unwrap().status(), 507);
 }

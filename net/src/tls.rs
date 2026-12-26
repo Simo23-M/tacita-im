@@ -29,6 +29,9 @@ const ED25519_PREFIX: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
 ];
 
+/// Marks the error that means "someone else is answering".
+pub const WRONG_KEY: &str = "the relay does not have the key written in its address";
+
 /// Accepts one key, whatever the name or date.
 #[derive(Debug)]
 struct OnlyThisKey {
@@ -147,9 +150,7 @@ impl<In: Transport> Connector<In> for TlsConnector {
 fn explain(error: io::Error) -> Error {
     let cause = error.get_ref().and_then(|cause| cause.downcast_ref());
     match cause {
-        Some(rustls::Error::InvalidCertificate(_)) => {
-            Error::Tls("the relay does not have the key written in its address")
-        }
+        Some(rustls::Error::InvalidCertificate(_)) => Error::Tls(WRONG_KEY),
         _ => error.into(),
     }
 }

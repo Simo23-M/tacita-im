@@ -15,9 +15,9 @@ use rustls::crypto::aws_lc_rs::{default_provider, sign::any_eddsa_type};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::server::{AlwaysResolvesServerRawPublicKeys, ServerConfig, ServerConnection};
 use rustls::sign::CertifiedKey;
-use tacita_cli::relay::Relay;
 use tacita_core::address::RelayAddress;
 use tacita_core::mailbox::Mailbox;
+use tacita_net::relay::{Connection, Error};
 use tacita_relay::tls::RelayKey;
 
 /// With a name instead of a number, to check that the name does not leak.
@@ -45,13 +45,13 @@ fn impostor(reply: &'static [u8]) -> (RelayAddress, mpsc::Receiver<Vec<u8>>) {
 fn only_the_relay_with_the_right_key_is_accepted() {
     let key = RelayKey::generate().unwrap();
     let (_runtime, address) = start_relay("127.0.0.1:0", &key);
-    Relay::new(&address).check().unwrap();
+    Connection::new(&address).check().unwrap();
 
     // Someone else at the same address: what a hostile network would do.
     let other = RelayKey::generate().unwrap().public();
     let address = RelayAddress::new(other, address.host()).unwrap();
-    let error = Relay::new(&address).check().unwrap_err();
-    assert!(error.to_string().contains("does not have the key"));
+    let error = Connection::new(&address).check().unwrap_err();
+    assert!(matches!(error, Error::WrongKey));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn an_unencrypted_relay_is_refused_and_learns_nothing() {
     let (address, received) = impostor(b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n");
     let mailbox = Mailbox::new(&address).unwrap();
     let queue = mailbox.address().queue();
-    let result = Relay::new(&address).create_queue(queue, mailbox.read_key());
+    let result = Connection::new(&address).create_queue(queue, mailbox.read_key());
     assert!(result.is_err());
 
     let sent = received.recv().unwrap();
@@ -88,7 +88,7 @@ fn relay_claiming(claimed: Ed25519KeyPair, signs: &Ed25519KeyPair) -> Option<Nam
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = local(listener.local_addr().unwrap().port(), public);
-    let client = thread::spawn(move || Relay::new(&address).check());
+    let client = thread::spawn(move || Connection::new(&address).check());
     let (mut stream, _) = listener.accept().unwrap();
     let mut connection = ServerConnection::new(Arc::new(config)).unwrap();
     let accepted = connection.complete_io(&mut stream).is_ok();
@@ -116,7 +116,7 @@ fn a_silent_relay_does_not_block_the_client_forever() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = local(listener.local_addr().unwrap().port(), [1; 32]);
     let start = Instant::now();
-    assert!(Relay::new(&address).check().is_err());
+    assert!(Connection::new(&address).check().is_err());
     assert!(start.elapsed() < Duration::from_secs(10));
 }
 
@@ -128,6 +128,6 @@ fn a_silent_client_does_not_hold_up_the_others() {
         .map(|_| TcpStream::connect(address.host()).unwrap())
         .collect();
     let start = Instant::now();
-    Relay::new(&address).check().unwrap();
+    Connection::new(&address).check().unwrap();
     assert!(start.elapsed() < Duration::from_secs(5));
 }

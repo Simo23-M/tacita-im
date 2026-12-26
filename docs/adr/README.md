@@ -16,3 +16,4 @@ add a new record that supersedes the old one.
 | [0009](0009-sealed-envelopes.md) | Sealed envelopes | Accepted for development |
 | [0010](0010-local-storage.md) | Encrypted local storage | Accepted for development |
 | [0011](0011-relay-connections.md) | Encrypted connections and relay identity | Accepted for development |
+| [0012](0012-relay-storage.md) | What the relay keeps, and for how long | Accepted for development |

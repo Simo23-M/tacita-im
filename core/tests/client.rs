@@ -21,7 +21,7 @@ fn client() -> Client {
 /// Takes everything `from` wants to send.
 fn sent_by(from: &mut Client) -> Vec<Envelope> {
     std::iter::from_fn(|| {
-        let envelope = from.next_to_send().unwrap()?;
+        let envelope = from.next_to_send(&[]).unwrap()?;
         from.sent(envelope.id).unwrap();
         Some(envelope)
     })
@@ -202,13 +202,13 @@ fn a_peer_cannot_choose_another_relay_or_move_the_conversation_later() {
     assert!(matches!(first, Some(Event::Connected(_))));
     let conversation = peer.conversation.clone();
     peer.victim.send(&conversation, "before").unwrap();
-    let before = peer.victim.next_to_send().unwrap().unwrap();
+    let before = peer.victim.next_to_send(&[]).unwrap().unwrap();
     peer.victim.sent(before.id).unwrap();
 
     let second = peer.send(&reply_address(RELAY));
     assert!(second == Some(Event::Refused(Error::Rejected)));
     peer.victim.send(&conversation, "after").unwrap();
-    let after = peer.victim.next_to_send().unwrap().unwrap();
+    let after = peer.victim.next_to_send(&[]).unwrap().unwrap();
     assert_eq!(after.to, before.to);
 }
 
@@ -234,4 +234,51 @@ fn undone_work_leaves_no_trace() {
     });
     assert_eq!(failed, Err(Error::Rejected));
     assert_eq!(store.transaction(|db| Outbox::new(db).count()), Ok(0));
+}
+
+#[test]
+fn the_list_of_chats_follows_each_one() {
+    let (mut alice, mut bob) = (client(), client());
+    let invite = alice.invite(&relay(RELAY)).unwrap();
+    let waiting = alice.chats().unwrap().remove(0);
+    assert_eq!(waiting.queue, invite.destination.address().queue());
+    assert!(waiting.conversation.is_none() && !waiting.connected);
+    alice.rename(waiting.queue, "Bob").unwrap();
+
+    let conversation = bob.accept(&invite, &relay(RELAY)).unwrap();
+    assert!(bob.chats().unwrap()[0].connected);
+    let envelopes = sent_by(&mut bob);
+    receive(&mut alice, &envelopes[0]);
+    // The other side is known, but not yet where to write to them.
+    assert!(!alice.chats().unwrap()[0].connected);
+    receive(&mut alice, &envelopes[1]);
+
+    alice.invite(&relay(RELAY)).unwrap();
+    alice.send(&conversation, "ciao").unwrap();
+    let chats = alice.chats().unwrap();
+    assert_eq!(chats.len(), 2);
+    assert!(chats[0].connected && chats[0].name == "Bob");
+    assert!(chats[0].conversation == Some(conversation));
+    assert!(matches!(&chats[0].last, Some(message) if message.outgoing));
+    assert!(chats[1].name.is_empty() && chats[1].last.is_none());
+
+    let unknown = QueueId::random().unwrap();
+    assert_eq!(alice.rename(unknown, "x"), Err(Error::UnknownConversation));
+}
+
+#[test]
+fn a_message_waits_until_the_relay_has_it() {
+    let (mut alice, mut bob, conversation) = connected();
+    bob.send(&conversation, "one").unwrap();
+    bob.send(&conversation, "two").unwrap();
+    let waiting = |client: &mut Client| -> Vec<bool> {
+        let history = client.history(&conversation, 10).unwrap();
+        history.iter().map(|message| message.waiting).collect()
+    };
+    assert_eq!(waiting(&mut bob), [true, true]);
+    let first = bob.next_to_send(&[]).unwrap().unwrap();
+    bob.sent(first.id).unwrap();
+    assert_eq!(waiting(&mut bob), [false, true]);
+    receive(&mut alice, &first);
+    assert_eq!(waiting(&mut alice), [false]);
 }

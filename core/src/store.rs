@@ -17,7 +17,7 @@ use crate::{Error, Result};
 
 /// Each entry upgrades the database by one version, and the first creates it.
 /// Only ever add to the end. OpenMLS upgrades its own tables by itself.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("schema_2.sql")];
 
 /// What unlocks the database. Deliberately without `Debug`.
 pub enum Secret {
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn upgrades_once_and_refuses_a_newer_database() {
         let mut store = Store::in_memory().unwrap();
-        let add = ["", "CREATE TABLE added (x INTEGER)"];
+        let add = ["", "", "CREATE TABLE added (x INTEGER)"];
         store.upgrade(&add).unwrap();
         // Would fail if it created the table again.
         store.upgrade(&add).unwrap();
@@ -149,9 +149,28 @@ mod tests {
     #[test]
     fn a_failed_upgrade_changes_nothing() {
         let mut store = Store::in_memory().unwrap();
-        let broken = ["", "CREATE TABLE added (x INTEGER)", "nonsense"];
+        let broken = ["", "", "CREATE TABLE added (x INTEGER)", "nonsense"];
         assert!(store.upgrade(&broken).is_err());
-        store.upgrade(&broken[..2]).unwrap();
+        store.upgrade(&broken[..3]).unwrap();
+    }
+
+    #[test]
+    fn a_database_from_the_first_version_keeps_its_data() {
+        let connection = Connection::open_in_memory().unwrap();
+        unlock(&connection, &Secret::Key([0; 32])).unwrap();
+        let mut store = Store { connection };
+        store.upgrade(&MIGRATIONS[..1]).unwrap();
+        let old = "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
+                   VALUES (x'01', 'r', x'02', x'03', x'04');
+                   INSERT INTO outbox (id, address, payload) VALUES (x'05', 'a', x'06')";
+        store.connection.execute_batch(old).unwrap();
+
+        store.upgrade(MIGRATIONS).unwrap();
+        let sql = "SELECT name, message FROM mailboxes, outbox";
+        let row = store.connection.query_row(sql, [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+        });
+        assert_eq!(row, Ok((String::new(), None)));
     }
 
     #[test]

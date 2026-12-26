@@ -1,5 +1,7 @@
 //! What a curious relay could learn from the connections it receives.
 
+mod common;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -8,10 +10,9 @@ use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request};
 use axum::middleware::{self, Next};
 use axum::serve::IncomingStream;
-use tacita_cli::session::Session;
+use common::{User, connect};
 use tacita_core::address::RelayAddress;
-use tacita_core::client::Client;
-use tacita_core::store::Store;
+use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
 
 /// The client's port identifies the connection.
@@ -28,7 +29,7 @@ impl Connected<IncomingStream<'_, TlsListener>> for Connection {
 fn no_connection_touches_two_queues() {
     let seen: Arc<Mutex<HashMap<Connection, HashSet<String>>>> = Arc::default();
     let record = seen.clone();
-    let app = tacita_relay::app().layer(middleware::from_fn(
+    let app = tacita_relay::app(Store::in_memory()).layer(middleware::from_fn(
         move |ConnectInfo(client): ConnectInfo<Connection>, request: Request, next: Next| {
             let queue = request.uri().path().split('/').nth(2);
             // The first request only checks that the relay is there.
@@ -50,29 +51,22 @@ fn no_connection_touches_two_queues() {
     let service = app.into_make_service_with_connect_info::<Connection>();
     runtime.spawn(async { axum::serve(listener, service).await });
 
-    let client = || Client::open(Store::in_memory().unwrap()).unwrap();
-    let mut alice = Session::invite(client(), &relay).unwrap();
-    let invite = alice.pending_invite().unwrap().unwrap();
-    let mut bob = Session::join(client(), &relay, &invite).unwrap();
-    bob.flush().unwrap();
-    let receive = |session: &mut Session| {
-        let (relay, queue, key) = session.receiver();
-        let (id, payload) = relay.fetch(queue, key).unwrap().unwrap();
-        session.receive(id, &payload).unwrap();
-        relay.confirm(queue, key, id).unwrap();
-    };
-    receive(&mut alice);
-    receive(&mut alice);
-    alice.write("ciao").unwrap();
-    alice.flush().unwrap();
-    receive(&mut bob);
-    bob.write("eccomi").unwrap();
-    bob.flush().unwrap();
-    receive(&mut alice);
+    let (alice, bob, carol) = (User::new(), User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    connect(&relay, &alice, &carol);
+    for (chat, friend) in [(0, &bob), (1, &carol)] {
+        alice.send(chat, "ciao");
+        assert_eq!(friend.wait_text(), "ciao");
+        friend.send(0, "eccomi");
+        assert_eq!(alice.wait_text(), "eccomi");
+    }
+    alice.messenger.refresh().unwrap();
+    alice.send(0, "a dopo");
+    assert_eq!(bob.wait_text(), "a dopo");
 
     let seen = seen.lock().unwrap();
     let queues: HashSet<_> = seen.values().flatten().collect();
-    assert_eq!(queues.len(), 2);
+    assert_eq!(queues.len(), 4); // Two for each chat.
     for queues in seen.values() {
         assert_eq!(queues.len(), 1);
     }

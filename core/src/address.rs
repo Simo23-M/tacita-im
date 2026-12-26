@@ -1,7 +1,8 @@
 //! Where to deliver a message.
 //!
 //! An address looks like `tacita://<relay key>@relay.example/q/<queue id>`, with key
-//! and id in hexadecimal. The relay is always part of it, so that third-party relays can be added later (ADR 0004).
+//! and id in hexadecimal. The relay is always part of it, so that third-party relays
+//! can be added later (ADR 0004).
 
 use std::fmt;
 use std::str::FromStr;

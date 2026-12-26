@@ -2485,16 +2485,10 @@ name = "tacita-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aws-lc-rs",
- "axum",
  "clap",
  "rpassword",
- "rustls",
  "tacita-core",
- "tacita-relay",
- "tempfile",
- "tokio",
- "ureq",
+ "tacita-net",
 ]
 
 [[package]]
@@ -2514,12 +2508,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tacita-net"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "rustls",
+ "tacita-core",
+ "tacita-relay",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "tacita-relay"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "clap",
+ "rusqlite",
  "rustls",
  "serde",
  "subtle",

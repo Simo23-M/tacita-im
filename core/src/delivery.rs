@@ -3,7 +3,7 @@
 //! The network may lose, repeat or reorder envelopes. The sender keeps each one
 //! until the relay confirms it, and the recipient ignores repeats.
 
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::params;
 
 use crate::address::QueueAddress;
 use crate::mailbox::Destination;
@@ -61,21 +61,27 @@ impl<'a> Outbox<'a> {
         Ok(id)
     }
 
-    /// The next envelope to send. Sending does not remove it: only
-    /// [`Outbox::confirm`] does.
-    pub fn oldest(&self) -> Result<Option<Envelope>> {
-        let sql = "SELECT id, address, payload FROM outbox ORDER BY number LIMIT 1";
-        let row = self.0.sql.query_row(sql, [], |row| {
-            Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))
-        });
-        let Some((id, address, payload)) = row.optional()? else {
-            return Ok(None);
-        };
-        Ok(Some(Envelope {
-            id: EnvelopeId(id),
-            to: address.parse().map_err(|_| Error::Damaged)?,
-            payload,
-        }))
+    /// The next envelope to send, passing over those for the addresses in `skip`.
+    /// Sending does not remove it: only [`Outbox::confirm`] does.
+    pub fn oldest(&self, skip: &[QueueAddress]) -> Result<Option<Envelope>> {
+        let sql = "SELECT id, address FROM outbox ORDER BY number";
+        let mut statement = self.0.sql.prepare(sql)?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let address: String = row.get(1)?;
+            let to: QueueAddress = address.parse().map_err(|_| Error::Damaged)?;
+            if skip.contains(&to) {
+                continue;
+            }
+            let id = row.get(0)?;
+            let sql = "SELECT payload FROM outbox WHERE id = ?1";
+            return Ok(Some(Envelope {
+                id: EnvelopeId(id),
+                to,
+                payload: self.0.sql.query_row(sql, [id], |row| row.get(0))?,
+            }));
+        }
+        Ok(None)
     }
 
     pub fn count(&self) -> Result<usize> {
