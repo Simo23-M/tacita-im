@@ -41,6 +41,12 @@ command-line client can talk to each other.
 
 ## Tests
 
+Once after cloning, to fetch the packages and generate the texts:
+
+```bash
+flutter pub get
+```
+
 The screens, with a stand-in for the core:
 
 ```bash
