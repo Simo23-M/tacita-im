@@ -20,3 +20,4 @@ add a new record that supersedes the old one.
 | [0013](0013-mobile-app.md) | The mobile app | Accepted for development |
 | [0014](0014-qr-codes.md) | Invites as QR codes | Accepted for development |
 | [0015](0015-notifications.md) | Notifications without a push service | Accepted for development |
+| [0016](0016-deleting-chats.md) | Deleting chats | Accepted for development |

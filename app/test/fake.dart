@@ -128,6 +128,12 @@ class FakeTacita implements Tacita {
   }
 
   @override
+  Future<void> deleteChat({required String chat}) async {
+    _answer(null);
+    chatList.removeWhere((candidate) => candidate.id == chat);
+  }
+
+  @override
   Future<SafetyCodes?> codes({required String chat}) async =>
       const SafetyCodes(yours: '11 22', theirs: '33 44');
 

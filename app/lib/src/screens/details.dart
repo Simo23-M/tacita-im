@@ -25,10 +25,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
   /// How the last renaming went.
   String? _outcome;
 
+  /// Why the chat could not be deleted.
+  Object? _problem;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final model = ModelScope.of(context);
+    // Just deleted: this screen is on its way out.
+    if (_codes != null && model.chat(widget.id) == null) return;
     if (_codes == null) _name.text = model.chat(widget.id)?.name ?? '';
     // Again at every change: the other person may join while this is open.
     _codes = model.tacita.codes(chat: widget.id);
@@ -55,9 +60,48 @@ class _DetailsScreenState extends State<DetailsScreen> {
     if (mounted) setState(() => _outcome = result);
   }
 
+  Future<void> _delete(ChatState? state) async {
+    final model = ModelScope.of(context);
+    final strings = Strings.of(context);
+    final navigator = Navigator.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(_deleteLabel(state, strings)),
+        content: Text(switch (state) {
+          ChatState.invited => strings.deleteInviteBody,
+          ChatState.closed => strings.deleteClosedBody,
+          _ => strings.deleteChatBody,
+        }),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(strings.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: Text(strings.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await model.delete(widget.id);
+      navigator.popUntil((route) => route.isFirst);
+    } catch (error) {
+      if (mounted) setState(() => _problem = error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
+    final state = ModelScope.of(context).chat(widget.id)?.state;
+    final error = Theme.of(context).colorScheme.error;
     final muted = Palette.of(context).muted;
     final heading = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
@@ -114,12 +158,32 @@ class _DetailsScreenState extends State<DetailsScreen> {
                 );
               },
             ),
+            const SizedBox(height: 40),
+            OutlinedButton(
+              onPressed: () => unawaited(_delete(state)),
+              style: OutlinedButton.styleFrom(foregroundColor: error),
+              child: Text(_deleteLabel(state, strings)),
+            ),
+            if (_problem case final problem?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    explain(problem, strings),
+                    style: TextStyle(color: error),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 }
+
+String _deleteLabel(ChatState? state, Strings strings) =>
+    state == ChatState.invited ? strings.deleteInvite : strings.deleteChat;
 
 class _Code extends StatelessWidget {
   const _Code(this.label, this.code);

@@ -101,7 +101,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// queue ids and read keys.
 pub fn app(store: Store) -> Router {
     Router::new()
-        .route("/q/{queue}", get(fetch).put(create))
+        .route("/q/{queue}", get(fetch).put(create).delete(remove))
         .route("/q/{queue}/{envelope}", post(deliver))
         .route("/q/{queue}/{envelope}", delete(confirm))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
@@ -182,6 +182,20 @@ async fn confirm(
     let key = read_key(&headers)?;
     let work = move |store: &mut Store| store.confirm(&queue, &key, &envelope, today());
     relay.store(work).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a queue that its owner no longer needs.
+async fn remove(
+    State(relay): State<Relay>,
+    Path(queue): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    let (queue, key) = (parse_id(&queue)?, read_key(&headers)?);
+    let work = move |store: &mut Store| store.delete(&queue, &key, today());
+    relay.store(work).await?;
+    // Whoever is waiting on it looks again and finds nothing.
+    relay.waiting.wake(&queue);
     Ok(StatusCode::NO_CONTENT)
 }
 

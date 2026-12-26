@@ -68,5 +68,14 @@
   "openSettings": "Apri impostazioni",
   "batteryLimited": "Per risparmiare batteria, Android può ritardare i messaggi.",
   "allow": "Consenti in background",
-  "unread": "{count, plural, one{1 messaggio non letto} other{{count} messaggi non letti}}"
+  "unread": "{count, plural, one{1 messaggio non letto} other{{count} messaggi non letti}}",
+  "stateClosed": "L'altra persona ha eliminato la chat",
+  "closedNotice": "L'altra persona ha eliminato questa chat. Puoi ancora leggerla, ma i messaggi non arrivano più. Per riprendere serve un nuovo invito.",
+  "deleteChat": "Elimina chat",
+  "deleteInvite": "Elimina invito",
+  "deleteChatBody": "Messaggi e chiavi spariscono da questo telefono e non si possono recuperare. L'altra persona tiene la sua copia, vede che hai eliminato la chat e non può più scriverti qui.",
+  "deleteInviteBody": "Nessuno potrà più usarlo.",
+  "deleteClosedBody": "I messaggi spariscono da questo telefono e non si possono recuperare.",
+  "cancel": "Annulla",
+  "delete": "Elimina"
 }

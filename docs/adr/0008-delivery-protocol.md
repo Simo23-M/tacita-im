@@ -13,6 +13,7 @@ Status: accepted for development; to be reviewed before phase 2
 | `POST /q/{queue}/{envelope}` | Anyone with the address | Stores an opaque payload |
 | `GET /q/{queue}?wait=20` | Owner | Returns the oldest envelope, waiting if there is none |
 | `DELETE /q/{queue}/{envelope}` | Owner | Confirms it was processed |
+| `DELETE /q/{queue}` | Owner | Deletes the queue and its envelopes ([ADR 0016](0016-deleting-chats.md)) |
 
 The owner proves ownership with a separate random *read key*. Contacts know the
 address, so without it they could read or delete each other's pending envelopes.

@@ -140,6 +140,7 @@ class _ChatRow extends StatelessWidget {
     final preview = switch (chat.state) {
       ChatState.invited => strings.stateInvited,
       ChatState.connecting => strings.stateConnecting,
+      ChatState.closed => strings.stateClosed,
       ChatState.ready when last == null => strings.stateReady,
       ChatState.ready when last!.outgoing => strings.previewYou(last.text),
       ChatState.ready => last!.text,

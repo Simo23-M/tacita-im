@@ -36,4 +36,4 @@ address ([ADR 0007](0007-ip-addresses.md)).
 - An invite sent through another app can be read there. That is why people compare
   codes. Scanning it in person avoids that ([ADR 0014](0014-qr-codes.md)).
 - Losing or resetting the phone loses all chats.
-- Chats and unused invites cannot be deleted yet.
+- Deleting chats and invites is described in [ADR 0016](0016-deleting-chats.md).

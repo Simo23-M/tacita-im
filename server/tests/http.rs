@@ -138,6 +138,42 @@ fn every_request_waiting_on_a_queue_is_answered() {
 }
 
 #[test]
+fn only_the_owner_can_delete_a_queue_and_nothing_remains() {
+    let (agent, base) = start();
+    let remove = |key: &str| {
+        let request = agent.delete(format!("{base}/q/{QUEUE}"));
+        let response = request.header("Authorization", key).call().unwrap();
+        response.status().as_u16()
+    };
+    assert_eq!(remove(KEY), 404);
+    create(&agent, &base, KEY);
+    deliver(&agent, &base, 1, b"one");
+    assert_eq!(remove(OTHER_KEY), 404);
+    assert_eq!(remove("Bearer nonsense"), 401);
+    assert_eq!(fetch(&agent, &base, KEY, 0).2, b"one");
+    assert_eq!(confirm(&agent, &base, KEY, 1), 204);
+
+    // Whoever is waiting is told at once.
+    deliver(&agent, &base, 2, b"two");
+    confirm(&agent, &base, KEY, 2);
+    let (other, address) = (agent.clone(), base.clone());
+    let waiting = std::thread::spawn(move || fetch(&other, &address, KEY, 8).0);
+    std::thread::sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    assert_eq!(remove(KEY), 204);
+    assert_eq!(waiting.join().unwrap(), 404);
+    assert!(start.elapsed() < Duration::from_secs(2));
+
+    assert_eq!(deliver(&agent, &base, 3, b"three"), 404);
+    // It is as if it had never existed, envelopes included.
+    assert_eq!(create(&agent, &base, OTHER_KEY), 201);
+    deliver(&agent, &base, 4, b"four");
+    assert_eq!(remove(OTHER_KEY), 204);
+    assert_eq!(create(&agent, &base, KEY), 201);
+    assert_eq!(fetch(&agent, &base, KEY, 0).0, 204);
+}
+
+#[test]
 fn enforces_limits_and_rejects_bad_requests() {
     let (agent, base) = start();
     assert_eq!(deliver(&agent, &base, 1, b"no such queue"), 404);

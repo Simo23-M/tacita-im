@@ -50,6 +50,7 @@ class ChatScreen extends StatelessWidget {
                   child: Text(strings.stateConnecting),
                 ),
                 ChatState.ready => _Conversation(id: id),
+                ChatState.closed => _Conversation(id: id, closed: true),
               },
             ),
           ],
@@ -150,9 +151,12 @@ class _InvitePanelState extends State<_InvitePanel> {
 }
 
 class _Conversation extends StatefulWidget {
-  const _Conversation({required this.id});
+  const _Conversation({required this.id, this.closed = false});
 
   final String id;
+
+  /// The other person has deleted the chat, so this copy can only be read.
+  final bool closed;
 
   @override
   State<_Conversation> createState() => _ConversationState();
@@ -251,6 +255,7 @@ class _ConversationState extends State<_Conversation> {
         Expanded(
           child: switch (messages) {
             null => const SizedBox.shrink(),
+            [] when widget.closed => const SizedBox.shrink(),
             [] => _Ready(id: widget.id),
             _ => ListView.builder(
               controller: _scroll,
@@ -277,6 +282,17 @@ class _ConversationState extends State<_Conversation> {
           },
         ),
         const Divider(),
+        if (widget.closed)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                strings.closedNotice,
+                style: TextStyle(color: Palette.of(context).muted),
+              ),
+            ),
+          ),
         if (_problem case final problem?)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -288,38 +304,39 @@ class _ConversationState extends State<_Conversation> {
               ),
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _text,
-                  // Keeps what is written here out of the keyboard's memory.
-                  enableIMEPersonalizedLearning: false,
-                  textCapitalization: TextCapitalization.sentences,
-                  keyboardType: TextInputType.multiline,
-                  minLines: 1,
-                  maxLines: 6,
-                  decoration: InputDecoration(
-                    hintText: strings.messageHint,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        if (!widget.closed)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    // Keeps what is written here out of the keyboard's memory.
+                    enableIMEPersonalizedLearning: false,
+                    textCapitalization: TextCapitalization.sentences,
+                    keyboardType: TextInputType.multiline,
+                    minLines: 1,
+                    maxLines: 6,
+                    decoration: InputDecoration(
+                      hintText: strings.messageHint,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: strings.send,
-                icon: const Icon(Icons.arrow_upward),
-                color: Theme.of(context).colorScheme.primary,
-                onPressed: _sending ? null : _send,
-              ),
-            ],
+                IconButton(
+                  tooltip: strings.send,
+                  icon: const Icon(Icons.arrow_upward),
+                  color: Theme.of(context).colorScheme.primary,
+                  onPressed: _sending ? null : _send,
+                ),
+              ],
+            ),
           ),
-        ),
       ],
     );
   }

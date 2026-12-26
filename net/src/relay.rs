@@ -24,6 +24,8 @@ pub enum Error {
     /// Something else is answering in the relay's place.
     #[error("{WRONG_KEY}")]
     WrongKey,
+    #[error("the relay does not know the queue")]
+    NoQueue,
     #[error("the relay answered with status {0}")]
     Refused(u16),
     #[error("the relay sent an answer that makes no sense")]
@@ -114,6 +116,14 @@ impl Connection {
         expect(response.status().as_u16(), &[204])
     }
 
+    /// Also succeeds if there is no such queue. Relays from before this request
+    /// existed answer 405, and delete the queue when nobody uses it (ADR 0012).
+    pub fn delete_queue(&self, queue: QueueId, key: ReadKey) -> Result<(), Error> {
+        let request = self.agent.delete(self.url(queue));
+        let response = request.header("Authorization", bearer(key)).call()?;
+        expect(response.status().as_u16(), &[204, 404, 405])
+    }
+
     fn url(&self, queue: QueueId) -> String {
         format!("https://{}/q/{}", self.host, hex(queue.to_bytes()))
     }
@@ -139,10 +149,11 @@ fn agent(relay: &RelayAddress) -> Agent {
 }
 
 fn expect(status: u16, allowed: &[u16]) -> Result<(), Error> {
-    if !allowed.contains(&status) {
-        return Err(Error::Refused(status));
+    match status {
+        _ if allowed.contains(&status) => Ok(()),
+        404 => Err(Error::NoQueue),
+        _ => Err(Error::Refused(status)),
     }
-    Ok(())
 }
 
 fn bearer(key: ReadKey) -> String {

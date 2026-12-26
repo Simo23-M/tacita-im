@@ -42,6 +42,12 @@ pub struct Envelope {
     pub payload: Vec<u8>,
 }
 
+/// Leaves out the texts of chats that the other side has closed. They stay in the
+/// history as not sent.
+const SENDABLE: &str = "FROM outbox WHERE NOT EXISTS (
+    SELECT 1 FROM messages JOIN conversations ON conversation = conversations.id
+    WHERE messages.number = outbox.message AND closed)";
+
 /// Envelopes waiting for the relay's confirmation.
 pub struct Outbox<'a>(&'a Transaction<'a>);
 
@@ -64,8 +70,8 @@ impl<'a> Outbox<'a> {
     /// The next envelope to send, passing over those for the addresses in `skip`.
     /// Sending does not remove it: only [`Outbox::confirm`] does.
     pub fn oldest(&self, skip: &[QueueAddress]) -> Result<Option<Envelope>> {
-        let sql = "SELECT id, address FROM outbox ORDER BY number";
-        let mut statement = self.0.sql.prepare(sql)?;
+        let sql = format!("SELECT id, address {SENDABLE} ORDER BY number");
+        let mut statement = self.0.sql.prepare(&sql)?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let address: String = row.get(1)?;
@@ -85,14 +91,29 @@ impl<'a> Outbox<'a> {
     }
 
     pub fn count(&self) -> Result<usize> {
-        let sql = "SELECT count(*) FROM outbox";
-        Ok(self.0.sql.query_row(sql, [], |row| row.get(0))?)
+        let sql = format!("SELECT count(*) {SENDABLE}");
+        Ok(self.0.sql.query_row(&sql, [], |row| row.get(0))?)
     }
 
     /// Forgets a delivered envelope. Returns `false` if the id is not pending,
     /// which is normal when a confirmation arrives twice.
     pub fn confirm(&self, id: EnvelopeId) -> Result<bool> {
         let sql = "DELETE FROM outbox WHERE id = ?1";
+        Ok(self.0.sql.execute(sql, [id.0])? > 0)
+    }
+
+    /// For the envelopes that remain after their chat is gone, such as the notice
+    /// that it was closed: worth sending, but not worth insisting.
+    pub fn orphan(&self, to: &QueueAddress) -> Result<()> {
+        let sql = "UPDATE outbox SET orphan = 1 WHERE address = ?1";
+        self.0.sql.execute(sql, [to.to_string()])?;
+        Ok(())
+    }
+
+    /// Forgets an envelope whose queue does not exist, but only if its chat is gone
+    /// too. Otherwise returns `false`: the owner may be back and create it again.
+    pub fn give_up(&self, id: EnvelopeId) -> Result<bool> {
+        let sql = "DELETE FROM outbox WHERE id = ?1 AND orphan";
         Ok(self.0.sql.execute(sql, [id.0])? > 0)
     }
 }

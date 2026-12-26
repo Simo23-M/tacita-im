@@ -173,6 +173,15 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes a queue and what is still in it.
+    pub fn delete(&mut self, queue: &Id, read_key: &Id, today: u32) -> Result<()> {
+        self.owned(queue, read_key, today)?;
+        self.connection
+            .prepare_cached("DELETE FROM queues WHERE id = ?1")?
+            .execute([queue])?;
+        Ok(())
+    }
+
     /// Checks the read key and notes that the owner is still around.
     fn owned(&mut self, queue: &Id, read_key: &Id, today: u32) -> Result<()> {
         let (expected, used): ([u8; 32], u32) = self

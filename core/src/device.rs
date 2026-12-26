@@ -16,13 +16,15 @@ use std::fmt;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
     BasicCredential, Ciphersuite, CreationFromExternalError, CredentialWithKey, GroupId,
-    KeyPackage, KeyPackageIn, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
-    MlsMessageIn, MlsMessageOut, OpenMlsProvider, ProcessMessageError, ProcessedMessageContent,
-    ProtocolMessage, ProtocolVersion, StagedWelcome, Welcome, WelcomeError,
+    KeyPackage, KeyPackageIn, LeafNodeLifetimePolicy, MlsGroup, MlsGroupCreateConfig,
+    MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut, OpenMlsProvider,
+    ProcessMessageError, ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome,
+    Welcome, WelcomeError,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
+use openmls_traits::storage::StorageProvider as _;
 use rusqlite::{Connection, OptionalExtension as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -158,6 +160,23 @@ impl<'a> Device<'a> {
             .build(CIPHERSUITE, &self.provider, &self.signer, self.credential())
             .map_err(|_| Error::Crypto("create key package"))?;
         encode(&bundle.key_package().clone().into())
+    }
+
+    /// Forgets the private half of a key package that nobody has used.
+    pub fn delete_key_package(&self, key_package: &[u8]) -> Result<()> {
+        // It must also work long after the key package has expired.
+        let any_age = LeafNodeLifetimePolicy::Skip;
+        let reference = decode_key_package(key_package)?
+            .validate_with_lifetime_policy(self.provider.crypto(), ProtocolVersion::Mls10, any_age)
+            .map_err(|_| Error::Damaged)?
+            .hash_ref(self.provider.crypto())
+            .map_err(|_| Error::Crypto("find key package"))?;
+        Ok(self.provider.storage().delete_key_package(&reference)?)
+    }
+
+    /// Forgets a conversation and all its keys.
+    pub fn delete_conversation(&self, conversation: &ConversationId) -> Result<()> {
+        Ok(self.group(conversation)?.delete(self.provider.storage())?)
     }
 
     /// Starts a conversation and returns the welcome message for the other side.

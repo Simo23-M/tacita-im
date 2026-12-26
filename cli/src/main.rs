@@ -48,6 +48,8 @@ enum Command {
     },
     /// Continue the saved conversation.
     Open,
+    /// Delete the saved conversation, or the unused invite. The other side is told.
+    Delete,
 }
 
 enum Input {
@@ -55,6 +57,8 @@ enum Input {
     Closed,
     Update(Update),
 }
+
+const CLOSED: &str = "* The other side has deleted this conversation. Nothing more can be sent";
 
 fn main() -> Result<()> {
     let args = Args::parse();
@@ -99,6 +103,14 @@ fn main() -> Result<()> {
             messenger
         }
         Command::Open => start(false)?,
+        Command::Delete => {
+            let messenger = start(false)?;
+            for chat in messenger.with_client(Client::chats)? {
+                messenger.delete_chat(chat.queue)?;
+            }
+            println!("* Deleted from this computer");
+            return finish_sending(&messenger);
+        }
     };
 
     if let Some(invite) = messenger.with_client(Client::invites)?.pop() {
@@ -113,6 +125,13 @@ fn main() -> Result<()> {
         announce(&messenger, &conversation)?;
         let history = messenger.with_client(|client| client.history(&conversation, HISTORY))?;
         history.iter().for_each(show);
+        if messenger
+            .with_client(Client::chats)?
+            .iter()
+            .any(|chat| chat.closed)
+        {
+            println!("{CLOSED}");
+        }
     }
     spawn_reader(sender);
     for input in inputs {
@@ -132,6 +151,7 @@ fn main() -> Result<()> {
                     announce(&messenger, &conversation)?;
                 }
                 Update::Received(Event::Message(_, content)) => show_received(&content),
+                Update::Received(Event::Closed(_)) => println!("{CLOSED}"),
                 Update::Received(Event::Refused(error)) => {
                     println!("* Ignored an invalid message: {error}");
                 }
@@ -152,11 +172,16 @@ fn finish_sending(messenger: &Messenger) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let unsent = messenger.with_client(Client::unsent)?;
-        if unsent == 0 {
+        let deleting = !messenger.with_client(Client::queues_to_delete)?.is_empty();
+        if unsent == 0 && !deleting {
             return Ok(());
         }
         if Instant::now() > deadline {
-            println!("* Not sent yet: {unsent}. They leave when you reopen the conversation.");
+            if deleting {
+                println!("* The relay does not know yet. Repeat this when it can be reached.");
+            } else {
+                println!("* Not sent yet: {unsent}. They leave when you reopen the conversation.");
+            }
             return Ok(());
         }
         thread::sleep(Duration::from_millis(20));

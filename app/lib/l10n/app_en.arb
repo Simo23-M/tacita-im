@@ -82,5 +82,14 @@
         "type": "int"
       }
     }
-  }
+  },
+  "stateClosed": "The other person deleted this chat",
+  "closedNotice": "The other person deleted this chat. You can still read it, but messages no longer arrive. To talk again, use a new invite.",
+  "deleteChat": "Delete chat",
+  "deleteInvite": "Delete invite",
+  "deleteChatBody": "Its messages and keys disappear from this phone and cannot be recovered. The other person keeps their copy, sees that you deleted the chat and can no longer write to you here.",
+  "deleteInviteBody": "Nobody will be able to use it any more.",
+  "deleteClosedBody": "Its messages disappear from this phone and cannot be recovered.",
+  "cancel": "Cancel",
+  "delete": "Delete"
 }

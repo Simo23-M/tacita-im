@@ -37,6 +37,9 @@ pub enum Error {
     #[error("the other side has not joined yet")]
     NotConnected,
 
+    #[error("the other side has closed this chat")]
+    Closed,
+
     /// It would not fit in what a relay accepts, and would wait forever.
     #[error("the message is too long")]
     TooLong,

@@ -137,6 +137,14 @@ impl Messenger {
         Ok(())
     }
 
+    /// Deletes a chat, or an invite, from this device at once. The relay and the other
+    /// side learn it as soon as the relay can be reached.
+    pub fn delete_chat(&self, queue: QueueId) -> Result<()> {
+        self.with_client(|client| client.delete_chat(queue))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Looks for messages right now. Call it when the app returns to the screen:
     /// the system may have cut its connections without telling.
     pub fn refresh(&self) -> Result<()> {
@@ -212,7 +220,8 @@ impl Shared {
         let mut connections = HashMap::new();
         loop {
             let rings = self.alarm.rings();
-            match self.flush(&mut connections) {
+            let (sent, deleted) = (self.flush(&mut connections), self.delete_queues());
+            match sent.and(deleted) {
                 Ok(()) => {
                     retry = Retry::default();
                     self.alarm.wait(rings, None);
@@ -241,12 +250,29 @@ impl Shared {
                     self.now_online();
                     (self.on_update)(Update::Sent);
                 }
+                Err(relay::Error::NoQueue)
+                    if self.with_client(|client| client.undeliverable(envelope.id))? => {}
                 // Only this queue is missing or full: go on with the others.
-                Err(error @ relay::Error::Refused(_)) => {
+                Err(error @ (relay::Error::NoQueue | relay::Error::Refused(_))) => {
                     refused.push(envelope.to);
                     problem = Some(error);
                 }
                 Err(error) => return Err(error.into()),
+            }
+        }
+        problem.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    /// Deletes from the relay the queues of deleted chats.
+    fn delete_queues(&self) -> Result<()> {
+        let mut problem = None;
+        for queue in self.with_client(Client::queues_to_delete)? {
+            let id = queue.address.queue();
+            let connection = Connection::new(queue.address.relay());
+            match connection.delete_queue(id, queue.read_key) {
+                Ok(()) => self.with_client(|client| client.queue_deleted(id))?,
+                // The others may be on a relay that does answer.
+                Err(error) => problem = Some(error),
             }
         }
         problem.map_or(Ok(()), |error| Err(error.into()))
@@ -257,7 +283,7 @@ impl Shared {
         let (queue, key) = (mailbox.address().queue(), mailbox.read_key());
         let mut retry = Retry::default();
         let mut created = false;
-        while let Some(wait) = self.next_wait(generation) {
+        while let Some(wait) = self.next_wait(queue, generation) {
             let rings = self.alarm.rings();
             let result = if created {
                 self.receive_one(&connection, mailbox, wait).map(drop)
@@ -283,9 +309,15 @@ impl Shared {
     }
 
     /// How long the next request may last, or `None` if this thread must end.
-    fn next_wait(&self, generation: u64) -> Option<Duration> {
+    fn next_wait(&self, queue: QueueId, generation: u64) -> Option<Duration> {
+        match self.with_client(|client| client.receives_on(queue)) {
+            // Without this check it would create the queue of a deleted chat again.
+            Ok(false) | Err(Error::Closed) => return None,
+            // A problem of the disk may pass.
+            Ok(true) | Err(_) => {}
+        }
         let receivers = lock(&self.receivers);
-        if receivers.generation != generation || lock(&self.client).is_none() {
+        if receivers.generation != generation {
             return None;
         }
         Some(if receivers.idle { IDLE_POLL } else { LONG_POLL })
@@ -322,7 +354,7 @@ impl Shared {
             Error::Closed => {}
             Error::Core(error) => (self.on_update)(Update::NotSaved(error)),
             // The relay is there; it just has no such queue, or no room.
-            Error::Relay(relay::Error::Refused(_)) => self.now_online(),
+            Error::Relay(relay::Error::NoQueue | relay::Error::Refused(_)) => self.now_online(),
             Error::Relay(error) => {
                 if std::mem::replace(&mut *lock(&self.online), false) {
                     (self.on_update)(Update::Offline(error));
@@ -399,17 +431,24 @@ mod tests {
     #[test]
     fn receivers_from_before_an_absence_end() {
         let store = tacita_core::store::Store::in_memory().unwrap();
-        let client = Client::open(store).unwrap();
+        let mut client = Client::open(store).unwrap();
+        // Nobody answers there.
+        let relay = RelayAddress::new([1; 32], "127.0.0.1:1").unwrap();
+        let invite = client.invite(&relay).unwrap();
+        let queue = invite.destination.address().queue();
         let messenger = Messenger::start(client, |_| {}).unwrap();
-        assert_eq!(messenger.0.next_wait(0), Some(LONG_POLL));
+        assert_eq!(messenger.0.next_wait(queue, 0), Some(LONG_POLL));
         messenger.set_idle(true).unwrap();
-        assert_eq!(messenger.0.next_wait(0), Some(IDLE_POLL));
+        assert_eq!(messenger.0.next_wait(queue, 0), Some(IDLE_POLL));
         messenger.set_idle(false).unwrap();
-        assert_eq!(messenger.0.next_wait(0), None);
-        assert_eq!(messenger.0.next_wait(1), Some(LONG_POLL));
+        assert_eq!(messenger.0.next_wait(queue, 0), None);
+        assert_eq!(messenger.0.next_wait(queue, 1), Some(LONG_POLL));
         // Already on the screen: nothing to replace.
         messenger.set_idle(false).unwrap();
-        assert_eq!(messenger.0.next_wait(1), Some(LONG_POLL));
+        assert_eq!(messenger.0.next_wait(queue, 1), Some(LONG_POLL));
+
+        messenger.delete_chat(queue).unwrap();
+        assert_eq!(messenger.0.next_wait(queue, 1), None);
     }
 
     #[test]

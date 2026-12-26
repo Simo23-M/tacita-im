@@ -99,6 +99,15 @@ ThemeData _theme({
       ),
     ),
     dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
+    dialogTheme: DialogThemeData(
+      backgroundColor: paper,
+      shape: shape,
+      titleTextStyle: TextStyle(
+        color: ink,
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(52),

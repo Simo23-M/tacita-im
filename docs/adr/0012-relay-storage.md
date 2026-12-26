@@ -18,7 +18,8 @@ data is overwritten (`secure_delete`).
 day on which its owner asked for envelopes. For each envelope: id, queue, day of
 arrival, sealed payload. No IP addresses, no senders, no times more precise than a day.
 
-**Nothing stays forever.** An envelope that nobody collects is deleted after 30 days.
+**Nothing stays forever.** The owner can delete a queue at any time
+([ADR 0016](0016-deleting-chats.md)). An envelope that nobody collects is deleted after 30 days.
 A queue whose owner does not return is deleted after 90. Writing to a queue does not
 keep it alive. A client that finds its queue missing creates it again.
 

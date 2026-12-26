@@ -22,6 +22,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Missing until someone has joined.
   Future<SafetyCodes?> codes({required String chat});
 
+  /// Deletes a chat, or an invite, with its messages. The relay and the other person
+  /// are told as soon as possible.
+  Future<void> deleteChat({required String chat});
+
   /// Creates a chat and the invite for it. Returns the chat's id.
   Future<String> invite({required String name, required String relay});
 
@@ -129,6 +133,9 @@ enum ChatState {
   /// The other side is still telling us where to write.
   connecting,
   ready,
+
+  /// The other side has deleted it. It can only be read.
+  closed,
 }
 
 class ChatSummary {
@@ -181,6 +188,9 @@ enum Problem {
   /// Something else is answering in the relay's place.
   wrongRelay,
   messageTooLong,
+
+  /// The other side has deleted the chat.
+  chatClosed,
 
   /// The key does not open the database.
   locked,

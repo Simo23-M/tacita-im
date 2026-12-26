@@ -470,6 +470,98 @@ void main() {
     expect(find.text('Roberto'), findsOneWidget);
   });
 
+  group('deleting', () {
+    Future<void> openDetails(WidgetTester tester, String name) async {
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Details'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> press(WidgetTester tester, String button) async {
+      await tester.ensureVisible(find.text(button).last);
+      await tester.tap(find.text(button).last);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a chat asks first and takes its notification along', (
+      tester,
+    ) async {
+      final system = FakeSystem()..on = true;
+      final tacita = await start(
+        tester,
+        (tacita) => tacita
+          ..add('Bob', ChatState.ready, ['ciao'.from(outgoing: false)])
+          ..add('Marta', ChatState.ready),
+        const Size(360, 780),
+        system,
+      );
+      await openDetails(tester, 'Bob');
+      await press(tester, 'Delete chat');
+      await press(tester, 'Cancel');
+      expect(tacita.chatList, hasLength(2));
+
+      // A notification is left from a moment ago.
+      system.shown['Bob'] = 1;
+      await press(tester, 'Delete chat');
+      expect(find.textContaining('keeps their copy'), findsOneWidget);
+      await press(tester, 'Delete');
+      expect(tacita.chatList.single.name, 'Marta');
+      expect(find.widgetWithText(AppBar, 'Tacita'), findsOneWidget);
+      expect(find.text('Bob'), findsNothing);
+      expect(system.shown, isEmpty);
+    });
+
+    testWidgets('an invite is explained in its own words', (tester) async {
+      final tacita = await start(
+        tester,
+        (tacita) => tacita.add('Bob', ChatState.invited),
+      );
+      await openDetails(tester, 'Bob');
+      await press(tester, 'Delete invite');
+      expect(find.textContaining('Nobody will be able'), findsOneWidget);
+      await press(tester, 'Delete');
+      expect(tacita.chatList, isEmpty);
+      expect(find.text('No chats yet'), findsOneWidget);
+    });
+
+    testWidgets('a failure is explained and leaves the chat', (tester) async {
+      final tacita = await start(
+        tester,
+        (tacita) => tacita.add('Bob', ChatState.ready),
+      );
+      await openDetails(tester, 'Bob');
+      tacita.failure = Problem.storage;
+      await press(tester, 'Delete chat');
+      await press(tester, 'Delete');
+      expect(find.textContaining('could not save or read'), findsOneWidget);
+      expect(tacita.chatList, hasLength(1));
+    });
+
+    testWidgets('a chat deleted by the other person can only be read', (
+      tester,
+    ) async {
+      final tacita = await start(
+        tester,
+        (tacita) =>
+            tacita.add('Bob', ChatState.ready, ['ciao'.from(outgoing: false)]),
+      );
+      await tester.tap(find.text('Bob'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      tacita.chatList.clear();
+      tacita.add('Bob', ChatState.closed, ['ciao'.from(outgoing: false)]);
+      tacita.update(AppUpdate.chats);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('ciao'), findsOneWidget);
+      expect(find.textContaining('use a new invite'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('The other person deleted this chat'), findsOneWidget);
+    });
+  });
+
   testWidgets('a failed start is explained and can be repeated', (
     tester,
   ) async {

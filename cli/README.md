@@ -65,6 +65,15 @@ or to try both sides on the same computer, choose a different folder:
 cargo run -p tacita-cli -- --data /tmp/tacita-b join --relay ADDRESS
 ```
 
+## Deleting
+
+```bash
+cargo run -p tacita-cli -- delete
+```
+
+The messages disappear from this computer. The other side keeps its copy and is told.
+The folder can then be used for a new conversation.
+
 ## If it does not work
 
 - **`cannot reach the relay` on B:** check that the part after `@` is A's address on

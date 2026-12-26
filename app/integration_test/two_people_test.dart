@@ -101,6 +101,22 @@ void main() {
       bob.accept(name: '', invite: 'tacita://nonsense'),
       throwsA(Problem.invalidInvite),
     );
+
+    // Bob is told that Alice has deleted the chat.
+    await tester.tap(find.byType(OutlinedButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Bob'), findsNothing);
+    final limit = DateTime.now().add(const Duration(seconds: 20));
+    while ((await bob.chats()).single.state != ChatState.closed) {
+      if (DateTime.now().isAfter(limit)) fail('Bob was never told');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await expectLater(
+      bob.send(chat: chat, text: 'hello?'),
+      throwsA(Problem.chatClosed),
+    );
     bob.dispose();
   });
 }

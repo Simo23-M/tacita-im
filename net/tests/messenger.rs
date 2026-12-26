@@ -7,11 +7,11 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{User, connect, start_relay, start_relay_with};
 use tacita_core::address::RelayAddress;
-use tacita_core::client::Client;
+use tacita_core::client::{Client, Event};
 use tacita_net::messenger::{Error, Update};
 use tacita_net::relay;
 use tacita_relay::store::Store;
@@ -192,4 +192,96 @@ fn returning_from_the_background_replaces_dead_connections() {
     alice.messenger.set_idle(false).unwrap();
     bob.send(0, "three");
     assert_eq!(alice.wait_text(), "three");
+}
+
+#[test]
+fn a_chat_deleted_offline_disappears_everywhere_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let key = RelayKey::generate().unwrap();
+    let store = || Store::open(&folder.path().join("relay")).unwrap();
+    let (runtime, relay) = start_relay_with("127.0.0.1:0", &key, store());
+    let (alice, bob, carol) = (
+        User::open(&folder.path().join("alice")),
+        User::new(),
+        User::new(),
+    );
+    connect(&relay, &alice, &bob);
+    connect(&relay, &alice, &carol);
+    let mailboxes = alice.messenger.with_client(Client::mailboxes).unwrap();
+    let (queue, read_key) = (mailboxes[0].address().queue(), mailboxes[0].read_key());
+
+    drop(runtime);
+    alice.messenger.delete_chat(queue).unwrap();
+    assert_eq!(alice.chats().len(), 1);
+    // The app closes before the relay is back.
+    drop(alice);
+    let (_runtime, relay) = start_relay_with(relay.host(), &key, store());
+    let alice = User::open(&folder.path().join("alice"));
+
+    bob.wait(|update| matches!(update, Update::Received(Event::Closed(_))).then_some(()));
+    assert!(bob.chats()[0].closed);
+    while !alice
+        .messenger
+        .with_client(Client::queues_to_delete)
+        .unwrap()
+        .is_empty()
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Long enough for a leftover thread to create the queue again.
+    thread::sleep(Duration::from_millis(1500));
+    let connection = relay::Connection::new(&relay);
+    let answer = connection.fetch(queue, read_key, Duration::ZERO);
+    assert!(matches!(answer, Err(relay::Error::NoQueue)));
+
+    // The other chat goes on.
+    carol.send(0, "ciao");
+    assert_eq!(alice.wait_text(), "ciao");
+}
+
+#[test]
+fn deleting_while_connected_ends_the_wait_at_once() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    let mailbox = alice.messenger.with_client(Client::mailboxes).unwrap();
+    let (queue, key) = (mailbox[0].address().queue(), mailbox[0].read_key());
+    alice.messenger.delete_chat(queue).unwrap();
+    bob.wait(|update| matches!(update, Update::Received(Event::Closed(_))).then_some(()));
+    // The receiving thread was told that the queue is gone. It must not bring it back.
+    thread::sleep(Duration::from_millis(1500));
+    let answer = relay::Connection::new(&relay).fetch(queue, key, Duration::ZERO);
+    assert!(matches!(answer, Err(relay::Error::NoQueue)));
+
+    // Bob deletes his side too, and has nothing left to send.
+    let queue = bob.chats()[0].queue;
+    bob.messenger.delete_chat(queue).unwrap();
+    assert!(bob.chats().is_empty() && bob.unsent() == 0);
+}
+
+#[test]
+fn nobody_insists_once_both_sides_are_gone() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    let invite = alice.messenger.invite(&relay).unwrap();
+    let queue = alice.chats()[0].queue;
+    alice.messenger.delete_chat(queue).unwrap();
+    let gone = || {
+        let left = alice.messenger.with_client(Client::queues_to_delete);
+        left.unwrap().is_empty()
+    };
+    while !gone() {
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    // Bob does not know, and his welcome waits in case the queue appears.
+    bob.messenger.accept(&invite, &relay).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(bob.unsent(), 2);
+    bob.messenger.delete_chat(bob.chats()[0].queue).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bob.unsent() > 0 {
+        assert!(Instant::now() < deadline, "still trying");
+        thread::sleep(Duration::from_millis(20));
+    }
 }

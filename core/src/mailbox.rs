@@ -221,6 +221,18 @@ impl Mailbox {
         })
     }
 
+    /// Forgets the mailbox and its keys, but notes that the relay must delete the
+    /// queue: see [`RetiredQueue`].
+    pub(crate) fn retire(self, db: &Transaction) -> Result<()> {
+        let queue = self.address.queue().to_bytes();
+        let sql = "INSERT INTO retired (queue, relay, read_key)
+                   SELECT queue, relay, read_key FROM mailboxes WHERE queue = ?1";
+        db.sql.execute(sql, [queue])?;
+        let sql = "DELETE FROM mailboxes WHERE queue = ?1";
+        db.sql.execute(sql, [queue])?;
+        Ok(())
+    }
+
     pub fn read_key(&self) -> ReadKey {
         self.read_key
     }
@@ -263,6 +275,35 @@ impl Mailbox {
             )
             .map_err(|_| Error::Rejected)?;
         unpad(&padded)
+    }
+}
+
+/// A queue that is no longer needed, until the relay has deleted it.
+pub struct RetiredQueue {
+    pub address: QueueAddress,
+    pub read_key: ReadKey,
+}
+
+impl RetiredQueue {
+    /// All of them, oldest first.
+    pub(crate) fn load_all(db: &Transaction) -> Result<Vec<Self>> {
+        db.sql
+            .prepare("SELECT queue, relay, read_key FROM retired ORDER BY rowid")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .map(|row| {
+                let (queue, relay, read_key): (_, String, _) = row?;
+                Ok(Self {
+                    address: QueueAddress::new(read_relay(&relay)?, QueueId::from_bytes(queue)),
+                    read_key: ReadKey(read_key),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn forget(db: &Transaction, queue: QueueId) -> Result<()> {
+        let sql = "DELETE FROM retired WHERE queue = ?1";
+        db.sql.execute(sql, [queue.to_bytes()])?;
+        Ok(())
     }
 }
 

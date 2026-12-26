@@ -10,6 +10,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.relayUnreachable => strings.problemUnreachable,
   Problem.wrongRelay => strings.problemWrongRelay,
   Problem.messageTooLong => strings.problemTooLong,
+  Problem.chatClosed => strings.closedNotice,
   Problem.locked => strings.problemLocked,
   Problem.newerDatabase => strings.problemNewer,
   Problem.storage => strings.problemStorage,

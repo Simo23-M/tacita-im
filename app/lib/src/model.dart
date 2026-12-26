@@ -119,6 +119,12 @@ class AppModel extends ChangeNotifier {
     await reload();
   }
 
+  /// Deletes a chat for good. The notification, if any, goes away on its own.
+  Future<void> delete(String chat) async {
+    await tacita.deleteChat(chat: chat);
+    await reload();
+  }
+
   Future<void> setBackground(bool on) async {
     final system = this.system!;
     background = on ? await system.turnOn() : await system.turnOff();
@@ -138,13 +144,19 @@ class AppModel extends ChangeNotifier {
   }
 
   /// One notification for each chat with news, unless the person is looking at the
-  /// app. It goes away once the chat has been read, wherever that happens.
+  /// app. It goes away once the chat has been read or deleted.
   Future<void> _updateNotifications(
     List<ChatSummary> chats, {
     required bool first,
   }) async {
     final system = this.system;
     if (system == null) return;
+    final left = {for (final chat in chats) chat.id};
+    final deleted = _known.keys.where((id) => !left.contains(id)).toList();
+    for (final id in deleted) {
+      _known.remove(id);
+      await system.cancel(id);
+    }
     for (final chat in chats) {
       final known = _known[chat.id];
       _known[chat.id] = chat.unread;

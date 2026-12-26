@@ -9,6 +9,7 @@ use crate::{Error, Result};
 
 const TEXT: u8 = 0;
 const REPLY_ADDRESS: u8 = 1;
+const CLOSED: u8 = 2;
 
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -16,6 +17,8 @@ pub enum Content {
     Text(String),
     /// Where the sender wants to receive messages of this conversation.
     ReplyAddress(Destination),
+    /// The sender has deleted the chat and will not receive anything more.
+    Closed,
 }
 
 impl Content {
@@ -23,6 +26,7 @@ impl Content {
         let (kind, data) = match self {
             Self::Text(text) => (TEXT, text.clone()),
             Self::ReplyAddress(address) => (REPLY_ADDRESS, address.to_string()),
+            Self::Closed => (CLOSED, String::new()),
         };
         let mut bytes = vec![kind];
         bytes.extend_from_slice(data.as_bytes());
@@ -35,6 +39,8 @@ impl Content {
         match *kind {
             TEXT => Ok(Self::Text(read_text(data)?.to_owned())),
             REPLY_ADDRESS => Ok(Self::ReplyAddress(read_text(data)?.parse()?)),
+            CLOSED if data.is_empty() => Ok(Self::Closed),
+            CLOSED => Err(Error::Malformed),
             _ => Err(Error::Unsupported),
         }
     }
@@ -59,6 +65,7 @@ mod tests {
     fn every_kind_survives_a_round_trip() {
         check(Content::Text(String::new()));
         check(Content::Text("ciao 🤫".into()));
+        check(Content::Closed);
         let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
         let mailbox = Mailbox::new(&relay).unwrap();
         check(Content::ReplyAddress(mailbox.destination().unwrap()));
@@ -70,6 +77,7 @@ mod tests {
         assert_eq!(error(b""), Some(Error::Malformed));
         assert_eq!(error(&[TEXT, 0xff]), Some(Error::Malformed));
         assert_eq!(error(&[REPLY_ADDRESS, b'x']), Some(Error::Malformed));
+        assert_eq!(error(&[CLOSED, 0]), Some(Error::Malformed));
         assert_eq!(error(&[200, 1, 2]), Some(Error::Unsupported));
     }
 }

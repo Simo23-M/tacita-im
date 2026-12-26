@@ -30,6 +30,8 @@ pub enum Problem {
     /// Something else is answering in the relay's place.
     WrongRelay,
     MessageTooLong,
+    /// The other side has deleted the chat.
+    ChatClosed,
     /// The key does not open the database.
     Locked,
     /// Written by a later version of the app.
@@ -58,6 +60,8 @@ pub enum ChatState {
     /// The other side is still telling us where to write.
     Connecting,
     Ready,
+    /// The other side has deleted it. It can only be read.
+    Closed,
 }
 
 pub struct ChatSummary {
@@ -230,6 +234,13 @@ impl Tacita {
         self.with_client(|client| client.rename(queue, name.trim()))
     }
 
+    /// Deletes a chat, or an invite, with its messages. The relay and the other person
+    /// are told as soon as possible.
+    pub fn delete_chat(&self, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.messenger.delete_chat(queue).map_err(from_messenger)
+    }
+
     /// Missing until someone has joined.
     pub fn codes(&self, chat: String) -> Result<Option<SafetyCodes>, Problem> {
         let Some(conversation) = self.find(&chat)?.conversation else {
@@ -274,6 +285,7 @@ fn summary(chat: client::Chat) -> ChatSummary {
         id: hex(&chat.queue.to_bytes()),
         name: chat.name,
         state: match (&chat.conversation, chat.connected) {
+            _ if chat.closed => ChatState::Closed,
             (None, _) => ChatState::Invited,
             (Some(_), false) => ChatState::Connecting,
             (Some(_), true) => ChatState::Ready,
@@ -328,6 +340,7 @@ fn from_core(error: tacita_core::Error) -> Problem {
             Problem::InvalidInvite
         }
         Error::OtherRelay => Problem::OtherRelay,
+        Error::Closed => Problem::ChatClosed,
         Error::TooLong => Problem::MessageTooLong,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,

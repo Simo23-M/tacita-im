@@ -13,7 +13,7 @@ use crate::content::Content;
 use crate::delivery::{Envelope, EnvelopeId, Inbox, Outbox};
 use crate::device::{ConversationId, Device, Identity};
 use crate::invite::Invite;
-use crate::mailbox::{Destination, Mailbox};
+use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
 use crate::{Error, Result};
 
@@ -28,6 +28,8 @@ pub enum Event {
     Connected(ConversationId),
     /// Already saved in the history.
     Message(ConversationId, Content),
+    /// The other side has deleted the chat. Nothing more can be sent.
+    Closed(ConversationId),
     /// The envelope was invalid, or from a newer version of Tacita.
     Refused(Error),
 }
@@ -55,6 +57,8 @@ pub struct Chat {
     pub conversation: Option<ConversationId>,
     /// Whether [`Client::send`] works already.
     pub connected: bool,
+    /// Whether the other side has deleted it.
+    pub closed: bool,
     /// Messages received and not yet marked with [`Client::mark_read`].
     pub unread: u32,
     pub last: Option<Message>,
@@ -158,7 +162,7 @@ impl Client {
     /// Every chat, including unused invites, oldest first.
     pub fn chats(&mut self) -> Result<Vec<Chat>> {
         self.store.transaction(|db| {
-            let sql = "SELECT queue, name, conversations.id, peer IS NOT NULL,
+            let sql = "SELECT queue, name, conversations.id, peer IS NOT NULL, coalesce(closed, 0),
                               (SELECT count(*) FROM messages WHERE number > seen
                                AND conversation = conversations.id AND NOT outgoing)
                        FROM mailboxes LEFT JOIN conversations ON mailbox = queue
@@ -172,7 +176,8 @@ impl Client {
                         name: row.get(1)?,
                         conversation: id.map(ConversationId::from_bytes),
                         connected: row.get(3)?,
-                        unread: row.get(4)?,
+                        closed: row.get(4)?,
+                        unread: row.get(5)?,
                         last: None,
                     })
                 })?
@@ -209,6 +214,53 @@ impl Client {
                 _ => Ok(()),
             }
         })
+    }
+
+    /// Deletes a chat, or an invite, with its messages and keys. What remains is to
+    /// send a last envelope that tells the other side, and to delete the queue from
+    /// the relay: see [`Client::queues_to_delete`].
+    pub fn delete_chat(&mut self, queue: QueueId) -> Result<()> {
+        self.store.transaction(|db| {
+            let mailbox = Mailbox::load(db, queue)?.ok_or(Error::UnknownConversation)?;
+            let device = Device::open(db)?;
+            let sql = "SELECT key_package FROM mailboxes WHERE queue = ?1";
+            let unused: Option<Vec<u8>> = db
+                .sql
+                .query_row(sql, [queue.to_bytes()], |row| row.get(0))?;
+            if let Some(key_package) = unused {
+                // Whoever still has the invite can no longer use it.
+                device.delete_key_package(&key_package)?;
+            }
+            let sql = "SELECT id FROM conversations WHERE mailbox = ?1";
+            let conversation: Option<Vec<u8>> = db
+                .sql
+                .query_row(sql, [queue.to_bytes()], |row| row.get(0))
+                .optional()?;
+            if let Some(id) = conversation {
+                delete_conversation(db, &device, &ConversationId::from_bytes(id))?;
+            }
+            mailbox.retire(db)
+        })
+    }
+
+    /// Whether the chat that receives here still exists.
+    pub fn receives_on(&mut self, queue: QueueId) -> Result<bool> {
+        self.store.transaction(|db| {
+            let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE queue = ?1)";
+            Ok(db
+                .sql
+                .query_row(sql, [queue.to_bytes()], |row| row.get(0))?)
+        })
+    }
+
+    /// Queues of deleted chats. Once the relay has deleted one, or does not know it,
+    /// call [`Client::queue_deleted`].
+    pub fn queues_to_delete(&mut self) -> Result<Vec<RetiredQueue>> {
+        self.store.transaction(RetiredQueue::load_all)
+    }
+
+    pub fn queue_deleted(&mut self, queue: QueueId) -> Result<()> {
+        self.store.transaction(|db| RetiredQueue::forget(db, queue))
     }
 
     /// Who the other side is.
@@ -250,6 +302,12 @@ impl Client {
             .transaction(|db| Outbox::new(db).confirm(id).map(drop))
     }
 
+    /// The relay does not know the queue of this envelope. Returns `true` if it has
+    /// been forgotten, or `false` if it must be tried again later.
+    pub fn undeliverable(&mut self, id: EnvelopeId) -> Result<bool> {
+        self.store.transaction(|db| Outbox::new(db).give_up(id))
+    }
+
     /// How many envelopes are still to be sent.
     pub fn unsent(&mut self) -> Result<usize> {
         self.store.transaction(|db| Outbox::new(db).count())
@@ -266,6 +324,8 @@ impl Client {
     /// and saved: tell the relay to delete it. `Err` means that this device had a
     /// problem, such as a full disk, and nothing changed: leave the envelope on
     /// the relay and try again later, or the message is lost.
+    ///
+    /// Envelopes for a chat that has been deleted have no effect.
     pub fn receive(
         &mut self,
         queue: QueueId,
@@ -277,7 +337,10 @@ impl Client {
             if inbox.is_duplicate(id)? {
                 return Ok(None);
             }
-            let mailbox = Mailbox::load(db, queue)?.ok_or(Error::UnknownConversation)?;
+            let Some(mailbox) = Mailbox::load(db, queue)? else {
+                // The chat was deleted while this was on its way.
+                return Ok(None);
+            };
             let event = process(db, &mailbox, &mailbox.open(payload)?)?;
             inbox.mark_processed(id)?;
             Ok(event)
@@ -331,6 +394,11 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
             )?;
             Event::Connected(conversation)
         }
+        Content::Closed => {
+            let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";
+            db.sql.execute(sql, [conversation.as_bytes()])?;
+            Event::Closed(conversation)
+        }
         Content::Text(_) => {
             record(db, &conversation, false, &content)?;
             Event::Message(conversation, content)
@@ -372,20 +440,58 @@ fn read_history(
     Ok(messages)
 }
 
+/// Where to write to the other side.
+fn destination(db: &Transaction, conversation: &ConversationId) -> Result<Destination> {
+    let sql = "SELECT peer, closed FROM conversations WHERE id = ?1";
+    let (peer, closed): (Option<String>, bool) = db
+        .sql
+        .query_row(sql, [conversation.as_bytes()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?
+        .ok_or(Error::UnknownConversation)?;
+    if closed {
+        return Err(Error::Closed);
+    }
+    let peer = peer.ok_or(Error::NotConnected)?;
+    peer.parse().map_err(|_| Error::Damaged)
+}
+
+/// Deletes everything but its mailbox, and tells the other side if possible.
+fn delete_conversation(
+    db: &Transaction,
+    device: &Device,
+    conversation: &ConversationId,
+) -> Result<()> {
+    let id = conversation.as_bytes();
+    // Before the messages: the outbox refers to them. Texts not sent yet stay here.
+    let sql = "DELETE FROM outbox WHERE message IN
+               (SELECT number FROM messages WHERE conversation = ?1)";
+    db.sql.execute(sql, [id])?;
+    match destination(db, conversation) {
+        Ok(peer) => {
+            enqueue(db, conversation, &Content::Closed)?;
+            Outbox::new(db).orphan(peer.address())?;
+        }
+        // There is nobody to tell, or they were first.
+        Err(Error::NotConnected | Error::Closed) => {}
+        Err(error) => return Err(error),
+    }
+    device.delete_conversation(conversation)?;
+    db.sql
+        .execute("DELETE FROM messages WHERE conversation = ?1", [id])?;
+    db.sql
+        .execute("DELETE FROM conversations WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 /// Encrypts for the other side and queues the result.
 fn enqueue(
     db: &Transaction,
     conversation: &ConversationId,
     content: &Content,
 ) -> Result<EnvelopeId> {
-    let sql = "SELECT peer FROM conversations WHERE id = ?1";
-    let peer: Option<String> = db
-        .sql
-        .query_row(sql, [conversation.as_bytes()], |row| row.get(0))
-        .optional()?
-        .ok_or(Error::UnknownConversation)?;
-    let peer = peer.ok_or(Error::NotConnected)?;
-    let peer: Destination = peer.parse().map_err(|_| Error::Damaged)?;
+    let peer = destination(db, conversation)?;
     let message = Device::open(db)?.encrypt(conversation, &content.encode())?;
     Outbox::new(db).push(&peer, &message)
 }
@@ -433,6 +539,57 @@ mod tests {
     fn run(client: &mut Client, sql: &str) {
         let work = |db: &Transaction| Ok(db.sql.execute_batch(sql)?);
         client.store.transaction(work).unwrap();
+    }
+
+    /// How many rows each table has, OpenMLS's included.
+    fn rows(client: &mut Client) -> Vec<(String, u32)> {
+        let work = |db: &Transaction| {
+            let sql = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+            let mut tables = db.sql.prepare(sql)?;
+            let names = tables.query_map([], |row| row.get::<_, String>(0))?;
+            let mut rows = Vec::new();
+            for name in names {
+                let name = name?;
+                let sql = format!("SELECT count(*) FROM {name}");
+                let count = db.sql.query_row(&sql, [], |row| row.get(0))?;
+                rows.push((name, count));
+            }
+            Ok(rows)
+        };
+        client.store.transaction(work).unwrap()
+    }
+
+    #[test]
+    fn a_deleted_chat_leaves_no_keys_and_no_messages() {
+        let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let (mut alice, mut bob) = (client(), client());
+        let empty = rows(&mut alice);
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+
+        let queue = alice.invite(&relay).unwrap();
+        let queue = queue.destination.address().queue();
+        assert_ne!(rows(&mut alice), empty);
+        alice.delete_chat(queue).unwrap();
+        alice.queue_deleted(queue).unwrap();
+        assert_eq!(rows(&mut alice), empty);
+
+        let invite = alice.invite(&relay).unwrap();
+        let queue = invite.destination.address().queue();
+        let conversation = bob.accept(&invite, &relay).unwrap();
+        bob.send(&conversation, "ciao").unwrap();
+        while let Some(envelope) = bob.next_to_send(&[]).unwrap() {
+            let received = alice.receive(queue, envelope.id, &envelope.payload);
+            assert!(!matches!(received, Ok(Some(Event::Refused(_))) | Err(_)));
+            bob.sent(envelope.id).unwrap();
+        }
+        alice.send(&conversation, "eccomi").unwrap();
+        alice.delete_chat(queue).unwrap();
+        let notice = alice.next_to_send(&[]).unwrap().unwrap();
+        alice.sent(notice.id).unwrap();
+        alice.queue_deleted(queue).unwrap();
+        // Random ids of envelopes. They say nothing about the chat.
+        run(&mut alice, "DELETE FROM inbox");
+        assert_eq!(rows(&mut alice), empty);
     }
 
     #[test]

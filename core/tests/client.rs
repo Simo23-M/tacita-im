@@ -75,14 +75,14 @@ fn a_refused_envelope_does_not_block_the_genuine_one() {
 }
 
 #[test]
-fn a_problem_of_this_device_is_not_blamed_on_the_envelope() {
+fn an_envelope_for_an_unknown_queue_has_no_effect() {
     let (mut alice, mut bob, conversation) = connected();
     bob.send(&conversation, "ciao").unwrap();
     let envelope = sent_by(&mut bob).remove(0);
-    // `Err`, not `Refused`: the relay must keep the envelope.
     let unknown = QueueId::random().unwrap();
     let result = alice.receive(unknown, envelope.id, &envelope.payload);
-    assert!(result.err() == Some(Error::UnknownConversation));
+    assert!(result == Ok(None));
+    // In particular, its id has not been noted as already seen.
     assert!(is_text(receive(&mut alice, &envelope), "ciao"));
 }
 
@@ -324,4 +324,106 @@ fn a_message_waits_until_the_relay_has_it() {
     assert_eq!(waiting(&mut bob), [false, true]);
     receive(&mut alice, &first);
     assert_eq!(waiting(&mut alice), [false]);
+}
+
+fn queue_of(client: &mut Client) -> QueueId {
+    client.chats().unwrap()[0].queue
+}
+
+#[test]
+fn deleting_a_chat_tells_the_other_side_but_sends_nothing_else() {
+    let (mut alice, mut bob, conversation) = connected();
+    let queue = queue_of(&mut alice);
+    alice.send(&conversation, "on second thought").unwrap();
+    bob.send(&conversation, "too late").unwrap();
+    let late = bob.next_to_send(&[]).unwrap().unwrap();
+
+    alice.delete_chat(queue).unwrap();
+    assert!(alice.chats().unwrap().is_empty() && alice.mailboxes().unwrap().is_empty());
+    assert!(!alice.receives_on(queue).unwrap());
+    assert_eq!(
+        alice.delete_chat(queue).err(),
+        Some(Error::UnknownConversation)
+    );
+    let retired = alice.queues_to_delete().unwrap();
+    assert!(retired.len() == 1 && retired[0].address.queue() == queue);
+    // What was already on its way is not a problem.
+    assert!(receive(&mut alice, &late).is_none());
+
+    let sent = sent_by(&mut alice);
+    assert_eq!(sent.len(), 1);
+    assert!(receive(&mut bob, &sent[0]) == Some(Event::Closed(conversation.clone())));
+
+    // Bob keeps his copy. His text stays there, never sent, and holds up nothing.
+    let chat = bob.chats().unwrap().remove(0);
+    assert!(chat.closed && chat.last.is_some_and(|message| message.waiting));
+    assert!(bob.next_to_send(&[]).unwrap().is_none());
+    assert_eq!(bob.unsent(), Ok(0));
+    assert_eq!(bob.send(&conversation, "hello?"), Err(Error::Closed));
+
+    // There is nobody left to tell.
+    let queue = queue_of(&mut bob);
+    bob.delete_chat(queue).unwrap();
+    assert!(bob.next_to_send(&[]).unwrap().is_none());
+    assert!(bob.chats().unwrap().is_empty());
+}
+
+#[test]
+fn a_chat_deleted_before_anything_was_sent_still_closes_properly() {
+    let (mut alice, mut bob) = (client(), client());
+    let invite = alice.invite(&relay(RELAY)).unwrap();
+    let conversation = bob.accept(&invite, &relay(RELAY)).unwrap();
+    bob.send(&conversation, "never mind").unwrap();
+    let queue = queue_of(&mut bob);
+    bob.delete_chat(queue).unwrap();
+
+    let events: Vec<_> = sent_by(&mut bob)
+        .iter()
+        .map(|envelope| receive(&mut alice, envelope))
+        .collect();
+    let connected = Event::Connected(conversation.clone());
+    let expected = [None, Some(connected), Some(Event::Closed(conversation))];
+    assert!(events == expected);
+}
+
+#[test]
+fn a_deleted_invite_cannot_be_used() {
+    let (mut alice, mut bob) = (client(), client());
+    let invite = alice.invite(&relay(RELAY)).unwrap();
+    let queue = queue_of(&mut alice);
+    alice.delete_chat(queue).unwrap();
+    assert!(alice.invites().unwrap().is_empty());
+    assert!(alice.next_to_send(&[]).unwrap().is_none());
+
+    let conversation = bob.accept(&invite, &relay(RELAY)).unwrap();
+    bob.send(&conversation, "ciao").unwrap();
+    // The queue may appear later, so Bob insists...
+    let welcome = bob.next_to_send(&[]).unwrap().unwrap();
+    assert_eq!(bob.undeliverable(welcome.id), Ok(false));
+    assert_eq!(bob.unsent(), Ok(3));
+    // ...until he deletes the chat too.
+    let queue = queue_of(&mut bob);
+    bob.delete_chat(queue).unwrap();
+    while let Some(envelope) = bob.next_to_send(&[]).unwrap() {
+        assert_eq!(bob.undeliverable(envelope.id), Ok(true));
+    }
+}
+
+#[test]
+fn deleting_one_chat_leaves_the_others_alone() {
+    let (mut alice, mut bob, conversation) = connected();
+    let invite = alice.invite(&relay(RELAY)).unwrap();
+    bob.send(&conversation, "ciao").unwrap();
+    for envelope in sent_by(&mut bob) {
+        receive(&mut alice, &envelope);
+    }
+    alice.send(&conversation, "waiting").unwrap();
+    alice
+        .delete_chat(invite.destination.address().queue())
+        .unwrap();
+
+    assert_eq!(alice.history(&conversation, 10).unwrap().len(), 2);
+    let envelope = sent_by(&mut alice).remove(0);
+    assert_eq!(alice.undeliverable(envelope.id), Ok(false));
+    assert!(is_text(receive(&mut bob, &envelope), "waiting"));
 }
