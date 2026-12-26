@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Tacita</string>
+    <string name="channel_messages">Messages</string>
+    <string name="channel_connection">Background connection</string>
+    <string name="connection">Ready to receive messages</string>
+    <plurals name="new_messages">
+        <item quantity="one">New message</item>
+        <item quantity="other">%d new messages</item>
+    </plurals>
+</resources>

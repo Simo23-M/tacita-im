@@ -2,6 +2,13 @@
 
 mod common;
 
+use std::io::{Read as _, Write as _};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+
 use common::{User, connect, start_relay, start_relay_with};
 use tacita_core::address::RelayAddress;
 use tacita_core::client::Client;
@@ -124,4 +131,65 @@ fn closing_releases_the_database_at_once() {
     assert_eq!(alice.chats().len(), 1);
     alice.messenger.refresh().unwrap();
     assert_eq!(alice.messenger.with_client(Client::unsent).unwrap(), 0);
+}
+
+/// Passes connections on to `target` until told to forget them, as a mobile network
+/// does: they stay open, but nothing arrives any more.
+fn start_forgetful_network(target: SocketAddr) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let forgotten = Arc::new(AtomicUsize::new(0));
+    let current = forgotten.clone();
+    thread::spawn(move || {
+        for client in listener.incoming() {
+            let client = client.unwrap();
+            let server = TcpStream::connect(target).unwrap();
+            let born = current.load(Ordering::SeqCst);
+            for (from, to) in [(&client, &server), (&server, &client)] {
+                let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
+                let current = current.clone();
+                thread::spawn(move || {
+                    let mut bytes = [0; 4096];
+                    while let Ok(length @ 1..) = from.read(&mut bytes) {
+                        if born == current.load(Ordering::SeqCst) {
+                            to.write_all(&bytes[..length]).unwrap_or_default();
+                        }
+                    }
+                    let _ = to.shutdown(Shutdown::Both);
+                });
+            }
+        }
+    });
+    (host, forgotten)
+}
+
+#[test]
+fn returning_from_the_background_replaces_dead_connections() {
+    let folder = tempfile::tempdir().unwrap();
+    let key = RelayKey::generate().unwrap();
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &key);
+    let (host, forgotten) = start_forgetful_network(relay.host().parse().unwrap());
+    let relay = RelayAddress::new(key.public(), &host).unwrap();
+    let (alice, bob) = (User::new(), User::open(&folder.path().join("bob")));
+    connect(&relay, &alice, &bob);
+
+    // Messages arrive in the background too.
+    alice.messenger.set_idle(true).unwrap();
+    bob.send(0, "one");
+    assert_eq!(alice.wait_text(), "one");
+    bob.wait_sent();
+    drop(bob);
+
+    // Until the network cuts the connection without telling.
+    thread::sleep(Duration::from_millis(300));
+    forgotten.fetch_add(1, Ordering::SeqCst);
+    let bob = User::open(&folder.path().join("bob"));
+    bob.send(0, "two");
+    bob.wait_sent();
+    alice.messenger.refresh().unwrap();
+    assert_eq!(alice.wait_text(), "two");
+
+    alice.messenger.set_idle(false).unwrap();
+    bob.send(0, "three");
+    assert_eq!(alice.wait_text(), "three");
 }

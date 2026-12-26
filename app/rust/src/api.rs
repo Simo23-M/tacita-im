@@ -65,6 +65,8 @@ pub struct ChatSummary {
     pub id: String,
     pub name: String,
     pub state: ChatState,
+    /// How many messages nobody has looked at yet.
+    pub unread: u32,
     pub last: Option<ChatMessage>,
 }
 
@@ -217,6 +219,12 @@ impl Tacita {
         Ok(hex(&queue.to_bytes()))
     }
 
+    /// Call it when every message of a chat has been on the screen.
+    pub fn mark_read(&self, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.with_client(|client| client.mark_read(queue))
+    }
+
     pub fn rename(&self, chat: String, name: String) -> Result<(), Problem> {
         let queue = self.find(&chat)?.queue;
         self.with_client(|client| client.rename(queue, name.trim()))
@@ -238,6 +246,12 @@ impl Tacita {
     /// Looks for messages right now. Call it when the app returns to the screen.
     pub fn refresh(&self) -> Result<(), Problem> {
         self.messenger.refresh().map_err(from_messenger)
+    }
+
+    /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
+    /// that in the background it uses the battery sparingly.
+    pub fn set_idle(&self, idle: bool) -> Result<(), Problem> {
+        self.messenger.set_idle(idle).map_err(from_messenger)
     }
 
     fn with_client<T>(
@@ -264,6 +278,7 @@ fn summary(chat: client::Chat) -> ChatSummary {
             (Some(_), false) => ChatState::Connecting,
             (Some(_), true) => ChatState::Ready,
         },
+        unread: chat.unread,
         last: chat.last.and_then(message),
     }
 }

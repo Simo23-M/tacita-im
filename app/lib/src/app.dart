@@ -7,13 +7,16 @@ import '../l10n/strings.dart';
 import 'model.dart';
 import 'problem.dart';
 import 'rust/api.dart';
+import 'screens/chat.dart';
 import 'screens/chats.dart';
+import 'system.dart';
 import 'theme.dart';
 
 class TacitaApp extends StatefulWidget {
-  const TacitaApp({required this.open, super.key});
+  const TacitaApp({required this.open, this.system, super.key});
 
   final Future<Tacita> Function() open;
+  final System? system;
 
   @override
   State<TacitaApp> createState() => _TacitaAppState();
@@ -21,7 +24,9 @@ class TacitaApp extends StatefulWidget {
 
 class _TacitaAppState extends State<TacitaApp> {
   AppModel? _model;
+  StreamSubscription<SystemEvent>? _opened;
   Object? _error;
+  final _navigator = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
@@ -33,7 +38,14 @@ class _TacitaAppState extends State<TacitaApp> {
     setState(() => _error = null);
     try {
       final tacita = await widget.open();
-      if (mounted) setState(() => _model = AppModel(tacita));
+      if (!mounted) return;
+      final model = AppModel(tacita, widget.system);
+      setState(() => _model = model);
+      _opened = widget.system?.events.listen((event) {
+        if (event == SystemEvent.opened) unawaited(_openChat(model));
+      });
+      await model.reload();
+      await _openChat(model);
     } catch (error) {
       // Includes failures of the system's key store.
       final known = error is PlatformException ? Problem.locked : error;
@@ -41,8 +53,25 @@ class _TacitaAppState extends State<TacitaApp> {
     }
   }
 
+  /// Shows the chat whose notification was tapped, if any.
+  Future<void> _openChat(AppModel model) async {
+    final id = await widget.system?.takeOpened();
+    if (!mounted || id == null || model.chat(id) == null) return;
+    // At the start the screens may not have been drawn yet.
+    if (_navigator.currentState == null) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    unawaited(
+      _navigator.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => ChatScreen(id: id)),
+        (route) => route.isFirst,
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    unawaited(_opened?.cancel());
     _model?.dispose();
     super.dispose();
   }
@@ -50,6 +79,7 @@ class _TacitaAppState extends State<TacitaApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     onGenerateTitle: (context) => Strings.of(context).appName,
+    navigatorKey: _navigator,
     theme: lightTheme,
     darkTheme: darkTheme,
     debugShowCheckedModeBanner: false,

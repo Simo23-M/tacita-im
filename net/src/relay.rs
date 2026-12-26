@@ -13,6 +13,10 @@ use crate::tls::{TlsConnector, WRONG_KEY};
 
 const MAX_PAYLOAD: u64 = 64 * 1024;
 
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a fetch may last beyond the time it was asked to wait.
+const FETCH_MARGIN: Duration = Duration::from_secs(10);
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("cannot reach the relay: {0}")]
@@ -70,16 +74,20 @@ impl Connection {
         expect(response.status().as_u16(), &[202])
     }
 
-    /// Waits up to `seconds`, at most 20, for the oldest envelope. Does not remove it.
+    /// Waits up to `wait` for the oldest envelope. Does not remove it.
     pub fn fetch(
         &self,
         queue: QueueId,
         key: ReadKey,
-        seconds: u8,
+        wait: Duration,
     ) -> Result<Option<(EnvelopeId, Vec<u8>)>, Error> {
-        let url = format!("{}?wait={}", self.url(queue), seconds.min(20));
-        let request = self.agent.get(url);
-        let mut response = request.header("Authorization", bearer(key)).call()?;
+        let url = format!("{}?wait={}", self.url(queue), wait.as_secs());
+        let request = self.agent.get(url).header("Authorization", bearer(key));
+        let request = request
+            .config()
+            .timeout_global(Some(wait + FETCH_MARGIN))
+            .build();
+        let mut response = request.call()?;
         let status = response.status().as_u16();
         if status == 204 {
             return Ok(None);
@@ -123,7 +131,7 @@ fn agent(relay: &RelayAddress) -> Agent {
         .max_redirects(0)
         .proxy(None)
         .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(TIMEOUT))
         .user_agent("tacita")
         .build();
     let connector = ().chain(TcpConnector::default()).chain(TlsConnector::new(relay));

@@ -17,7 +17,11 @@ use crate::{Error, Result};
 
 /// Each entry upgrades the database by one version, and the first creates it.
 /// Only ever add to the end. OpenMLS upgrades its own tables by itself.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("schema_2.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("schema_2.sql"),
+    include_str!("schema_3.sql"),
+];
 
 /// What unlocks the database. Deliberately without `Debug`.
 pub enum Secret {
@@ -139,7 +143,7 @@ mod tests {
     #[test]
     fn upgrades_once_and_refuses_a_newer_database() {
         let mut store = Store::in_memory().unwrap();
-        let add = ["", "", "CREATE TABLE added (x INTEGER)"];
+        let add = ["", "", "", "CREATE TABLE added (x INTEGER)"];
         store.upgrade(&add).unwrap();
         // Would fail if it created the table again.
         store.upgrade(&add).unwrap();
@@ -149,9 +153,9 @@ mod tests {
     #[test]
     fn a_failed_upgrade_changes_nothing() {
         let mut store = Store::in_memory().unwrap();
-        let broken = ["", "", "CREATE TABLE added (x INTEGER)", "nonsense"];
+        let broken = ["", "", "", "CREATE TABLE added (x INTEGER)", "nonsense"];
         assert!(store.upgrade(&broken).is_err());
-        store.upgrade(&broken[..3]).unwrap();
+        store.upgrade(&broken[..4]).unwrap();
     }
 
     #[test]
@@ -171,6 +175,25 @@ mod tests {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
         });
         assert_eq!(row, Ok((String::new(), None)));
+    }
+
+    #[test]
+    fn messages_from_before_the_count_are_not_unread() {
+        let connection = Connection::open_in_memory().unwrap();
+        unlock(&connection, &Secret::Key([0; 32])).unwrap();
+        let mut store = Store { connection };
+        store.upgrade(&MIGRATIONS[..2]).unwrap();
+        let old = "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
+                   VALUES (x'01', 'r', x'02', x'03', x'04');
+                   INSERT INTO conversations (id, mailbox) VALUES (x'05', x'01');
+                   INSERT INTO messages (number, conversation, outgoing, time, content)
+                   VALUES (7, x'05', 0, 1, x'06')";
+        store.connection.execute_batch(old).unwrap();
+
+        store.upgrade(MIGRATIONS).unwrap();
+        let sql = "SELECT seen FROM mailboxes";
+        let seen = store.connection.query_row(sql, [], |row| row.get(0));
+        assert_eq!(seen, Ok(7));
     }
 
     #[test]

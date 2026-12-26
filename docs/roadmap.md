@@ -5,8 +5,8 @@ There are no dates. A phase ends when its exit criterion is met.
 | Phase | Contents | Exit criterion |
 |---|---|---|
 | **0. Foundations** | Threat model, decisions, license, Flutter-Rust spike | OpenMLS runs behind Flutter on Android, iOS and web |
-| **1. Does it stand up?** | Core, server, 1:1 chat by QR code: command line first, then Android | Two phones exchange messages after both have been offline |
-| **2. Daily use** | iOS, desktop, notifications, multi-device, backup and recovery | Used daily by a few testers |
+| **1. Does it stand up?** | Core, server, 1:1 chat by QR code: command line first, then Android with notifications | Two phones exchange messages after both have been offline |
+| **2. Daily use** | iOS with notifications, desktop, multi-device, backup and recovery | Used daily by a few testers |
 | **3. Core features** | Groups, photos, files, voice notes | Stable closed beta |
 | **4. Finding people** | Usernames, optional phone number, anti-spam | Bulk lookups are blocked |
 | **5. Launch** | Web, external audit, reproducible builds, GDPR work | Serious audit findings are fixed |

@@ -3,7 +3,7 @@
 //! One thread sends and one per chat receives. They share the [`Client`], which
 //! saves every step, so stopping at any moment loses nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,8 +16,11 @@ use tacita_core::mailbox::Mailbox;
 
 use crate::relay::{self, Connection};
 
-/// How long a request for new envelopes stays open.
-const LONG_POLL: u8 = 20;
+/// How long a request for new envelopes stays open. Short enough to soon notice a
+/// connection that died in silence.
+const LONG_POLL: Duration = Duration::from_secs(20);
+/// The same in the background, where every request wakes the phone.
+const IDLE_POLL: Duration = Duration::from_secs(4 * 60);
 /// Waits between attempts double from the first to the second.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
@@ -58,6 +61,16 @@ struct Shared {
     on_update: Box<dyn Fn(Update) + Send + Sync>,
     online: Mutex<bool>,
     alarm: Alarm,
+    receivers: Mutex<Receivers>,
+}
+
+/// The threads that receive, one per queue.
+#[derive(Default)]
+struct Receivers {
+    idle: bool,
+    /// Grows when they are all replaced. The old ones end after their last request.
+    generation: u64,
+    queues: HashSet<QueueId>,
 }
 
 impl Messenger {
@@ -73,6 +86,7 @@ impl Messenger {
             on_update: Box::new(on_update),
             online: Mutex::new(true),
             alarm: Alarm::default(),
+            receivers: Mutex::default(),
         }));
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_sending());
@@ -131,8 +145,27 @@ impl Messenger {
             let shared = self.0.clone();
             thread::spawn(move || {
                 let connection = Connection::new(mailbox.address().relay());
-                while let Ok(true) = shared.receive_one(&connection, &mailbox, 0) {}
+                while let Ok(true) = shared.receive_one(&connection, &mailbox, Duration::ZERO) {}
             });
+        }
+        Ok(())
+    }
+
+    /// Tell when the app leaves the screen (`true`) and when it returns (`false`).
+    /// Messages still arrive at once, but a lost connection takes longer to notice:
+    /// call [`Messenger::refresh`] every now and then.
+    pub fn set_idle(&self, idle: bool) -> Result<()> {
+        {
+            let mut receivers = lock(&self.0.receivers);
+            if std::mem::replace(&mut receivers.idle, idle) == idle || idle {
+                return Ok(());
+            }
+            // Their requests may last for minutes on connections that are long dead.
+            receivers.generation += 1;
+            receivers.queues.clear();
+        }
+        for mailbox in self.with_client(Client::mailboxes)? {
+            self.receive_on(mailbox);
         }
         Ok(())
     }
@@ -147,8 +180,13 @@ impl Messenger {
     }
 
     fn receive_on(&self, mailbox: Mailbox) {
+        let mut receivers = lock(&self.0.receivers);
+        if !receivers.queues.insert(mailbox.address().queue()) {
+            return;
+        }
+        let generation = receivers.generation;
         let shared = self.0.clone();
-        thread::spawn(move || shared.keep_receiving(&mailbox));
+        thread::spawn(move || shared.keep_receiving(&mailbox, generation));
     }
 }
 
@@ -214,15 +252,15 @@ impl Shared {
         problem.map_or(Ok(()), |error| Err(error.into()))
     }
 
-    fn keep_receiving(&self, mailbox: &Mailbox) {
+    fn keep_receiving(&self, mailbox: &Mailbox, generation: u64) {
         let connection = Connection::new(mailbox.address().relay());
         let (queue, key) = (mailbox.address().queue(), mailbox.read_key());
         let mut retry = Retry::default();
         let mut created = false;
-        loop {
+        while let Some(wait) = self.next_wait(generation) {
             let rings = self.alarm.rings();
             let result = if created {
-                self.receive_one(&connection, mailbox, LONG_POLL).map(drop)
+                self.receive_one(&connection, mailbox, wait).map(drop)
             } else {
                 connection.create_queue(queue, key).map_err(Error::from)
             };
@@ -231,9 +269,6 @@ impl Shared {
                     created = true;
                     retry = Retry::default();
                     self.now_online();
-                    if lock(&self.client).is_none() {
-                        return;
-                    }
                 }
                 Err(Error::Closed) => return,
                 Err(error) => {
@@ -242,16 +277,27 @@ impl Shared {
                     created = false;
                     self.report(error);
                     self.alarm.wait(rings, Some(retry.next()));
-                    if lock(&self.client).is_none() {
-                        return;
-                    }
                 }
             }
         }
     }
 
+    /// How long the next request may last, or `None` if this thread must end.
+    fn next_wait(&self, generation: u64) -> Option<Duration> {
+        let receivers = lock(&self.receivers);
+        if receivers.generation != generation || lock(&self.client).is_none() {
+            return None;
+        }
+        Some(if receivers.idle { IDLE_POLL } else { LONG_POLL })
+    }
+
     /// Fetches, saves and only then confirms one envelope. `false` if there is none.
-    fn receive_one(&self, connection: &Connection, mailbox: &Mailbox, wait: u8) -> Result<bool> {
+    fn receive_one(
+        &self,
+        connection: &Connection,
+        mailbox: &Mailbox,
+        wait: Duration,
+    ) -> Result<bool> {
         let (queue, key) = (mailbox.address().queue(), mailbox.read_key());
         let Some((id, payload)) = connection.fetch(queue, key, wait)? else {
             return Ok(false);
@@ -349,6 +395,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receivers_from_before_an_absence_end() {
+        let store = tacita_core::store::Store::in_memory().unwrap();
+        let client = Client::open(store).unwrap();
+        let messenger = Messenger::start(client, |_| {}).unwrap();
+        assert_eq!(messenger.0.next_wait(0), Some(LONG_POLL));
+        messenger.set_idle(true).unwrap();
+        assert_eq!(messenger.0.next_wait(0), Some(IDLE_POLL));
+        messenger.set_idle(false).unwrap();
+        assert_eq!(messenger.0.next_wait(0), None);
+        assert_eq!(messenger.0.next_wait(1), Some(LONG_POLL));
+        // Already on the screen: nothing to replace.
+        messenger.set_idle(false).unwrap();
+        assert_eq!(messenger.0.next_wait(1), Some(LONG_POLL));
+    }
 
     #[test]
     fn a_ring_before_waiting_is_not_missed() {

@@ -66,12 +66,13 @@ These limits must be stated plainly to users.
 
 | Who | What they can observe |
 |---|---|
-| Your relay | Your IP address, connection times, activity of the queues you read, padded message sizes |
+| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
 | SMS provider (opt-in) | Phone numbers being verified |
-| Apple and Google | Which devices receive Tacita pushes, and when |
+| Apple, once there is an iOS app | Which devices receive Tacita pushes, and when |
+| Google | Nothing about messages: Android uses no push service ([ADR 0015](adr/0015-notifications.md)) |
 | App stores | Who installed the app |
 
 Queue addresses are random and not tied to an account. That removes the *record*
@@ -100,7 +101,8 @@ protocol. We accept it and will not claim otherwise.
 1. Contacts can compare a safety code, and see a notice when a contact's devices change.
 2. Every device added to an account is visible to its owner and contacts.
 3. Message sizes are padded to fixed buckets.
-4. Push notifications contain no content, sender or conversation identifier.
+4. Push messages contain no content, sender or conversation identifier. What the
+   device shows by itself may name the sender, never the content.
 5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
    only, for a short period still to be set.
 6. All parsing of remote input happens in memory-safe code and is fuzzed.

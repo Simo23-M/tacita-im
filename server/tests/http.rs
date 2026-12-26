@@ -118,6 +118,25 @@ fn waiting_ends_when_an_envelope_arrives_or_time_runs_out() {
     assert!(received - sent < Duration::from_secs(2));
 }
 
+/// A phone that changes network leaves behind a request that nobody reads any more.
+#[test]
+fn every_request_waiting_on_a_queue_is_answered() {
+    let (agent, base) = start();
+    create(&agent, &base, KEY);
+    let waiting = [(); 3].map(|()| {
+        let (agent, base) = (agent.clone(), base.clone());
+        std::thread::spawn(move || (fetch(&agent, &base, KEY, 8).2, Instant::now()))
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let sent = Instant::now();
+    deliver(&agent, &base, 1, b"one");
+    for request in waiting {
+        let (payload, received) = request.join().unwrap();
+        assert_eq!(payload, b"one");
+        assert!(received - sent < Duration::from_secs(2));
+    }
+}
+
 #[test]
 fn enforces_limits_and_rejects_bad_requests() {
     let (agent, base) = start();

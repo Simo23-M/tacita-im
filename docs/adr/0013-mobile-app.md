@@ -31,8 +31,8 @@ address ([ADR 0007](0007-ip-addresses.md)).
 
 ## Consequences
 
-- **There are no notifications.** Messages arrive while the app is open, or as soon as
-  it is opened again. Notifications without revealing activity need their own decision.
+- Messages arrive while the app is open. For the rest of the time see
+  [ADR 0015](0015-notifications.md).
 - An invite sent through another app can be read there. That is why people compare
   codes. Scanning it in person avoids that ([ADR 0014](0014-qr-codes.md)).
 - Losing or resetting the phone loses all chats.

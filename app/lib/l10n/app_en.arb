@@ -67,5 +67,20 @@
   "scanNotInvite": "This QR code is not a Tacita invite.",
   "cameraDenied": "Tacita may not use the camera. Allow it in the system settings, or go back and paste the invite.",
   "cameraFailed": "The camera does not work right now. Go back and paste the invite.",
-  "qrLabel": "QR code of the invite"
+  "qrLabel": "QR code of the invite",
+  "notifications": "Notifications",
+  "backgroundTitle": "Receive messages when Tacita is closed",
+  "backgroundBody": "Tacita stays connected to your relay, without going through Google. Android shows a fixed notice while it does, and the battery lasts a little less. Notifications say who wrote, never what.",
+  "notAllowed": "Android does not let Tacita show notifications.",
+  "openSettings": "Open settings",
+  "batteryLimited": "Android may delay messages to save battery.",
+  "allow": "Allow in the background",
+  "unread": "{count, plural, one{1 unread message} other{{count} unread messages}}",
+  "@unread": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

@@ -60,5 +60,13 @@
   "scanNotInvite": "Questo QR code non è un invito di Tacita.",
   "cameraDenied": "Tacita non può usare la fotocamera. Consentilo nelle impostazioni del telefono, oppure torna indietro e incolla l'invito.",
   "cameraFailed": "La fotocamera ora non funziona. Torna indietro e incolla l'invito.",
-  "qrLabel": "QR code dell'invito"
+  "qrLabel": "QR code dell'invito",
+  "notifications": "Notifiche",
+  "backgroundTitle": "Ricevi messaggi con Tacita chiusa",
+  "backgroundBody": "Tacita resta collegata al tuo relay, senza passare da Google. Nel frattempo Android mostra un avviso fisso e la batteria dura un po' meno. Le notifiche dicono chi ha scritto, mai che cosa.",
+  "notAllowed": "Android non permette a Tacita di mostrare notifiche.",
+  "openSettings": "Apri impostazioni",
+  "batteryLimited": "Per risparmiare batteria, Android può ritardare i messaggi.",
+  "allow": "Consenti in background",
+  "unread": "{count, plural, one{1 messaggio non letto} other{{count} messaggi non letti}}"
 }

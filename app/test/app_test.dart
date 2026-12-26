@@ -12,22 +12,55 @@ import 'package:tacita/src/rust/api.dart';
 
 import 'fake.dart';
 import 'fake_camera.dart';
+import 'fake_system.dart';
 
 void main() {
   Future<FakeTacita> start(
     WidgetTester tester, [
     void Function(FakeTacita)? prepare,
     Size size = const Size(360, 780), // An ordinary phone.
+    FakeSystem? system,
   ]) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final tacita = FakeTacita();
     prepare?.call(tacita);
-    await tester.pumpWidget(TacitaApp(open: () async => tacita));
+    final app = TacitaApp(
+      open: () async => tacita,
+      system: (system ?? FakeSystem()).attach(tester),
+    );
+    await tester.pumpWidget(app);
     await tester.pumpAndSettle();
     return tacita;
   }
+
+  Future<void> leave(WidgetTester tester) async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> comeBack(WidgetTester tester) async {
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+  }
+
+  setUp(() {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
 
   testWidgets('an invite is created and shown', (tester) async {
     await start(tester);
@@ -164,6 +197,178 @@ void main() {
     });
   });
 
+  group('notifications', () {
+    void receive(FakeTacita tacita, String chat, String text) {
+      tacita.messageLists[chat]!.insert(0, text.from(outgoing: false));
+      tacita.unread.update(chat, (count) => count + 1, ifAbsent: () => 1);
+      tacita.update(AppUpdate.chats);
+    }
+
+    void friends(FakeTacita tacita) {
+      tacita.add('Bob', ChatState.ready);
+      tacita.add('Marta', ChatState.ready);
+    }
+
+    testWidgets('appear in the background and go away when read', (
+      tester,
+    ) async {
+      final system = FakeSystem()..on = true;
+      final tacita = await start(tester, friends, const Size(360, 780), system);
+      // While someone looks at the list a number is enough.
+      receive(tacita, 'Bob', 'one');
+      await tester.pumpAndSettle();
+      expect(system.shown, isEmpty);
+      expect(find.bySemanticsLabel(RegExp('1 unread message')), findsOneWidget);
+
+      await leave(tester);
+      expect(system.shown, isEmpty, reason: 'nothing new since then');
+      receive(tacita, 'Bob', 'two');
+      receive(tacita, 'Marta', 'three');
+      await tester.pumpAndSettle();
+      expect(system.shown, {'Bob': 2, 'Marta': 1});
+      expect(system.alerts, 2);
+      // Another change that brings no messages does not ring again.
+      tacita.update(AppUpdate.chats);
+      await tester.pumpAndSettle();
+      expect(system.alerts, 2);
+
+      await comeBack(tester);
+      expect(system.shown.keys, ['Bob', 'Marta']);
+      await tester.tap(find.text('Bob'));
+      await tester.pumpAndSettle();
+      expect(system.shown.keys, ['Marta']);
+      expect(tacita.unread, {'Marta': 1});
+    });
+
+    testWidgets('an open chat is read only while it is on the screen', (
+      tester,
+    ) async {
+      final system = FakeSystem()..on = true;
+      final tacita = await start(tester, friends, const Size(360, 780), system);
+      await tester.tap(find.text('Bob'));
+      await tester.pumpAndSettle();
+      receive(tacita, 'Bob', 'one');
+      await tester.pumpAndSettle();
+      expect(tacita.unread, isEmpty);
+
+      await tester.tap(find.byTooltip('Details'));
+      await tester.pumpAndSettle();
+      receive(tacita, 'Bob', 'two');
+      await tester.pumpAndSettle();
+      expect(tacita.unread, {'Bob': 1});
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tacita.unread, isEmpty);
+
+      await leave(tester);
+      receive(tacita, 'Bob', 'three');
+      await tester.pumpAndSettle();
+      expect(system.shown, {'Bob': 1});
+      await comeBack(tester);
+      expect(system.shown, isEmpty);
+      expect(tacita.unread, isEmpty);
+    });
+
+    testWidgets('without a window old messages are shown silently', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+      final system = FakeSystem()..on = true;
+      final tacita = await start(
+        tester,
+        (tacita) {
+          friends(tacita);
+          tacita.unread['Bob'] = 3;
+        },
+        const Size(360, 780),
+        system,
+      );
+      expect(tacita.idle, isTrue);
+      expect(system.shown, {'Bob': 3});
+      expect(system.alerts, 0);
+      receive(tacita, 'Bob', 'new');
+      await tester.pumpAndSettle();
+      expect(system.alerts, 1);
+      final refreshes = tacita.refreshes;
+      await system.call(tester, 'refresh');
+      expect(tacita.refreshes, refreshes + 1);
+
+      // The tap opens a window, straight to this state.
+      system.opened = 'Bob';
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await system.call(tester, 'opened');
+      expect(tacita.idle, isFalse);
+      expect(tacita.unread, isEmpty);
+      expect(system.shown, isEmpty);
+    });
+
+    testWidgets('do not appear if turned off', (tester) async {
+      final system = FakeSystem();
+      final tacita = await start(tester, friends, const Size(360, 780), system);
+      await leave(tester);
+      receive(tacita, 'Bob', 'one');
+      await tester.pumpAndSettle();
+      expect(system.shown, isEmpty);
+    });
+
+    testWidgets('tapping one opens its chat', (tester) async {
+      final system = FakeSystem()..opened = 'Marta';
+      await start(tester, friends, const Size(360, 780), system);
+      expect(find.widgetWithText(AppBar, 'Marta'), findsOneWidget);
+      system.opened = 'Bob';
+      await system.call(tester, 'opened');
+      expect(find.widgetWithText(AppBar, 'Bob'), findsOneWidget);
+      system.opened = 'nobody';
+      await system.call(tester, 'opened');
+      expect(find.widgetWithText(AppBar, 'Bob'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Tacita'), findsOneWidget);
+    });
+
+    testWidgets('are turned on, or it is explained why not', (tester) async {
+      final system = FakeSystem()
+        ..allowed = false
+        ..battery = false;
+      await start(tester, friends, const Size(360, 780), system);
+      await tester.tap(find.byTooltip('Notifications'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('does not let'), findsNothing);
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(system.on, isFalse);
+      expect(find.textContaining('does not let'), findsOneWidget);
+
+      system.allowed = true;
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(system.on, isTrue);
+      expect(system.batteryRequests, 1);
+      expect(find.textContaining('does not let'), findsNothing);
+      expect(find.textContaining('may delay messages'), findsOneWidget);
+
+      // Allowed in the system's settings, meanwhile.
+      system.battery = true;
+      await leave(tester);
+      await comeBack(tester);
+      expect(find.textContaining('may delay messages'), findsNothing);
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(system.on, isFalse);
+    });
+
+    testWidgets('a full disk does not cause endless attempts', (tester) async {
+      final tacita = await start(tester, (tacita) {
+        friends(tacita);
+        tacita.unread['Bob'] = 1;
+        tacita.readOnly = true;
+      });
+      await tester.tap(find.text('Bob'));
+      await tester.pumpAndSettle();
+      expect(tacita.unread, {'Bob': 1});
+    });
+  });
+
   testWidgets('messages are sent, received and marked while waiting', (
     tester,
   ) async {
@@ -241,18 +446,12 @@ void main() {
 
   testWidgets('returning to the app looks for messages', (tester) async {
     final tacita = await start(tester);
-    for (final state in [
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-      AppLifecycleState.paused,
-      AppLifecycleState.hidden,
-      AppLifecycleState.inactive,
-      AppLifecycleState.resumed,
-    ]) {
-      tester.binding.handleAppLifecycleStateChanged(state);
-    }
-    await tester.pumpAndSettle();
-    expect(tacita.refreshes, 1);
+    final refreshes = tacita.refreshes;
+    await leave(tester);
+    expect(tacita.idle, isTrue);
+    await comeBack(tester);
+    expect(tacita.refreshes, refreshes + 1);
+    expect(tacita.idle, isFalse);
   });
 
   testWidgets('a chat can be renamed and shows both codes', (tester) async {

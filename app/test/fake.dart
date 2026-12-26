@@ -12,6 +12,9 @@ class FakeTacita implements Tacita {
   final chatList = <ChatSummary>[];
   final messageLists = <String, List<ChatMessage>>{};
   final sent = <String>[];
+  final unread = <String, int>{};
+  bool? idle;
+  bool readOnly = false;
   Problem? failure;
   int refreshes = 0;
 
@@ -31,6 +34,7 @@ class FakeTacita implements Tacita {
     name: name,
     state: state,
     last: messageLists[name]?.firstOrNull,
+    unread: unread[name] ?? 0,
   );
 
   T _answer<T>(T value) => failure == null ? value : throw failure!;
@@ -42,7 +46,25 @@ class FakeTacita implements Tacita {
   }
 
   @override
-  Future<List<ChatSummary>> chats() async => _answer([...chatList]);
+  Future<List<ChatSummary>> chats() async => _answer([
+    for (final chat in chatList)
+      ChatSummary(
+        id: chat.id,
+        name: chat.name,
+        state: chat.state,
+        last: messageLists[chat.id]?.firstOrNull,
+        unread: unread[chat.id] ?? 0,
+      ),
+  ]);
+
+  @override
+  Future<void> markRead({required String chat}) async {
+    if (readOnly) throw Problem.storage;
+    unread.remove(chat);
+  }
+
+  @override
+  Future<void> setIdle({required bool idle}) async => this.idle = idle;
 
   @override
   Future<List<ChatMessage>> messages({
@@ -101,6 +123,7 @@ class FakeTacita implements Tacita {
       id: chat,
       name: name,
       state: chatList[index].state,
+      unread: 0,
     );
   }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_messages">Messaggi</string>
+    <string name="channel_connection">Connessione in background</string>
+    <string name="connection">Pronta a ricevere messaggi</string>
+    <plurals name="new_messages">
+        <item quantity="one">Nuovo messaggio</item>
+        <item quantity="other">%d nuovi messaggi</item>
+    </plurals>
+</resources>

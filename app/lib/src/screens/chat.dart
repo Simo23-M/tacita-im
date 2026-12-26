@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,7 +70,6 @@ class _InvitePanel extends StatefulWidget {
 }
 
 class _InvitePanelState extends State<_InvitePanel> {
-  static const _share = MethodChannel('im.tacita.app/share');
   Future<(String, QrCode?)?>? _invite;
   bool _copied = false;
 
@@ -106,6 +104,7 @@ class _InvitePanelState extends State<_InvitePanel> {
           );
         }
         if (data == null) return const SizedBox.shrink();
+        final system = ModelScope.of(context).system;
         final (invite, code) = data;
         return ListView(
           padding: const EdgeInsets.all(24),
@@ -132,10 +131,9 @@ class _InvitePanelState extends State<_InvitePanel> {
               ),
               const SizedBox(height: 24),
             ],
-            if (defaultTargetPlatform == TargetPlatform.android) ...[
+            if (system != null) ...[
               FilledButton(
-                onPressed: () =>
-                    unawaited(_share.invokeMethod<void>('text', invite)),
+                onPressed: () => unawaited(system.share(invite)),
                 child: Text(strings.share),
               ),
               const SizedBox(height: 12),
@@ -168,6 +166,9 @@ class _ConversationState extends State<_Conversation> {
   List<ChatMessage>? _messages;
   int _limit = _page;
   bool _sending = false;
+
+  /// Whether new messages can be considered read.
+  bool _visible = false;
   Object? _problem;
 
   /// Only the latest reading counts, if two overlap.
@@ -183,7 +184,10 @@ class _ConversationState extends State<_Conversation> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    unawaited(_load(ModelScope.of(context)));
+    final model = ModelScope.of(context);
+    // Also runs when a screen above this one is closed.
+    _visible = model.onScreen && (ModalRoute.isCurrentOf(context) ?? true);
+    unawaited(_load(model));
   }
 
   @override
@@ -200,7 +204,11 @@ class _ConversationState extends State<_Conversation> {
         chat: widget.id,
         limit: _limit,
       );
-      if (mounted && reading == _reading) setState(() => _messages = messages);
+      if (!mounted || reading != _reading) return;
+      setState(() => _messages = messages);
+      if (_visible && (model.chat(widget.id)?.unread ?? 0) > 0) {
+        await model.markRead(widget.id);
+      }
     } catch (error) {
       if (mounted) setState(() => _problem = error);
     }

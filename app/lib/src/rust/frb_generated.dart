@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 555158244;
+  int get rustContentHash => 1606516928;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -115,6 +115,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<String?> crateApiTacitaLastRelay({required Tacita that});
 
+  Future<void> crateApiTacitaMarkRead({
+    required Tacita that,
+    required String chat,
+  });
+
   Future<List<ChatMessage>> crateApiTacitaMessages({
     required Tacita that,
     required String chat,
@@ -146,6 +151,11 @@ abstract class RustLibApi extends BaseApi {
     required Tacita that,
     required String chat,
     required String text,
+  });
+
+  Future<void> crateApiTacitaSetIdle({
+    required Tacita that,
+    required bool idle,
   });
 
   Stream<AppUpdate> crateApiTacitaUpdates({required Tacita that});
@@ -454,6 +464,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Tacita_last_relay", argNames: ["that"]);
 
   @override
+  Future<void> crateApiTacitaMarkRead({
+    required Tacita that,
+    required String chat,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaMarkReadConstMeta,
+        argValues: [that, chat],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaMarkReadConstMeta => const TaskConstMeta(
+    debugName: "Tacita_mark_read",
+    argNames: ["that", "chat"],
+  );
+
+  @override
   Future<List<ChatMessage>> crateApiTacitaMessages({
     required Tacita that,
     required String chat,
@@ -472,7 +519,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -506,7 +553,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -538,7 +585,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 12,
             port: port_,
           );
         },
@@ -575,7 +622,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -618,7 +665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 14,
             port: port_,
           );
         },
@@ -657,7 +704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -678,6 +725,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaSetIdle({
+    required Tacita that,
+    required bool idle,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_bool(idle, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaSetIdleConstMeta,
+        argValues: [that, idle],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaSetIdleConstMeta => const TaskConstMeta(
+    debugName: "Tacita_set_idle",
+    argNames: ["that", "idle"],
+  );
+
+  @override
   Stream<AppUpdate> crateApiTacitaUpdates({required Tacita that}) {
     final sink = RustStreamSink<AppUpdate>();
     unawaited(
@@ -693,7 +777,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 15,
+              funcId: 17,
               port: port_,
             );
           },
@@ -822,13 +906,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary dco_decode_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ChatSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       state: dco_decode_chat_state(arr[2]),
-      last: dco_decode_opt_box_autoadd_chat_message(arr[3]),
+      unread: dco_decode_u_32(arr[3]),
+      last: dco_decode_opt_box_autoadd_chat_message(arr[4]),
     );
   }
 
@@ -1068,11 +1153,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_state = sse_decode_chat_state(deserializer);
+    var var_unread = sse_decode_u_32(deserializer);
     var var_last = sse_decode_opt_box_autoadd_chat_message(deserializer);
     return ChatSummary(
       id: var_id,
       name: var_name,
       state: var_state,
+      unread: var_unread,
       last: var_last,
     );
   }
@@ -1350,6 +1437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_chat_state(self.state, serializer);
+    sse_encode_u_32(self.unread, serializer);
     sse_encode_opt_box_autoadd_chat_message(self.last, serializer);
   }
 
@@ -1565,6 +1653,10 @@ class TacitaImpl extends RustOpaque implements Tacita {
   Future<String?> lastRelay() =>
       RustLib.instance.api.crateApiTacitaLastRelay(that: this);
 
+  /// Call it when every message of a chat has been on the screen.
+  Future<void> markRead({required String chat}) =>
+      RustLib.instance.api.crateApiTacitaMarkRead(that: this, chat: chat);
+
   /// The last `limit` messages, the most recent first.
   Future<List<ChatMessage>> messages({
     required String chat,
@@ -1603,6 +1695,11 @@ class TacitaImpl extends RustOpaque implements Tacita {
       .instance
       .api
       .crateApiTacitaSend(that: this, chat: chat, text: text);
+
+  /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
+  /// that in the background it uses the battery sparingly.
+  Future<void> setIdle({required bool idle}) =>
+      RustLib.instance.api.crateApiTacitaSetIdle(that: this, idle: idle);
 
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.

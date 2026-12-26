@@ -237,6 +237,49 @@ fn undone_work_leaves_no_trace() {
 }
 
 #[test]
+fn each_chat_counts_its_own_unread_messages() {
+    let mut alice = client();
+    let mut friends = [client(), client()];
+    let conversations = friends.each_mut().map(|friend| {
+        let invite = alice.invite(&relay(RELAY)).unwrap();
+        let conversation = friend.accept(&invite, &relay(RELAY)).unwrap();
+        for envelope in sent_by(friend) {
+            receive(&mut alice, &envelope);
+        }
+        conversation
+    });
+    let unread = |alice: &mut Client| -> Vec<u32> {
+        let chats = alice.chats().unwrap();
+        chats.iter().map(|chat| chat.unread).collect()
+    };
+    let mut write = |alice: &mut Client, friend: usize, text: &str| {
+        friends[friend].send(&conversations[friend], text).unwrap();
+        for envelope in sent_by(&mut friends[friend]) {
+            receive(alice, &envelope);
+        }
+    };
+    assert_eq!(unread(&mut alice), [0, 0]);
+
+    write(&mut alice, 0, "one");
+    write(&mut alice, 1, "two");
+    write(&mut alice, 0, "three");
+    assert_eq!(unread(&mut alice), [2, 1]);
+
+    let first = alice.chats().unwrap()[0].queue;
+    alice.mark_read(first).unwrap();
+    assert_eq!(unread(&mut alice), [0, 1]);
+
+    // One's own messages are never unread.
+    alice.send(&conversations[0], "four").unwrap();
+    assert_eq!(unread(&mut alice), [0, 1]);
+    write(&mut alice, 0, "five");
+    assert_eq!(unread(&mut alice), [1, 1]);
+
+    let missing = QueueId::from_bytes([0; 16]);
+    assert_eq!(alice.mark_read(missing), Err(Error::UnknownConversation));
+}
+
+#[test]
 fn the_list_of_chats_follows_each_one() {
     let (mut alice, mut bob) = (client(), client());
     let invite = alice.invite(&relay(RELAY)).unwrap();

@@ -9,6 +9,7 @@ import '../rust/api.dart';
 import '../theme.dart';
 import 'chat.dart';
 import 'new_chat.dart';
+import 'notifications.dart';
 
 /// The first screen: every chat, the most recent first.
 class ChatsScreen extends StatelessWidget {
@@ -24,6 +25,16 @@ class ChatsScreen extends StatelessWidget {
         titleSpacing: 24,
         title: Text(strings.appName),
         actions: [
+          if (model.system != null)
+            IconButton(
+              tooltip: strings.notifications,
+              icon: Icon(
+                model.background?.on ?? true
+                    ? Icons.notifications_none
+                    : Icons.notifications_off_outlined,
+              ),
+              onPressed: () => _open(context, const NotificationsScreen()),
+            ),
           if (chats != null && chats.isNotEmpty)
             IconButton(
               tooltip: strings.newChat,
@@ -125,6 +136,7 @@ class _ChatRow extends StatelessWidget {
     final strings = Strings.of(context);
     final muted = Palette.of(context).muted;
     final last = chat.last;
+    final unread = chat.unread > 0;
     final preview = switch (chat.state) {
       ChatState.invited => strings.stateInvited,
       ChatState.connecting => strings.stateConnecting,
@@ -144,17 +156,44 @@ class _ChatRow extends StatelessWidget {
         preview.replaceAll('\n', ' '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(color: muted, fontSize: 15),
+        style: TextStyle(
+          color: unread ? Theme.of(context).colorScheme.onSurface : muted,
+          fontSize: 15,
+        ),
       ),
       trailing: last == null
           ? null
-          : Text(
-              _when(last.time, Localizations.localeOf(context).toString()),
-              style: TextStyle(color: muted, fontSize: 13),
+          : Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  _when(last.time, Localizations.localeOf(context).toString()),
+                  style: TextStyle(color: muted, fontSize: 13),
+                ),
+                if (unread) _Unread(chat.unread),
+              ],
             ),
       onTap: () => _open(context, ChatScreen(id: chat.id)),
     );
   }
+}
+
+class _Unread extends StatelessWidget {
+  const _Unread(this.count);
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    count > 99 ? '99+' : '$count',
+    semanticsLabel: Strings.of(context).unread(count),
+    style: TextStyle(
+      color: Theme.of(context).colorScheme.primary,
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+    ),
+  );
 }
 
 String chatName(ChatSummary? chat, Strings strings) {

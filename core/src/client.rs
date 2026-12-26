@@ -55,6 +55,8 @@ pub struct Chat {
     pub conversation: Option<ConversationId>,
     /// Whether [`Client::send`] works already.
     pub connected: bool,
+    /// Messages received and not yet marked with [`Client::mark_read`].
+    pub unread: u32,
     pub last: Option<Message>,
 }
 
@@ -156,7 +158,9 @@ impl Client {
     /// Every chat, including unused invites, oldest first.
     pub fn chats(&mut self) -> Result<Vec<Chat>> {
         self.store.transaction(|db| {
-            let sql = "SELECT queue, name, conversations.id, peer IS NOT NULL
+            let sql = "SELECT queue, name, conversations.id, peer IS NOT NULL,
+                              (SELECT count(*) FROM messages WHERE number > seen
+                               AND conversation = conversations.id AND NOT outgoing)
                        FROM mailboxes LEFT JOIN conversations ON mailbox = queue
                        ORDER BY mailboxes.rowid";
             db.sql
@@ -168,6 +172,7 @@ impl Client {
                         name: row.get(1)?,
                         conversation: id.map(ConversationId::from_bytes),
                         connected: row.get(3)?,
+                        unread: row.get(4)?,
                         last: None,
                     })
                 })?
@@ -179,6 +184,20 @@ impl Client {
                     Ok(chat)
                 })
                 .collect()
+        })
+    }
+
+    /// Notes that this device's owner has seen every message in a chat.
+    pub fn mark_read(&mut self, queue: QueueId) -> Result<()> {
+        self.store.transaction(|db| {
+            let sql = "UPDATE mailboxes SET seen = coalesce(
+                           (SELECT max(number) FROM messages JOIN conversations
+                            ON conversation = conversations.id WHERE mailbox = queue), seen)
+                       WHERE queue = ?1";
+            match db.sql.execute(sql, [queue.to_bytes()])? {
+                0 => Err(Error::UnknownConversation),
+                _ => Ok(()),
+            }
         })
     }
 

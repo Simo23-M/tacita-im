@@ -9,6 +9,8 @@ Linux, which is handy while developing.
 |---|---|
 | `lib/src/screens` | The screens |
 | `lib/src/model.dart` | What the screens show, read again at every change |
+| `lib/src/system.dart` | What Dart asks Android: notifications, sharing |
+| `android/app/src/main/kotlin` | Android's side of it, and the background service ([ADR 0015](../docs/adr/0015-notifications.md)) |
 | `lib/src/open.dart` | The database key, kept by the system |
 | `lib/l10n` | Texts in English and Italian |
 | `rust/src/api.rs` | Everything Dart can call |

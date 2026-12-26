@@ -7,6 +7,7 @@ pub mod store;
 pub mod tls;
 
 use std::collections::HashMap;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -21,7 +22,9 @@ use tokio::sync::Notify;
 use store::{Error, Id, Store, today};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
-const MAX_WAIT: Duration = Duration::from_secs(30);
+/// Long, so that a phone can sleep between two requests. Connections that stay silent
+/// for longer are often cut by routers and mobile networks.
+const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
 struct Relay {
@@ -67,7 +70,8 @@ impl Waiting {
 
     fn wake(&self, queue: &Id) {
         if let Some(arrived) = lock(&self.0).get(queue) {
-            arrived.notify_one();
+            // All of them: one may be a connection that the client has lost.
+            arrived.notify_waiters();
         }
     }
 }
@@ -152,15 +156,16 @@ async fn fetch(
 ) -> Result<Response, StatusCode> {
     let (queue, key) = (parse_id(&queue)?, read_key(&headers)?);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(wait).min(MAX_WAIT);
-    // Before looking, so that an arrival in between is not missed.
     let waiter = relay.waiting.join(queue);
     loop {
+        // Before looking, so that an arrival in between is not missed.
+        let mut arrived = pin!(waiter.arrived.notified());
+        arrived.as_mut().enable();
         let work = move |store: &mut Store| store.oldest(&queue, &key, today());
         if let Some((envelope, payload)) = relay.store(work).await? {
             let name = HeaderName::from_static("envelope-id");
             return Ok(([(name, hex(&envelope))], payload).into_response());
         }
-        let arrived = waiter.arrived.notified();
         if tokio::time::timeout_at(deadline, arrived).await.is_err() {
             return Ok(StatusCode::NO_CONTENT.into_response());
         }

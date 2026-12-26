@@ -37,6 +37,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The relay used last, to propose it again.
   Future<String?> lastRelay();
 
+  /// Call it when every message of a chat has been on the screen.
+  Future<void> markRead({required String chat});
+
   /// The last `limit` messages, the most recent first.
   Future<List<ChatMessage>> messages({
     required String chat,
@@ -63,6 +66,10 @@ abstract class Tacita implements RustOpaqueInterface {
   });
 
   Future<void> send({required String chat, required String text});
+
+  /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
+  /// that in the background it uses the battery sparingly.
+  Future<void> setIdle({required bool idle});
 
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
@@ -129,18 +136,26 @@ class ChatSummary {
   final String id;
   final String name;
   final ChatState state;
+
+  /// How many messages nobody has looked at yet.
+  final int unread;
   final ChatMessage? last;
 
   const ChatSummary({
     required this.id,
     required this.name,
     required this.state,
+    required this.unread,
     this.last,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ name.hashCode ^ state.hashCode ^ last.hashCode;
+      id.hashCode ^
+      name.hashCode ^
+      state.hashCode ^
+      unread.hashCode ^
+      last.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -150,6 +165,7 @@ class ChatSummary {
           id == other.id &&
           name == other.name &&
           state == other.state &&
+          unread == other.unread &&
           last == other.last;
 }
 

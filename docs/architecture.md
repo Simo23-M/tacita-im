@@ -13,7 +13,7 @@ flowchart LR
   core -->|encrypted envelopes| delivery[Delivery service]
   delivery -->|encrypted blobs| blobs[Attachment store]
   delivery -.->|opt-in lookups| directory[Directory]
-  delivery -.->|content-free wake-up| push[APNs / FCM]
+  delivery -.->|content-free wake-up| push[Apple push, iOS only]
 ```
 
 ## Components
@@ -90,7 +90,9 @@ separate ADR before groups or multi-device are built.
    ([ADR 0010](adr/0010-local-storage.md)), so a crash or lost connection loses nothing.
 3. It sends the envelope to its own relay, addressed to the queues of the recipient
    devices. If a queue is on another relay, the first relay forwards it.
-4. The recipient's relay stores it and, if needed, sends a content-free push.
+4. The recipient's relay stores it until the device, which stays connected, takes it.
+   Android uses no push service ([ADR 0015](adr/0015-notifications.md)). iOS will need
+   a content-free push.
 5. The recipient fetches, opens the seal, decrypts, stores, and only then confirms.
 6. The relay deletes the envelope.
 

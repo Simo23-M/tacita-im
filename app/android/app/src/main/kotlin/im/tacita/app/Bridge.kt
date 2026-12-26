@@ -1,0 +1,114 @@
+package im.tacita.app
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+
+/** Everything Dart and Android ask each other. The other side is `lib/src/system.dart`. */
+class Bridge(private val app: App) {
+    private var channel: MethodChannel? = null
+    private var opened: String? = null
+    private val notices = Notices(app)
+
+    fun attach(messenger: BinaryMessenger) {
+        channel = MethodChannel(messenger, "im.tacita.app/system").also {
+            it.setMethodCallHandler(::handle)
+        }
+    }
+
+    /** Remembers which chat to open until Dart, which may still be starting, asks. */
+    fun open(chat: String) {
+        opened = chat
+        channel?.invokeMethod("opened", null)
+    }
+
+    /** Looks for messages, in case the connection was lost while the phone slept. */
+    fun refresh() {
+        channel?.invokeMethod("refresh", null)
+    }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "share" -> {
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, call.arguments<String>())
+                show(Intent.createChooser(send, null))
+                result.success(null)
+            }
+            "takeOpened" -> {
+                result.success(opened)
+                opened = null
+            }
+            "status" -> result.success(status())
+            "turnOn" -> turnOn(result)
+            "turnOff" -> {
+                BackgroundService.turnOff(app)
+                notices.cancelAll()
+                result.success(status())
+            }
+            "allowBattery" -> {
+                askForBattery()
+                result.success(null)
+            }
+            "notificationSettings" -> {
+                show(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", app.packageName, null)),
+                )
+                result.success(null)
+            }
+            "notify" -> {
+                notices.show(
+                    chat = call.argument<String>("chat")!!,
+                    name = call.argument<String>("name")!!,
+                    unread = call.argument<Int>("unread")!!,
+                    alert = call.argument<Boolean>("alert")!!,
+                )
+                result.success(null)
+            }
+            "cancel" -> {
+                notices.cancel(call.arguments<String>()!!)
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun turnOn(result: MethodChannel.Result) {
+        val finish = {
+            // Without permission it would work unseen, which is worse than not working.
+            if (notices.allowed) BackgroundService.turnOn(app)
+            result.success(status())
+        }
+        app.activity?.askForNotifications(finish) ?: finish()
+    }
+
+    private fun status() = mapOf(
+        "on" to BackgroundService.isOn(app),
+        "allowed" to notices.allowed,
+        "battery" to app.getSystemService(PowerManager::class.java)
+            .isIgnoringBatteryOptimizations(app.packageName),
+    )
+
+    // Meant for apps like this one, which cannot rely on Google's push service.
+    @SuppressLint("BatteryLife")
+    private fun askForBattery() = show(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            .setData(Uri.fromParts("package", app.packageName, null)),
+    )
+
+    private fun show(intent: Intent) {
+        try {
+            app.activity?.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            // Some phones lack a screen of the settings. Nothing else can be done.
+        }
+    }
+}
