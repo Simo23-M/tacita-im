@@ -60,11 +60,13 @@ fn read_field(text: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::address::RelayAddress;
     use crate::mailbox::Mailbox;
 
     #[test]
     fn incomplete_invites_are_malformed() {
-        let mailbox = Mailbox::new("relay.example").unwrap();
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let mailbox = Mailbox::new(&relay).unwrap();
         let start = mailbox.destination().unwrap().to_string();
         assert!(format!("{start}.00.11").parse::<Invite>().is_ok());
         for end in [

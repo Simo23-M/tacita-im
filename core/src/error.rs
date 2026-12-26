@@ -54,6 +54,13 @@ pub enum Error {
     #[error("the database was written by a newer version of Tacita")]
     NewerDatabase,
 
+    /// Saved before relays had a key in their address (ADR 0011).
+    #[error(
+        "this conversation predates encrypted connections and cannot continue: \
+         start a new one in another folder"
+    )]
+    OldConversation,
+
     /// What was read from the database does not make sense.
     #[error("the database is damaged")]
     Damaged,

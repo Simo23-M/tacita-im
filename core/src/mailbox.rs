@@ -14,7 +14,7 @@ use openmls::prelude::{HpkeCiphertext, HpkeConfig, HpkeKeyPair, OpenMlsCrypto as
 use openmls_rust_crypto::RustCrypto;
 use rusqlite::{OptionalExtension as _, Row, params};
 
-use crate::address::{QueueAddress, QueueId};
+use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::device::CIPHERSUITE;
 use crate::random::random_bytes;
 use crate::store::Transaction;
@@ -125,8 +125,8 @@ pub struct Mailbox {
 
 impl Mailbox {
     /// Creates a new queue address on `relay` and a key for it.
-    pub fn new(relay: &str) -> Result<Self> {
-        let address = QueueAddress::new(relay, QueueId::random()?)?;
+    pub fn new(relay: &RelayAddress) -> Result<Self> {
+        let address = QueueAddress::new(relay.clone(), QueueId::random()?);
         let keys = RustCrypto::default()
             .derive_hpke_keypair(hpke(), &random_bytes::<KEY_LEN>()?)
             .map_err(|_| Error::Crypto("create mailbox key"))?;
@@ -143,7 +143,7 @@ impl Mailbox {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 self.address.queue().to_bytes(),
-                self.address.relay(),
+                self.address.relay().to_string(),
                 self.read_key.0,
                 &*self.keys.private,
                 self.keys.public,
@@ -176,7 +176,7 @@ impl Mailbox {
         let queue = QueueId::from_bytes(row.get("queue")?);
         let relay: String = row.get("relay")?;
         Ok(Self {
-            address: QueueAddress::new(&relay, queue).map_err(|_| Error::Damaged)?,
+            address: QueueAddress::new(read_relay(&relay)?, queue),
             read_key: ReadKey(row.get("read_key")?),
             keys: HpkeKeyPair {
                 private: row.get::<_, Vec<u8>>("private_key")?.into(),
@@ -230,6 +230,15 @@ impl Mailbox {
     }
 }
 
+/// Reads a relay address from the database.
+fn read_relay(text: &str) -> Result<RelayAddress> {
+    // Before ADR 0011 there was no key, and there is no safe way to add it now.
+    if !text.contains('@') {
+        return Err(Error::OldConversation);
+    }
+    text.parse().map_err(|_| Error::Damaged)
+}
+
 /// The same algorithms as the conversations inside.
 fn hpke() -> HpkeConfig {
     CIPHERSUITE.hpke_config()
@@ -263,6 +272,17 @@ fn unpad(padded: &[u8]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    fn relay() -> RelayAddress {
+        RelayAddress::new([1; 32], "relay.example").unwrap()
+    }
+
+    #[test]
+    fn a_relay_without_a_key_is_explained() {
+        assert_eq!(read_relay("localhost:8080"), Err(Error::OldConversation));
+        assert_eq!(read_relay("00@localhost:8080"), Err(Error::Damaged));
+        assert_eq!(read_relay(&relay().to_string()), Ok(relay()));
+    }
+
     #[test]
     fn padding_survives_a_round_trip_at_the_edges() {
         for length in [0, 1, BLOCK - 5, BLOCK - 4, BLOCK - 3, BLOCK, 5000] {
@@ -284,11 +304,11 @@ mod tests {
 
     #[test]
     fn an_envelope_moved_to_another_queue_is_rejected() {
-        let mailbox = Mailbox::new("relay.example").unwrap();
+        let mailbox = Mailbox::new(&relay()).unwrap();
         let sealed = mailbox.destination().unwrap().seal(b"hello").unwrap();
         // Same key, different queue.
         let moved = Mailbox {
-            address: QueueAddress::new("relay.example", QueueId::random().unwrap()).unwrap(),
+            address: QueueAddress::new(relay(), QueueId::random().unwrap()),
             read_key: mailbox.read_key,
             keys: mailbox.keys.clone(),
         };

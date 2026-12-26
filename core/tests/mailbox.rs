@@ -2,13 +2,13 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::TestDevice;
+use common::{TestDevice, relay};
 use tacita_core::Error;
 
 use tacita_core::mailbox::{BLOCK, Destination, Mailbox};
 
 fn mailbox() -> (Mailbox, Destination) {
-    let mailbox = Mailbox::new("relay.example").unwrap();
+    let mailbox = Mailbox::new(&relay("relay.example")).unwrap();
     let destination = mailbox.destination().unwrap();
     (mailbox, destination)
 }

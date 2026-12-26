@@ -1,5 +1,8 @@
 //! That each action is saved completely or not at all.
 
+mod common;
+
+use common::relay;
 use tacita_core::Error;
 use tacita_core::address::QueueId;
 use tacita_core::client::{Client, Event};
@@ -34,8 +37,8 @@ fn receive(client: &mut Client, envelope: &Envelope) -> Option<Event> {
 
 fn connected() -> (Client, Client, ConversationId) {
     let (mut alice, mut bob) = (client(), client());
-    let invite = alice.invite(RELAY).unwrap();
-    let conversation = bob.accept(&invite, RELAY).unwrap();
+    let invite = alice.invite(&relay(RELAY)).unwrap();
+    let conversation = bob.accept(&invite, &relay(RELAY)).unwrap();
     let envelopes = sent_by(&mut bob);
     assert!(receive(&mut alice, &envelopes[0]).is_none());
     let connected = Event::Connected(conversation.clone());
@@ -100,8 +103,8 @@ fn a_text_that_cannot_be_delivered_is_not_queued() {
 #[test]
 fn nothing_can_be_sent_before_the_other_side_can_receive() {
     let (mut alice, mut bob) = (client(), client());
-    let invite = alice.invite(RELAY).unwrap();
-    let conversation = bob.accept(&invite, RELAY).unwrap();
+    let invite = alice.invite(&relay(RELAY)).unwrap();
+    let conversation = bob.accept(&invite, &relay(RELAY)).unwrap();
     let envelopes = sent_by(&mut bob);
     let too_early = alice.send(&conversation, "x");
     assert_eq!(too_early, Err(Error::UnknownConversation));
@@ -115,10 +118,13 @@ fn nothing_can_be_sent_before_the_other_side_can_receive() {
 #[test]
 fn a_failed_accept_leaves_nothing_behind() {
     let (mut alice, mut bob) = (client(), client());
-    let mut invite = alice.invite(RELAY).unwrap();
-    assert_eq!(bob.accept(&invite, "other.example"), Err(Error::OtherRelay));
+    let mut invite = alice.invite(&relay(RELAY)).unwrap();
+    assert_eq!(
+        bob.accept(&invite, &relay("other.example")),
+        Err(Error::OtherRelay)
+    );
     *invite.key_package.last_mut().unwrap() ^= 1;
-    assert_eq!(bob.accept(&invite, RELAY), Err(Error::Rejected));
+    assert_eq!(bob.accept(&invite, &relay(RELAY)), Err(Error::Rejected));
     assert!(bob.mailboxes().unwrap().is_empty());
     assert!(bob.conversations().unwrap().is_empty());
     assert_eq!(bob.unsent(), Ok(0));
@@ -146,7 +152,7 @@ struct Modified {
 impl Modified {
     fn joined() -> Self {
         let mut victim = client();
-        let invite = victim.invite(RELAY).unwrap();
+        let invite = victim.invite(&relay(RELAY)).unwrap();
         let mut store = Store::in_memory().unwrap();
         let (conversation, welcome) = store
             .transaction(|db| {
@@ -182,8 +188,8 @@ impl Modified {
     }
 }
 
-fn reply_address(relay: &str) -> Vec<u8> {
-    let mailbox = Mailbox::new(relay).unwrap();
+fn reply_address(host: &str) -> Vec<u8> {
+    let mailbox = Mailbox::new(&relay(host)).unwrap();
     Content::ReplyAddress(mailbox.destination().unwrap()).encode()
 }
 
@@ -219,7 +225,7 @@ fn the_key_of_unsupported_content_is_still_used_up() {
 #[test]
 fn undone_work_leaves_no_trace() {
     let mut store = Store::in_memory().unwrap();
-    let mailbox = Mailbox::new(RELAY).unwrap();
+    let mailbox = Mailbox::new(&relay(RELAY)).unwrap();
     let to = mailbox.destination().unwrap();
     let failed: Result<(), _> = store.transaction(|db| {
         Outbox::new(db).push(&to, b"x")?;

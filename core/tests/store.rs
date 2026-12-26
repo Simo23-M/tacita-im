@@ -1,7 +1,10 @@
 //! What is on the disk, and who can read it.
 
+mod common;
+
 use std::fs;
 
+use common::relay;
 use tacita_core::Error;
 use tacita_core::client::Client;
 use tacita_core::store::{Secret, Store};
@@ -22,9 +25,9 @@ fn nothing_readable_is_written() {
         identity = client.identity().unwrap();
         let invite = Client::open(Store::in_memory().unwrap())
             .unwrap()
-            .invite("relay.example")
+            .invite(&relay("relay.example"))
             .unwrap();
-        let conversation = client.accept(&invite, "relay.example").unwrap();
+        let conversation = client.accept(&invite, &relay("relay.example")).unwrap();
         client.send(&conversation, marker).unwrap();
     }
     // Every file, because SQLite also writes a journal.

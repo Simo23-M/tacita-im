@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{OptionalExtension as _, params};
 
-use crate::address::{QueueAddress, QueueId};
+use crate::address::{QueueId, RelayAddress};
 use crate::content::Content;
 use crate::delivery::{Envelope, EnvelopeId, Inbox, Outbox};
 use crate::device::{ConversationId, Device, Identity};
@@ -59,7 +59,7 @@ impl Client {
     }
 
     /// Creates an invite for one person, who will write to a new queue on `relay`.
-    pub fn invite(&mut self, relay: &str) -> Result<Invite> {
+    pub fn invite(&mut self, relay: &RelayAddress) -> Result<Invite> {
         self.store.transaction(|db| {
             let device = Device::open(db)?;
             let mailbox = Mailbox::new(relay)?;
@@ -102,7 +102,7 @@ impl Client {
 
     /// Accepts an invite, receiving on a new queue on `relay`. Queues what the
     /// other side needs to join.
-    pub fn accept(&mut self, invite: &Invite, relay: &str) -> Result<ConversationId> {
+    pub fn accept(&mut self, invite: &Invite, relay: &RelayAddress) -> Result<ConversationId> {
         ensure_same_relay(relay, &invite.destination)?;
         self.store.transaction(|db| {
             let device = Device::open(db)?;
@@ -314,9 +314,8 @@ fn record(
 
 /// Until relays can forward messages, both sides must use the same one: contacting
 /// another would show it this device's IP address (ADR 0007).
-fn ensure_same_relay(relay: &str, peer: &Destination) -> Result<()> {
-    let address: &QueueAddress = peer.address();
-    if address.relay() != relay {
+fn ensure_same_relay(relay: &RelayAddress, peer: &Destination) -> Result<()> {
+    if peer.address().relay() != relay {
         return Err(Error::OtherRelay);
     }
     Ok(())
@@ -345,9 +344,10 @@ mod tests {
     fn a_failure_while_saving_keys_loses_nothing() {
         let client = || Client::open(Store::in_memory().unwrap()).unwrap();
         let (mut alice, mut bob) = (client(), client());
-        let invite = alice.invite("relay.example").unwrap();
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let invite = alice.invite(&relay).unwrap();
         let queue = invite.destination.address().queue();
-        let conversation = bob.accept(&invite, "relay.example").unwrap();
+        let conversation = bob.accept(&invite, &relay).unwrap();
         bob.send(&conversation, "ciao").unwrap();
 
         while let Some(envelope) = bob.next_to_send().unwrap() {
@@ -370,9 +370,10 @@ mod tests {
     fn a_full_disk_loses_nothing() {
         let client = || Client::open(Store::in_memory().unwrap()).unwrap();
         let (mut alice, mut bob) = (client(), client());
-        let invite = alice.invite("relay.example").unwrap();
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let invite = alice.invite(&relay).unwrap();
         let queue = invite.destination.address().queue();
-        let conversation = bob.accept(&invite, "relay.example").unwrap();
+        let conversation = bob.accept(&invite, &relay).unwrap();
         let texts = ["short".to_owned(), "x".repeat(30_000), "last".to_owned()];
         for text in &texts {
             bob.send(&conversation, text).unwrap();

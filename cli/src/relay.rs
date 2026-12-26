@@ -1,12 +1,16 @@
-//! Talks to the relay over HTTP. See ADR 0008.
+//! Talks to the relay over HTTPS. See ADR 0008.
 
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use tacita_core::address::QueueId;
+use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::mailbox::ReadKey;
 use ureq::Agent;
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector as _, TcpConnector};
+
+use crate::tls::TlsConnector;
 
 const MAX_PAYLOAD: u64 = 64 * 1024;
 
@@ -22,22 +26,18 @@ pub struct Relay {
 }
 
 impl Relay {
-    pub fn new(host: &str) -> Self {
+    pub fn new(address: &RelayAddress) -> Self {
         Self {
-            own_queue: agent(),
-            contacts: agent(),
-            host: host.to_owned(),
+            own_queue: agent(address),
+            contacts: agent(address),
+            host: address.host().to_owned(),
         }
     }
 
-    pub fn host(&self) -> &str {
-        &self.host
-    }
-
-    /// Fails if nothing answers at this address.
+    /// Fails if the relay does not answer, or is not the one in the address.
     pub fn check(&self) -> Result<()> {
         self.own_queue
-            .get(format!("http://{}/", self.host))
+            .get(format!("https://{}/", self.host))
             .call()?;
         Ok(())
     }
@@ -85,7 +85,7 @@ impl Relay {
     }
 
     fn url(&self, queue: QueueId) -> String {
-        format!("http://{}/q/{}", self.host, hex(queue.to_bytes()))
+        format!("https://{}/q/{}", self.host, hex(queue.to_bytes()))
     }
 
     fn envelope_url(&self, queue: QueueId, envelope: EnvelopeId) -> String {
@@ -93,8 +93,9 @@ impl Relay {
     }
 }
 
-fn agent() -> Agent {
-    Agent::config_builder()
+fn agent(relay: &RelayAddress) -> Agent {
+    let config = Agent::config_builder()
+        .https_only(true)
         .http_status_as_error(false)
         // A redirect would reveal this device's IP address to another host.
         .max_redirects(0)
@@ -102,8 +103,9 @@ fn agent() -> Agent {
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_global(Some(Duration::from_secs(30)))
         .user_agent("tacita")
-        .build()
-        .new_agent()
+        .build();
+    let connector = ().chain(TcpConnector::default()).chain(TlsConnector::new(relay));
+    Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
 fn expect(status: u16, allowed: &[u16]) -> Result<()> {

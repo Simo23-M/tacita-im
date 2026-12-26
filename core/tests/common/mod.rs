@@ -1,6 +1,12 @@
 use tacita_core::Result;
+use tacita_core::address::RelayAddress;
 use tacita_core::device::{ConversationId, Device, Identity};
 use tacita_core::store::{Store, Transaction};
+
+#[allow(dead_code, reason = "each test file uses some of these")]
+pub fn relay(host: &str) -> RelayAddress {
+    RelayAddress::new([1; 32], host).unwrap()
+}
 
 /// A [`Device`] with its own database. Each call is a separate transaction and
 /// reads everything back, so every test also checks that state is saved.

@@ -1,7 +1,10 @@
-//! A store-and-forward relay for opaque envelopes. See ADR 0008.
+//! A store-and-forward relay for opaque envelopes. See ADR 0008 and, for
+//! the encryption of connections, [`tls`].
 //!
 //! It keeps everything in memory, never opens a payload, and must never log IP
 //! addresses, queue ids or keys.
+
+pub mod tls;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -57,6 +60,8 @@ impl Store {
     }
 }
 
+/// The relay's behaviour. Serve it through a [`tls::TlsListener`]: requests carry
+/// queue ids and read keys.
 pub fn app() -> Router {
     Router::new()
         .route("/q/{queue}", get(fetch).put(create))

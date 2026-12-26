@@ -35,9 +35,10 @@ who choose a username or phone number.
 ## Addresses
 
 A queue address always includes its relay, for example
-`tacita://relay.example/q/<random>`. At launch there is one relay. Clients must
-still treat the host as data, so third-party relays can be opened later without
-a protocol change.
+`tacita://<relay key>@relay.example/q/<random>`. The client talks only to a server
+that has that key ([ADR 0011](adr/0011-relay-connections.md)). At launch there is one
+relay. Clients must still treat the address as data, so third-party relays can be
+opened later without a protocol change.
 
 ## IP addresses and forwarding
 

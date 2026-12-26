@@ -47,6 +47,7 @@ fn read_text(data: &[u8]) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::address::RelayAddress;
     use crate::mailbox::Mailbox;
 
     // `Content` has no `Debug`, so that a message cannot end up in a log.
@@ -58,7 +59,8 @@ mod tests {
     fn every_kind_survives_a_round_trip() {
         check(Content::Text(String::new()));
         check(Content::Text("ciao 🤫".into()));
-        let mailbox = Mailbox::new("relay.example").unwrap();
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let mailbox = Mailbox::new(&relay).unwrap();
         check(Content::ReplyAddress(mailbox.destination().unwrap()));
     }
 

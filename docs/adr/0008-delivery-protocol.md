@@ -4,7 +4,8 @@ Status: accepted for development; to be reviewed before phase 2
 
 ## Decision
 
-**Relay.** Plain HTTP requests on random 128-bit queue ids:
+**Relay.** HTTP requests on random 128-bit queue ids, inside TLS
+([ADR 0011](0011-relay-connections.md)):
 
 | Request | Who | Effect |
 |---|---|---|
@@ -32,13 +33,12 @@ own destination *inside* an encrypted message, so that the relay cannot read it.
 
 - An invite works once. Anyone who intercepts it can use it first, so people must
   compare identity codes after connecting.
-- An invite is about 800 characters. That fits in a QR code but not in one that is
+- An invite is about 860 characters. That fits in a QR code but not in one that is
   comfortable to scan; a more compact encoding is needed before the Android app.
 - The person who sent the invite learns who joined only from the code they compare.
 
 ## Before anyone else uses it
 
-- TLS. Today the network can see queue ids and read keys. Contents stay encrypted.
 - Storage on disk for the relay, expiry of queues and envelopes, and limits per client.
 - Forwarding between relays (ADR 0007). Until then the client refuses to contact
   any relay but its own.

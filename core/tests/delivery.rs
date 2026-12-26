@@ -1,3 +1,6 @@
+mod common;
+
+use common::relay;
 use tacita_core::delivery::{EnvelopeId, Inbox, Outbox};
 use tacita_core::mailbox::{Destination, Mailbox};
 use tacita_core::store::{Store, Transaction};
@@ -13,7 +16,7 @@ fn with_db(work: impl FnOnce(&Transaction)) {
 }
 
 fn mailbox() -> (Mailbox, Destination) {
-    let mailbox = Mailbox::new("relay.example").unwrap();
+    let mailbox = Mailbox::new(&relay("relay.example")).unwrap();
     let destination = mailbox.destination().unwrap();
     (mailbox, destination)
 }

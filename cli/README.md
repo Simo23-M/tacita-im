@@ -1,8 +1,8 @@
 # First message between two Linux computers
 
-> Development tools. Traffic is plain HTTP and nothing has been audited. Use them on
-> a network you trust. The client saves conversations in an encrypted database, but
-> the relay keeps envelopes in memory: restarting it loses those not yet collected.
+> Development tools: nothing has been audited. Connections and saved conversations
+> are encrypted, but the relay keeps envelopes in memory: restarting it loses those
+> not yet collected.
 
 Building needs a C compiler, `make` and Perl. On Debian and Ubuntu:
 
@@ -18,22 +18,19 @@ cargo test --workspace
 
 ## On computer A
 
-Find its address on the local network, such as `192.168.1.10`:
-
-```bash
-hostname -I
-```
-
 Start the relay and leave it running:
 
 ```bash
 cargo run -p tacita-relay -- --listen 0.0.0.0:8080
 ```
 
-In a second terminal, create an invite. Use A's network address, not `localhost`:
+It prints its address: a long key, `@`, and where it is. The key proves that nobody
+else is answering in its place. It is saved, so the address stays the same next time.
+
+In a second terminal, create an invite with that address:
 
 ```bash
-cargo run -p tacita-cli -- invite --relay 192.168.1.10:8080
+cargo run -p tacita-cli -- invite --relay ADDRESS
 ```
 
 The first time it asks you to choose a passphrase, which protects the messages on
@@ -41,11 +38,11 @@ that computer. It cannot be recovered.
 
 ## On computer B
 
-Copy the whole invite to B, then paste it when asked. The relay must be written
-exactly as on A:
+Copy the relay's address and the whole invite to B. Use the same address, and paste
+the invite when asked:
 
 ```bash
-cargo run -p tacita-cli -- join --relay 192.168.1.10:8080
+cargo run -p tacita-cli -- join --relay ADDRESS
 ```
 
 Both screens show two codes: *you* on one must match *them* on the other. Then write
@@ -64,19 +61,18 @@ The latest messages appear again, and anything not sent yet leaves now. Data is 
 or to try both sides on the same computer, choose a different folder:
 
 ```bash
-cargo run -p tacita-cli -- --data /tmp/tacita-b join --relay 192.168.1.10:8080
+cargo run -p tacita-cli -- --data /tmp/tacita-b join --relay ADDRESS
 ```
 
 ## If it does not work
 
-- **`cannot reach the relay` on B:** check from B with the command below. Any HTTP
-  answer, even 404, means that the network is fine. Otherwise A's firewall is
-  probably blocking port 8080.
-
-```bash
-curl -i http://192.168.1.10:8080/
-```
-
+- **`cannot reach the relay` on B:** check that the part after `@` is A's address on
+  your network: `hostname -I` on A shows it. If it is not, replace only that part, in
+  both commands. If it is, A's firewall is probably blocking port 8080.
+- **`does not have the key`:** something else is answering at that address, or the
+  relay lost its key file. Copy the address again from the relay's screen.
+- **`predates encrypted connections`:** the folder holds a conversation from an older
+  version. Start a new one with `--data`.
 - **`different relay`:** `--relay` is not written the same way on A and B.
 - **B is ready but A does not react:** the invite was already used. Create another,
   in a new folder on both computers.

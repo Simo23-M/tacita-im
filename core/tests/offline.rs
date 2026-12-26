@@ -2,9 +2,12 @@
 //! are never online together, their programs are closed after every step, and the
 //! network repeats envelopes.
 
+mod common;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use common::relay;
 use tacita_core::address::QueueId;
 use tacita_core::client::{Client, Event};
 use tacita_core::content::Content;
@@ -35,12 +38,12 @@ impl Phone {
         client.send(&conversation, text).unwrap();
     }
 
-    fn upload(&self, relay: &mut FakeRelay, confirmed: bool) {
+    fn upload(&self, server: &mut FakeRelay, confirmed: bool) {
         loop {
             let next = self.open().next_to_send().unwrap();
             let Some(envelope) = next else { return };
             let id = envelope.id;
-            let queue = relay.queues.entry(envelope.to.queue()).or_default();
+            let queue = server.queues.entry(envelope.to.queue()).or_default();
             queue.push(envelope);
             if !confirmed {
                 return;
@@ -49,11 +52,11 @@ impl Phone {
         }
     }
 
-    fn download(&self, relay: &mut FakeRelay) -> Vec<String> {
+    fn download(&self, server: &mut FakeRelay) -> Vec<String> {
         let mailbox = self.open().mailboxes().unwrap().remove(0);
         let queue = mailbox.address().queue();
         let mut texts = Vec::new();
-        for envelope in relay.queues.remove(&queue).unwrap_or_default() {
+        for envelope in server.queues.remove(&queue).unwrap_or_default() {
             let event = self.open().receive(queue, envelope.id, &envelope.payload);
             match event.unwrap() {
                 Some(Event::Message(_, Content::Text(text))) => texts.push(text),
@@ -84,29 +87,29 @@ fn two_phones_talk_without_being_online_together() {
         database: folder.path().join(name),
     };
     let (alice, bob) = (phone("alice"), phone("bob"));
-    let mut relay = FakeRelay::default();
+    let mut server = FakeRelay::default();
 
-    let invite = bob.open().invite(RELAY).unwrap();
+    let invite = bob.open().invite(&relay(RELAY)).unwrap();
     assert!(bob.open().invites().unwrap() == [invite.clone()]);
-    alice.open().accept(&invite, RELAY).unwrap();
+    alice.open().accept(&invite, &relay(RELAY)).unwrap();
 
     // Alice writes while offline. Uploads arrive, but some confirmations are
     // lost, so envelopes are sent again.
     alice.write("ciao");
     alice.write("ci sei?");
-    alice.upload(&mut relay, false);
-    alice.upload(&mut relay, false);
-    alice.upload(&mut relay, true);
+    alice.upload(&mut server, false);
+    alice.upload(&mut server, false);
+    alice.upload(&mut server, true);
     assert_eq!(alice.open().unsent(), Ok(0));
 
     // Bob comes online later and sees each message once, in order.
-    assert_eq!(bob.download(&mut relay), ["ciao", "ci sei?"]);
-    assert!(bob.download(&mut relay).is_empty());
+    assert_eq!(bob.download(&mut server), ["ciao", "ci sei?"]);
+    assert!(bob.download(&mut server).is_empty());
     assert!(bob.open().invites().unwrap().is_empty());
 
     bob.write("eccomi");
-    bob.upload(&mut relay, true);
-    assert_eq!(alice.download(&mut relay), ["eccomi"]);
+    bob.upload(&mut server, true);
+    assert_eq!(alice.download(&mut server), ["eccomi"]);
 
     let texts = [(true, "ciao"), (true, "ci sei?"), (false, "eccomi")];
     let expected = texts.map(|(outgoing, text)| (outgoing, text.to_owned()));

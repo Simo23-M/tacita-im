@@ -16,9 +16,10 @@ There are no dates. A phase ends when its exit criterion is met.
 
 - **Phase 0:** done except for the spike on iOS, which needs a Mac.
 - **Phase 1:** started. The [core](../core/README.md), a development relay and a
-  [command-line client](../cli/README.md) exchange messages and
-  keep them in an [encrypted database](adr/0010-local-storage.md). Next: the same
-  between two real computers, then TLS and the Android app.
+  [command-line client](../cli/README.md) exchange messages over
+  [TLS](adr/0011-relay-connections.md) and keep them in an
+  [encrypted database](adr/0010-local-storage.md). Next: the same
+  between two real computers, then the Android app.
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 

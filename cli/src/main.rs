@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tacita_cli::session::Session;
+use tacita_core::address::RelayAddress;
 use tacita_core::client::{Client, Event, Message};
 use tacita_core::content::Content;
 use tacita_core::delivery::EnvelopeId;
@@ -34,14 +35,15 @@ struct Args {
 enum Command {
     /// Print an invite and wait for someone to join.
     Invite {
-        /// Written the same way on both computers, such as 192.168.1.10:8080.
-        #[arg(long)]
-        relay: String,
+        /// The address that the relay prints when it starts.
+        #[arg(long, value_parser = parse_relay)]
+        relay: RelayAddress,
     },
     /// Join the conversation offered by an invite.
     Join {
-        #[arg(long)]
-        relay: String,
+        /// The same relay as the invite.
+        #[arg(long, value_parser = parse_relay)]
+        relay: RelayAddress,
         /// The invite. If missing, it is read from the first line of input.
         invite: Option<String>,
     },
@@ -134,6 +136,11 @@ fn main() -> Result<()> {
         println!("* Not sent yet: {unsent}. They will leave when you reopen the conversation.");
     }
     Ok(())
+}
+
+fn parse_relay(text: &str) -> Result<RelayAddress, &'static str> {
+    text.parse()
+        .map_err(|_| "copy the whole address printed by the relay: <key>@<host>:<port>")
 }
 
 fn default_folder() -> Result<PathBuf> {

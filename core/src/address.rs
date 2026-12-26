@@ -1,7 +1,7 @@
 //! Where to deliver a message.
 //!
-//! An address looks like `tacita://relay.example/q/<32 hex digits>`. The relay is
-//! always part of it, so that third-party relays can be added later (ADR 0004).
+//! An address looks like `tacita://<relay key>@relay.example/q/<queue id>`, with key
+//! and id in hexadecimal. The relay is always part of it, so that third-party relays can be added later (ADR 0004).
 
 use std::fmt;
 use std::str::FromStr;
@@ -16,8 +16,8 @@ const QUEUE_PATH: &str = "/q/";
 const MAX_HOST_LEN: usize = 253;
 const MAX_LABEL_LEN: usize = 63;
 
-/// A random 128-bit queue name. It must be impossible to guess and must not be derived
-/// from anything about its owner.
+/// A random 128-bit queue name. It must be impossible to guess and must not be
+/// derived from anything about its owner.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct QueueId([u8; 16]);
 
@@ -42,27 +42,70 @@ impl fmt::Debug for QueueId {
     }
 }
 
+/// Where a relay is, and the key it must prove to have (ADR 0011).
+///
+/// As text: `<64 hex digits>@<host>`. The host is a lowercase name or an IPv4
+/// address, with an optional port, such as `relay.example` or `localhost:8080`.
+/// Anything else is [`Error::InvalidAddress`].
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct RelayAddress {
+    key: [u8; 32],
+    host: String,
+}
+
+impl RelayAddress {
+    pub fn new(key: [u8; 32], host: &str) -> Result<Self> {
+        if !is_valid_relay(host) {
+            return Err(Error::InvalidAddress);
+        }
+        Ok(Self {
+            key,
+            host: host.to_owned(),
+        })
+    }
+
+    /// The relay's Ed25519 public key.
+    pub fn key(&self) -> &[u8; 32] {
+        &self.key
+    }
+
+    /// Includes the port, if there is one.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+impl fmt::Display for RelayAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        hex::write(f, &self.key)?;
+        write!(f, "@{}", self.host)
+    }
+}
+
+impl FromStr for RelayAddress {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let (key, host) = text.split_once('@').ok_or(Error::InvalidAddress)?;
+        let key = hex::read(key)
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or(Error::InvalidAddress)?;
+        Self::new(key, host)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct QueueAddress {
-    relay: String,
+    relay: RelayAddress,
     queue: QueueId,
 }
 
 impl QueueAddress {
-    /// `relay` is a lowercase host name or IPv4 address with an optional port,
-    /// such as `relay.example` or `localhost:8080`. Anything else is
-    /// [`Error::InvalidAddress`].
-    pub fn new(relay: &str, queue: QueueId) -> Result<Self> {
-        if !is_valid_relay(relay) {
-            return Err(Error::InvalidAddress);
-        }
-        Ok(Self {
-            relay: relay.to_owned(),
-            queue,
-        })
+    pub fn new(relay: RelayAddress, queue: QueueId) -> Self {
+        Self { relay, queue }
     }
 
-    pub fn relay(&self) -> &str {
+    pub fn relay(&self) -> &RelayAddress {
         &self.relay
     }
 
@@ -92,7 +135,7 @@ impl FromStr for QueueAddress {
         let queue = hex::read(queue)
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or(Error::InvalidAddress)?;
-        Self::new(relay, QueueId(queue))
+        Ok(Self::new(relay.parse()?, QueueId(queue)))
     }
 }
 

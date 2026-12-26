@@ -1,7 +1,7 @@
 //! One conversation: connects the core to the relay.
 
 use anyhow::{Context, Result, bail, ensure};
-use tacita_core::address::QueueId;
+use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::{Client, Event, Message};
 use tacita_core::delivery::EnvelopeId;
 use tacita_core::device::{ConversationId, Identity};
@@ -39,14 +39,14 @@ impl Session {
     }
 
     /// Waits for someone to use the invite, see [`Session::pending_invite`].
-    pub fn invite(mut client: Client, relay: &str) -> Result<Self> {
+    pub fn invite(mut client: Client, relay: &RelayAddress) -> Result<Self> {
         ensure_ready(&mut client, relay)?;
-        client.invite(relay).context(ADDRESS_HELP)?;
+        client.invite(relay)?;
         Self::open(client)
     }
 
     /// Starts the conversation that an invite offers.
-    pub fn join(mut client: Client, relay: &str, invite: &Invite) -> Result<Self> {
+    pub fn join(mut client: Client, relay: &RelayAddress, invite: &Invite) -> Result<Self> {
         ensure_ready(&mut client, relay)?;
         client.accept(invite, relay)?;
         Self::open(client)
@@ -114,15 +114,11 @@ impl Session {
     }
 }
 
-const ADDRESS_HELP: &str = "write the relay as host:port, in lowercase";
-
 /// Checks what could go wrong before anything is saved.
-fn ensure_ready(client: &mut Client, relay: &str) -> Result<()> {
+fn ensure_ready(client: &mut Client, relay: &RelayAddress) -> Result<()> {
     ensure!(
         client.mailboxes()?.is_empty(),
         "there is already a conversation here: use `open`, or another folder with --data"
     );
-    Relay::new(relay)
-        .check()
-        .with_context(|| format!("cannot reach the relay: {ADDRESS_HELP}"))
+    Relay::new(relay).check().context("cannot reach the relay")
 }
