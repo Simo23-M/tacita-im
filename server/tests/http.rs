@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use tacita_relay::files::Files;
 use tacita_relay::limits::{Budget, Clients, Limits};
 use tacita_relay::store::Store;
 use ureq::Agent;
@@ -21,7 +22,8 @@ fn start_with(limits: Limits) -> (Agent, String) {
     std::thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            let app = tacita_relay::app(Store::in_memory(), Clients::new(limits));
+            let app =
+                tacita_relay::app(Store::in_memory(), Files::in_memory(), Clients::new(limits));
             tacita_relay::serve(listener, app).await.unwrap();
         });
     });
@@ -281,4 +283,48 @@ fn only_what_is_really_stored_counts() {
     assert_eq!(confirm(&agent, &base, KEY, 1), 204);
     assert_eq!(deliver(&agent, &base, 2, &[0; 1000]), 429);
     assert_eq!(fetch(&agent, &base, KEY, 0).0, 204);
+}
+
+#[test]
+fn parts_of_files_are_kept_apart_until_erased() {
+    let (agent, base) = start_with(Limits {
+        files: Budget {
+            amount: 700_000,
+            refill: Duration::from_secs(24 * 60 * 60),
+        },
+        ..Limits::default()
+    });
+    let url = |part: &str| format!("{base}/f/{part}");
+    let add = |part, payload: &[u8]| {
+        let request = agent.put(url(part)).header("Authorization", KEY);
+        request.send(payload).unwrap().status().as_u16()
+    };
+    let read = |part| {
+        let mut response = agent.get(url(part)).call().unwrap();
+        let body = response.body_mut().read_to_vec().unwrap();
+        (response.status().as_u16(), body)
+    };
+    let erase = |key| {
+        let request = agent.delete(url(QUEUE)).header("Authorization", key);
+        request.call().unwrap().status().as_u16()
+    };
+    // Far more than an envelope can be.
+    let part = vec![7; tacita_relay::MAX_PART];
+    assert_eq!(read(QUEUE).0, 404);
+    assert_eq!(add(QUEUE, &part), 201);
+    assert_eq!(add(QUEUE, &part), 200);
+    assert_eq!(read(QUEUE), (200, part.clone()));
+    let other = "ffffffffffffffffffffffffffffffff";
+    assert_eq!(add(other, &part), 429);
+    assert_eq!(add(other, &vec![7; part.len() + 1]), 413);
+    assert_eq!(add("none", &part), 400);
+    assert_eq!(agent.put(url(other)).send(b"x").unwrap().status(), 401);
+    assert_eq!(erase(OTHER_KEY), 404);
+    assert_eq!(erase(KEY), 204);
+    assert_eq!(read(QUEUE).0, 404);
+
+    // Envelopes have the same limits as before.
+    create(&agent, &base, KEY);
+    assert_eq!(deliver(&agent, &base, 1, &part), 413);
+    assert_eq!(deliver(&agent, &base, 1, b"one"), 202);
 }

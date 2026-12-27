@@ -1,9 +1,11 @@
 //! A store-and-forward relay for opaque envelopes. See ADR 0008, ADR 0012 and, for
 //! the encryption of connections, [`tls`]. It also keeps slots that can be written
-//! only once, which let the members of a group agree on an order: see ADR 0022.
+//! only once, which let the members of a group agree on an order (ADR 0022), and parts
+//! of files (ADR 0024).
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
 
+pub mod files;
 pub mod limits;
 pub mod store;
 pub mod tls;
@@ -28,10 +30,13 @@ use axum::serve::{IncomingStream, Listener};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
+use files::Files;
 use limits::Clients;
 use store::{Error, Id, Store, today};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
+/// Half a MiB, and what encryption adds.
+pub const MAX_PART: usize = 512 * 1024 + 64;
 /// Long, so that a phone can sleep between two requests. Connections that stay silent
 /// for longer are often cut by routers and mobile networks.
 const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -39,31 +44,46 @@ const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
 #[derive(Clone)]
 struct Relay {
     store: Arc<Mutex<Store>>,
+    files: Arc<Mutex<Files>>,
     waiting: Waiting,
     clients: Clients,
 }
 
 impl Relay {
-    /// Runs `work` where waiting for the disk does not hold up other requests.
     async fn store<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, StatusCode> {
-        let store = self.store.clone();
-        let task = tokio::task::spawn_blocking(move || work(&mut lock(&store)));
-        let result = task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        result.map_err(|error| match error {
-            Error::NotFound => StatusCode::NOT_FOUND,
-            Error::Taken => StatusCode::CONFLICT,
-            Error::NotAllowed => StatusCode::TOO_MANY_REQUESTS,
-            Error::Full => StatusCode::INSUFFICIENT_STORAGE,
-            Error::Database(error) => {
-                // Only the kind of failure: no ids, keys or addresses.
-                eprintln!("database error: {:?}", error.sqlite_error());
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        })
+        run(&self.store, work).await
     }
+
+    async fn files<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Files) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, StatusCode> {
+        run(&self.files, work).await
+    }
+}
+
+/// Runs `work` where waiting for the disk does not hold up other requests.
+async fn run<D: Send + 'static, T: Send + 'static>(
+    database: &Arc<Mutex<D>>,
+    work: impl FnOnce(&mut D) -> Result<T, Error> + Send + 'static,
+) -> Result<T, StatusCode> {
+    let database = database.clone();
+    let task = tokio::task::spawn_blocking(move || work(&mut lock(&database)));
+    let result = task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    result.map_err(|error| match error {
+        Error::NotFound => StatusCode::NOT_FOUND,
+        Error::Taken => StatusCode::CONFLICT,
+        Error::NotAllowed => StatusCode::TOO_MANY_REQUESTS,
+        Error::Full => StatusCode::INSUFFICIENT_STORAGE,
+        Error::Database(error) => {
+            // Only the kind of failure: no ids, keys or addresses.
+            eprintln!("database error: {:?}", error.sqlite_error());
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })
 }
 
 /// The queues whose owners are waiting for an envelope right now.
@@ -138,16 +158,19 @@ where
 }
 
 /// The relay's behaviour. Works only through [`serve`], which tells it who is asking.
-pub fn app(store: Store, clients: Clients) -> Router {
+pub fn app(store: Store, files: Files, clients: Clients) -> Router {
+    let part = get(read_part).put(add_part).delete(erase_part);
     Router::new()
         .route("/q/{queue}", get(fetch).put(create).delete(remove))
         .route("/q/{queue}/{envelope}", post(deliver))
         .route("/q/{queue}/{envelope}", delete(confirm))
         .route("/s/{slot}", get(read_slot).put(claim))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
+        .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
         .layer(middleware::from_fn_with_state(clients.clone(), limit))
         .with_state(Relay {
             store: Arc::new(Mutex::new(store)),
+            files: Arc::new(Mutex::new(files)),
             waiting: Waiting::default(),
             clients,
         })
@@ -288,6 +311,42 @@ async fn read_slot(
     let slot = parse_id(&slot)?;
     let held = relay.store(move |store| store.slot(&slot, today())).await?;
     held.ok_or(StatusCode::NOT_FOUND)
+}
+
+/// Stores a part of a file. The key allows erasing it. Repeating the call is harmless.
+async fn add_part(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(part): Path<String>,
+    headers: HeaderMap,
+    payload: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    let (part, key) = (parse_id(&part)?, read_key(&headers)?);
+    let (clients, size) = (relay.clients.clone(), payload.len());
+    let allowed = move || clients.may_store_file(client.ip(), size);
+    let work = move |files: &mut Files| files.add(&part, &key, &payload, today(), allowed);
+    Ok(match relay.files(work).await? {
+        true => StatusCode::CREATED,
+        false => StatusCode::OK,
+    })
+}
+
+async fn read_part(
+    State(relay): State<Relay>,
+    Path(part): Path<String>,
+) -> Result<Vec<u8>, StatusCode> {
+    let part = parse_id(&part)?;
+    relay.files(move |files| files.read(&part, today())).await
+}
+
+async fn erase_part(
+    State(relay): State<Relay>,
+    Path(part): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    let (part, key) = (parse_id(&part)?, read_key(&headers)?);
+    relay.files(move |files| files.erase(&part, &key)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn read_key(headers: &HeaderMap) -> Result<Id, StatusCode> {

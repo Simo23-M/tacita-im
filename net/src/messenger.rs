@@ -1,6 +1,6 @@
 //! Keeps the device's chats in step with the relay, in the background.
 //!
-//! One thread sends and one per chat receives. They share the [`Client`], which
+//! One thread sends messages, two move files, and one per chat receives. They share the [`Client`], which
 //! saves every step, so stopping at any moment loses nothing.
 
 use std::collections::{HashMap, HashSet};
@@ -10,12 +10,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::files::{Direction, Outcome, Work};
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
+use tacita_core::content::Content;
 use tacita_core::device::ConversationId;
 use tacita_core::domain::Domain;
 use tacita_core::invite::Invite;
 use tacita_core::mailbox::Mailbox;
+use tacita_core::media::About;
 
 use crate::dns;
 use crate::relay::{self, Connection};
@@ -71,6 +74,8 @@ struct Shared {
     alarm: Alarm,
     receivers: Mutex<Receivers>,
     resolvers: Vec<SocketAddr>,
+    /// The relays known to take files.
+    take_files: Mutex<HashSet<RelayAddress>>,
 }
 
 /// The threads that receive, one per queue.
@@ -106,11 +111,16 @@ impl Messenger {
             alarm: Alarm::default(),
             receivers: Mutex::default(),
             resolvers,
+            take_files: Mutex::default(),
         }));
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_sending());
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_proving());
+        for direction in [Direction::Up, Direction::Down] {
+            let shared = messenger.0.clone();
+            thread::spawn(move || shared.keep_moving(direction));
+        }
         for mailbox in mailboxes {
             messenger.receive_on(mailbox);
         }
@@ -218,6 +228,27 @@ impl Messenger {
         Ok(())
     }
 
+    /// Saves a file, which leaves as soon as the relay can be reached, followed by the
+    /// message that tells of it. See [`Client::send_file`].
+    pub fn send_file(
+        &self,
+        conversation: &ConversationId,
+        about: About,
+        data: &[u8],
+    ) -> Result<()> {
+        self.0.check_files(conversation)?;
+        self.with_client(|client| client.send_file(conversation, about, data))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::fetch_file`].
+    pub fn fetch_file(&self, message: i64) -> Result<()> {
+        self.with_client(|client| client.fetch_file(message))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Deletes a chat, or an invite, from this device at once. The relay and the other
     /// side learn it as soon as the relay can be reached.
     pub fn delete_chat(&self, queue: QueueId) -> Result<()> {
@@ -316,6 +347,102 @@ impl Shared {
                     retry.wait(&self.alarm, rings);
                 }
             }
+        }
+    }
+
+    /// Moves files one part at a time.
+    fn keep_moving(&self, direction: Direction) {
+        let mut retry = Retry::default();
+        loop {
+            let rings = self.alarm.rings();
+            match self.move_files(direction) {
+                Ok(()) => {
+                    retry = Retry::default();
+                    self.alarm.wait(rings, None);
+                }
+                Err(Error::Closed) => return,
+                Err(error) => {
+                    self.report(error);
+                    retry.wait(&self.alarm, rings);
+                }
+            }
+        }
+    }
+
+    fn move_files(&self, direction: Direction) -> Result<()> {
+        let mut refused = Vec::new();
+        let mut problem = None;
+        // One for each file, so that the relay does not learn that two are related.
+        let mut connection: Option<(i64, Connection)> = None;
+        while let Some(transfer) =
+            self.with_client(|client| client.next_transfer(direction, &refused))?
+        {
+            let (_, relay) = match connection.take() {
+                Some(open) if open.0 == transfer.message => connection.insert(open),
+                _ => connection.insert((transfer.message, Connection::new(&transfer.relay))),
+            };
+            let result = match &transfer.work {
+                Work::Send(payload, key) => {
+                    let sent = relay.send_part(transfer.part, *key, payload);
+                    sent.map(|()| Outcome::Done)
+                }
+                Work::Fetch => relay.fetch_part(transfer.part).map(|part| match part {
+                    Some(part) => Outcome::Fetched(part),
+                    None => Outcome::Missing,
+                }),
+                Work::Erase(key) => {
+                    let erased = relay.erase_part(transfer.part, *key);
+                    erased.map(|()| Outcome::Done)
+                }
+            };
+            match result {
+                Ok(outcome) => {
+                    let event =
+                        self.with_client(|client| client.transferred(&transfer, outcome))?;
+                    self.now_online();
+                    if let Some(event) = event {
+                        if direction == Direction::Up {
+                            // Perhaps the message can leave now.
+                            self.alarm.ring();
+                        }
+                        (self.on_update)(Update::Received(event));
+                    }
+                }
+                Err(error) if error.is_refusal() => {
+                    refused.push(transfer.message);
+                    problem = Some(error);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        problem.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    /// Fails if the relay of a chat is too old for files. If it cannot be reached there is
+    /// no way to know, and the file waits like any message.
+    fn check_files(&self, conversation: &ConversationId) -> Result<()> {
+        let mailbox = self.with_client(|client| {
+            let mut chats = client.chats()?.into_iter();
+            let chat = chats.find(|chat| chat.conversation.as_ref() == Some(conversation));
+            let queue = chat.ok_or(tacita_core::Error::UnknownConversation)?.queue;
+            let mut mailboxes = client.mailboxes()?.into_iter();
+            // Missing if the chat is blocked: the core then refuses the file.
+            Ok(mailboxes.find(|mailbox| mailbox.address().queue() == queue))
+        })?;
+        let Some(mailbox) = mailbox else {
+            return Ok(());
+        };
+        let relay = mailbox.address().relay();
+        if lock(&self.take_files).contains(relay) || !*lock(&self.online) {
+            return Ok(());
+        }
+        match Connection::new(relay).check_files() {
+            Ok(()) => {
+                lock(&self.take_files).insert(relay.clone());
+                Ok(())
+            }
+            Err(relay::Error::TooOld) => Err(relay::Error::TooOld.into()),
+            Err(_) => Ok(()),
         }
     }
 
@@ -476,8 +603,12 @@ impl Shared {
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
         if let Some(event) = event {
-            if matches!(event, Event::Connected(_) | Event::Group(_)) {
-                // Perhaps a name was waiting to be sent, or a change to be made.
+            if matches!(
+                event,
+                Event::Connected(_) | Event::Group(_) | Event::Message(_, Content::Media(_))
+            ) {
+                // Perhaps a name was waiting to be sent, a change to be made or a file to
+                // be fetched.
                 self.alarm.ring();
             }
             (self.on_update)(Update::Received(event));

@@ -5,6 +5,7 @@ use std::time::Duration;
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::mailbox::ReadKey;
+use tacita_core::media::{EraseKey, PartId};
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector as _, TcpConnector};
@@ -13,8 +14,12 @@ use ureq::{Agent, Body};
 use crate::tls::{TlsConnector, WRONG_KEY};
 
 const MAX_PAYLOAD: u64 = 64 * 1024;
+/// The same as the relay accepts.
+const MAX_PART: u64 = 512 * 1024 + 64;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// For a part of a file, on a slow network.
+const PART_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 /// How long a fetch may last beyond the time it was asked to wait.
 const FETCH_MARGIN: Duration = Duration::from_secs(10);
 
@@ -25,8 +30,8 @@ pub enum Error {
     /// Something else is answering in the relay's place.
     #[error("{WRONG_KEY}")]
     WrongKey,
-    /// From before groups existed (ADR 0022).
-    #[error("the relay must be updated before it can be used for groups")]
+    /// From before groups (ADR 0022), or files (ADR 0024), existed.
+    #[error("the relay must be updated before it can be used for this")]
     TooOld,
     #[error("the relay does not know the queue")]
     NoQueue,
@@ -42,7 +47,10 @@ pub enum Error {
 impl Error {
     /// Whether the relay is there and said no.
     pub fn is_refusal(&self) -> bool {
-        matches!(self, Self::NoQueue | Self::TooMuch | Self::Refused(_))
+        matches!(
+            self,
+            Self::NoQueue | Self::TooMuch | Self::TooOld | Self::Refused(_)
+        )
     }
 }
 
@@ -116,7 +124,7 @@ impl Connection {
             .filter(|text| text.len() == 32)
             .and_then(|text| u128::from_str_radix(text, 16).ok())
             .ok_or(Error::Malformed)?;
-        let payload = read_body(response)?;
+        let payload = read_body(response, MAX_PAYLOAD)?;
         Ok(Some((EnvelopeId::from_bytes(id.to_be_bytes()), payload)))
     }
 
@@ -136,8 +144,17 @@ impl Connection {
 
     /// Fails if the relay does not answer, or has no slots.
     pub fn check_slots(&self) -> Result<(), Error> {
-        // Relays that have them refuse such an id. For the others nothing is there.
-        let url = format!("https://{}/s/none", self.host);
+        self.check_for("s")
+    }
+
+    /// Fails if the relay does not answer, or does not take files.
+    pub fn check_files(&self) -> Result<(), Error> {
+        self.check_for("f")
+    }
+
+    fn check_for(&self, what: &str) -> Result<(), Error> {
+        // Relays that have it refuse such an id. For the others nothing is there.
+        let url = format!("https://{}/{what}/none", self.host);
         match self.agent.get(url).call()?.status().as_u16() {
             404 => Err(Error::TooOld),
             _ => Ok(()),
@@ -149,7 +166,7 @@ impl Connection {
     pub fn claim_slot(&self, slot: QueueId, payload: &[u8]) -> Result<Vec<u8>, Error> {
         let response = self.agent.put(self.slot_url(slot)).send(payload)?;
         match response.status().as_u16() {
-            409 => read_body(response),
+            409 => read_body(response, MAX_PAYLOAD),
             status => expect(status, &[200, 201]).map(|()| payload.to_vec()),
         }
     }
@@ -161,9 +178,45 @@ impl Connection {
             404 => Ok(None),
             status => {
                 expect(status, &[200])?;
-                read_body(response).map(Some)
+                read_body(response, MAX_PAYLOAD).map(Some)
             }
         }
+    }
+
+    /// Leaves a part of a file on the relay. `key` allows erasing it.
+    pub fn send_part(&self, part: PartId, key: EraseKey, payload: &[u8]) -> Result<(), Error> {
+        let request = self.agent.put(self.part_url(part));
+        let request = request.header("Authorization", erase_with(key));
+        let request = request.config().timeout_global(Some(PART_TIMEOUT)).build();
+        match request.send(payload)?.status().as_u16() {
+            404 => Err(Error::TooOld),
+            status => expect(status, &[200, 201]),
+        }
+    }
+
+    /// A part of a file, or `None` if the relay does not have it.
+    pub fn fetch_part(&self, part: PartId) -> Result<Option<Vec<u8>>, Error> {
+        let request = self.agent.get(self.part_url(part));
+        let request = request.config().timeout_global(Some(PART_TIMEOUT)).build();
+        let response = request.call()?;
+        match response.status().as_u16() {
+            404 => Ok(None),
+            status => {
+                expect(status, &[200])?;
+                read_body(response, MAX_PART).map(Some)
+            }
+        }
+    }
+
+    /// Also succeeds if there is no such part.
+    pub fn erase_part(&self, part: PartId, key: EraseKey) -> Result<(), Error> {
+        let request = self.agent.delete(self.part_url(part));
+        let response = request.header("Authorization", erase_with(key)).call()?;
+        expect(response.status().as_u16(), &[204, 404])
+    }
+
+    fn part_url(&self, part: PartId) -> String {
+        format!("https://{}/f/{}", self.host, hex(part.to_bytes()))
     }
 
     fn slot_url(&self, slot: QueueId) -> String {
@@ -194,8 +247,8 @@ fn agent(relay: &RelayAddress) -> Agent {
     Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
-fn read_body(mut response: Response<Body>) -> Result<Vec<u8>, Error> {
-    let body = response.body_mut().with_config().limit(MAX_PAYLOAD);
+fn read_body(mut response: Response<Body>, limit: u64) -> Result<Vec<u8>, Error> {
+    let body = response.body_mut().with_config().limit(limit);
     Ok(body.read_to_vec()?)
 }
 
@@ -208,10 +261,28 @@ fn expect(status: u16, allowed: &[u16]) -> Result<(), Error> {
     }
 }
 
+fn erase_with(key: EraseKey) -> String {
+    format!("Bearer {}", hex(key.to_bytes()))
+}
+
 fn bearer(key: ReadKey) -> String {
     format!("Bearer {}", hex(key.to_bytes()))
 }
 
 fn hex(bytes: [u8; 16]) -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Otherwise one chat would hold up all the others.
+    #[test]
+    fn a_relay_that_answers_no_is_not_out_of_reach() {
+        for error in [Error::TooMuch, Error::NoQueue, Error::TooOld] {
+            assert!(error.is_refusal());
+        }
+        assert!(!Error::WrongKey.is_refusal());
+    }
 }

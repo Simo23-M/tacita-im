@@ -39,6 +39,8 @@ pub struct Limits {
     pub queues: Budget,
     /// Bytes of envelopes stored. Those collected in the meantime count too.
     pub bytes: Budget,
+    /// Bytes of files stored, which have a room of their own.
+    pub files: Budget,
     /// Open at the same time. The app uses one or two for each chat.
     pub connections: u32,
 }
@@ -53,6 +55,7 @@ impl Default for Limits {
             queues: budget(500, DAY),
             // Envelopes last 30 days: one client can hold a quarter of the database.
             bytes: budget(32 * 1024 * 1024, DAY),
+            files: budget(1024 * 1024 * 1024, DAY),
             connections: 512,
         }
     }
@@ -69,6 +72,7 @@ impl Limits {
             requests: more(self.requests),
             queues: more(self.queues),
             bytes: more(self.bytes),
+            files: more(self.files),
             connections: self.connections.saturating_mul(people),
         }
     }
@@ -123,6 +127,7 @@ struct Client {
     requests: Used,
     queues: Used,
     bytes: Used,
+    files: Used,
     connections: u32,
 }
 
@@ -136,6 +141,7 @@ impl Client {
             requests: nothing,
             queues: nothing,
             bytes: nothing,
+            files: nothing,
             connections: 0,
         }
     }
@@ -146,6 +152,7 @@ impl Client {
             && self.requests.now(&limits.requests, now) == 0.0
             && self.queues.now(&limits.queues, now) == 0.0
             && self.bytes.now(&limits.bytes, now) == 0.0
+            && self.files.now(&limits.files, now) == 0.0
     }
 }
 
@@ -218,6 +225,18 @@ impl Clients {
         })
     }
 
+    pub(crate) fn may_store_file(&self, address: IpAddr, payload: usize) -> bool {
+        self.may_store_file_at(address, payload, Instant::now())
+    }
+
+    fn may_store_file_at(&self, address: IpAddr, payload: usize, now: Instant) -> bool {
+        let budget = &self.0.limits.files;
+        let size = (payload + ENVELOPE_OVERHEAD) as f64;
+        self.with(address.into(), now, |client, now| {
+            client.files.take(budget, size, now)
+        })
+    }
+
     fn with<T>(
         &self,
         address: Address,
@@ -272,6 +291,10 @@ mod tests {
             amount: 10_000,
             refill: DAY,
         },
+        files: Budget {
+            amount: 20_000,
+            refill: DAY,
+        },
         connections: 2,
     };
 
@@ -320,6 +343,18 @@ mod tests {
     }
 
     #[test]
+    fn files_do_not_use_up_what_is_for_messages() {
+        let clients = Clients::new(LIMITS);
+        let (me, now) = (ip("192.0.2.1"), Instant::now());
+        assert!(clients.may_store_file_at(me, 19_000, now));
+        assert!(!clients.may_store_file_at(me, 1_000, now));
+        assert!(clients.may_store_at(me, 9_000, now));
+        // And they are remembered as long as they count.
+        clients.may_store_file_at(ip("192.0.2.9"), 0, now + DAY / 2);
+        assert!(!clients.may_store_file_at(me, 19_000, now + DAY / 2));
+    }
+
+    #[test]
     fn connections_count_only_while_open() {
         let clients = Clients::new(LIMITS);
         let connect = || clients.connect(ip("192.0.2.1"));
@@ -356,6 +391,7 @@ mod tests {
         let limits = LIMITS.shared_by(3);
         assert_eq!(limits.requests.amount, 30);
         assert_eq!(limits.bytes.amount, 30_000);
+        assert_eq!(limits.files.amount, 60_000);
         assert_eq!((limits.queues.amount, limits.connections), (3, 6));
         assert_eq!(
             Limits::default().shared_by(u32::MAX).queues.amount,

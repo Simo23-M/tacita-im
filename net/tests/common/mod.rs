@@ -10,6 +10,7 @@ use tacita_core::client::{Chat, Client, Event};
 use tacita_core::content::Content;
 use tacita_core::store::Secret;
 use tacita_net::messenger::{Messenger, Update};
+use tacita_relay::files::Files;
 use tacita_relay::limits::{Clients, Limits};
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
@@ -30,17 +31,41 @@ pub fn start_limited_relay(
     store: Store,
     limits: Limits,
 ) -> (Runtime, RelayAddress) {
+    let clients = Clients::new(limits);
+    let app = tacita_relay::app(store, Files::in_memory(), clients.clone());
+    serve(host, key, clients, app)
+}
+
+/// A relay that answers 404 where the path starts with `missing`, as those from before
+/// it existed.
+pub fn start_old_relay(missing: &'static str) -> (Runtime, RelayAddress) {
+    let clients = Clients::new(Limits::default());
+    let app = tacita_relay::app(Store::in_memory(), Files::in_memory(), clients.clone());
+    let app = app.layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            if request.uri().path().starts_with(missing) {
+                return Err(axum::http::StatusCode::NOT_FOUND);
+            }
+            Ok(next.run(request).await)
+        },
+    ));
+    let key = RelayKey::generate().unwrap();
+    serve("127.0.0.1:0", &key, clients, app)
+}
+
+fn serve(
+    host: &str,
+    key: &RelayKey,
+    clients: Clients,
+    app: axum::Router,
+) -> (Runtime, RelayAddress) {
     let runtime = Runtime::new().unwrap();
     let tcp = runtime
         .block_on(tokio::net::TcpListener::bind(host))
         .unwrap();
     let host = tcp.local_addr().unwrap().to_string();
-    let clients = Clients::new(limits);
-    let listener = TlsListener::new(tcp, key, clients.clone()).unwrap();
-    runtime.spawn(tacita_relay::serve(
-        listener,
-        tacita_relay::app(store, clients),
-    ));
+    let listener = TlsListener::new(tcp, key, clients).unwrap();
+    runtime.spawn(tacita_relay::serve(listener, app));
     (runtime, RelayAddress::new(key.public(), &host).unwrap())
 }
 

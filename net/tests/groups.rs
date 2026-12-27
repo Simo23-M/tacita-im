@@ -144,16 +144,7 @@ fn a_member_who_was_away_catches_up() {
 
 #[test]
 fn a_relay_without_slots_is_recognised() {
-    let key = RelayKey::generate().unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let tcp = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
-    let tcp = tcp.unwrap();
-    let host = tcp.local_addr().unwrap().to_string();
-    let clients = tacita_relay::limits::Clients::new(tacita_relay::limits::Limits::default());
-    let listener = tacita_relay::tls::TlsListener::new(tcp, &key, clients).unwrap();
-    runtime.spawn(tacita_relay::serve(listener, axum::Router::new()));
-
-    let relay = tacita_core::address::RelayAddress::new(key.public(), &host).unwrap();
+    let (_runtime, relay) = common::start_old_relay("/s/");
     let user = User::new();
     let error = user.messenger.create_group(&relay, "Gita", "Alice");
     assert!(matches!(error, Err(Error::Relay(relay::Error::TooOld))));

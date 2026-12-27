@@ -20,7 +20,7 @@ pub const ENVELOPE_DAYS: u32 = 30;
 /// A queue whose owner never returns is deleted after this many days.
 pub const QUEUE_DAYS: u32 = 90;
 /// Size limit of the whole database.
-const MAX_BYTES: i64 = 4 * 1024 * 1024 * 1024;
+const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Each entry upgrades the database by one version. Only ever add to the end.
 const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("schema_2.sql")];
@@ -47,7 +47,7 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-type Result<T> = std::result::Result<T, Error>;
+pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 pub struct Store {
     connection: Connection,
@@ -58,12 +58,7 @@ pub struct Store {
 impl Store {
     /// Opens the database, creating it if missing. Only one relay can use it.
     pub fn open(path: &Path) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(false);
-        // SQLite gives its other files the same permissions.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(path)?;
+        create_file(path)?;
         Self::prepare(Connection::open(path)?)
     }
 
@@ -73,33 +68,9 @@ impl Store {
         Self::prepare(connection).expect("the schema is valid")
     }
 
-    fn prepare(
-        mut connection: Connection,
-    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
-        connection.busy_timeout(Duration::ZERO)?;
-        connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
-        connection.pragma_update(None, "journal_mode", "WAL")?;
-        // Wait for the disk at every commit.
-        connection.pragma_update(None, "synchronous", "FULL")?;
-        // Overwrite deleted envelopes instead of only unlisting them.
-        connection.pragma_update(None, "secure_delete", "ON")?;
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        let page: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
-        connection.pragma_update(None, "max_page_count", MAX_BYTES / page)?;
-
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        let version = "user_version";
-        let current: u32 = transaction.pragma_query_value(None, version, |row| row.get(0))?;
-        let missing = MIGRATIONS
-            .get(current as usize..)
-            .ok_or("the database was written by a newer version")?;
-        for migration in missing {
-            transaction.execute_batch(migration)?;
-        }
-        transaction.pragma_update(None, version, MIGRATIONS.len() as u32)?;
-        transaction.commit()?;
+    fn prepare(connection: Connection) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            connection,
+            connection: prepare(connection, MIGRATIONS, MAX_BYTES)?,
             cleaned: None,
         })
     }
@@ -279,6 +250,48 @@ impl Store {
     }
 }
 
+/// Creates an empty database that only this user can read.
+pub(crate) fn create_file(path: &Path) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    // SQLite gives its other files the same permissions.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).map(drop)
+}
+
+/// Takes the database for this program alone, and brings it to the last version.
+pub(crate) fn prepare(
+    mut connection: Connection,
+    migrations: &[&str],
+    max_bytes: u64,
+) -> std::result::Result<Connection, Box<dyn std::error::Error>> {
+    connection.busy_timeout(Duration::ZERO)?;
+    connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    // Wait for the disk at every commit.
+    connection.pragma_update(None, "synchronous", "FULL")?;
+    // Overwrite what is deleted instead of only unlisting it.
+    connection.pragma_update(None, "secure_delete", "ON")?;
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    let page: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
+    let pages = i64::try_from(max_bytes)? / page;
+    connection.pragma_update(None, "max_page_count", pages)?;
+
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    let version = "user_version";
+    let current: u32 = transaction.pragma_query_value(None, version, |row| row.get(0))?;
+    let missing = migrations
+        .get(current as usize..)
+        .ok_or("the database was written by a newer version")?;
+    for migration in missing {
+        transaction.execute_batch(migration)?;
+    }
+    transaction.pragma_update(None, version, migrations.len() as u32)?;
+    transaction.commit()?;
+    Ok(connection)
+}
+
 /// Days since 1970.
 pub fn today() -> u32 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
@@ -286,7 +299,7 @@ pub fn today() -> u32 {
 }
 
 /// The key is random, so a plain hash is enough: it cannot be guessed.
-fn hash(read_key: &Id) -> [u8; 32] {
+pub(crate) fn hash(read_key: &Id) -> [u8; 32] {
     let digest = digest(&SHA256, read_key);
     digest.as_ref().try_into().expect("SHA-256 has 32 bytes")
 }

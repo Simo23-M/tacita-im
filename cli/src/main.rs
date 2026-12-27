@@ -266,13 +266,21 @@ fn announce(messenger: &Messenger, conversation: &ConversationId) -> Result<()> 
 fn show(message: &Message) {
     match &message.content {
         Content::Text(text) if message.outgoing => println!("  {}", printable(text)),
+        _ if message.outgoing => {}
         content => show_received(content),
     }
 }
 
 fn show_received(content: &Content) {
-    if let Content::Text(text) = content {
-        println!("> {}", printable(text));
+    match content {
+        Content::Text(text) => println!("> {}", printable(text)),
+        Content::Media(media) => {
+            println!("* Sent you a file, which only the app can show");
+            if !media.about.caption.is_empty() {
+                println!("> {}", printable(&media.about.caption));
+            }
+        }
+        _ => {}
     }
 }
 

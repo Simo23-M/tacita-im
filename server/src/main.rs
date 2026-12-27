@@ -2,6 +2,7 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use tacita_relay::files::Files;
 use tacita_relay::limits::{Clients, Limits};
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
@@ -23,6 +24,9 @@ struct Args {
     /// Docker, a proxy or an office network.
     #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     people_per_address: u32,
+    /// Most space for photos, recordings and other files, in GiB. Messages have 4 more.
+    #[arg(long, value_name = "GIB", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    file_space: u32,
 }
 
 #[tokio::main]
@@ -37,6 +41,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The lock on the database also stops a second relay from using this folder.
     let store = Store::open(&database)
         .map_err(|error| format!("cannot use {}: {error}", database.display()))?;
+    let path = folder.join("files.db");
+    let files = Files::open(&path, u64::from(args.file_space) << 30)
+        .map_err(|error| format!("cannot use {}: {error}", path.display()))?;
     let key = RelayKey::load_or_create(&key_path)
         .map_err(|error| format!("cannot use {}: {error}", key_path.display()))?;
     let tcp = tokio::net::TcpListener::bind(args.listen).await?;
@@ -54,7 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Relay ready. Clients reach it with --relay and this address:\n");
     println!("{public}@{address}\n");
     tokio::select! {
-        result = tacita_relay::serve(listener, tacita_relay::app(store, clients)) => result?,
+        result = tacita_relay::serve(listener, tacita_relay::app(store, files, clients)) => result?,
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())
