@@ -26,10 +26,20 @@ pub enum Error {
     WrongKey,
     #[error("the relay does not know the queue")]
     NoQueue,
+    /// This device, or others with the same IP address, asked for too much.
+    #[error("too much for this relay at the moment, it will be tried again later")]
+    TooMuch,
     #[error("the relay answered with status {0}")]
     Refused(u16),
     #[error("the relay sent an answer that makes no sense")]
     Malformed,
+}
+
+impl Error {
+    /// Whether the relay is there and said no.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Self::NoQueue | Self::TooMuch | Self::Refused(_))
+    }
 }
 
 impl From<ureq::Error> for Error {
@@ -152,6 +162,7 @@ fn expect(status: u16, allowed: &[u16]) -> Result<(), Error> {
     match status {
         _ if allowed.contains(&status) => Ok(()),
         404 => Err(Error::NoQueue),
+        429 => Err(Error::TooMuch),
         _ => Err(Error::Refused(status)),
     }
 }

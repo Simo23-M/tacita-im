@@ -6,7 +6,9 @@ import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tacita/l10n/strings.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/problem.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
 
@@ -593,6 +595,15 @@ void main() {
       await tester.pumpAndSettle();
     }
     // An overflow fails the test by itself.
+  });
+
+  test('every problem has its own explanation', () {
+    final strings = lookupStrings(const Locale('en'));
+    final texts = {
+      for (final problem in Problem.values) explain(problem, strings),
+    };
+    expect(texts, hasLength(Problem.values.length));
+    expect(texts, isNot(contains(strings.problemUnexpected)));
   });
 
   test('every text is translated', () {

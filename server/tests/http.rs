@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use tacita_relay::limits::{Budget, Clients, Limits};
 use tacita_relay::store::Store;
 use ureq::Agent;
 
@@ -10,15 +11,18 @@ const KEY: &str = "Bearer 0123456789abcdef0123456789abcdef";
 const OTHER_KEY: &str = "Bearer ffffffffffffffffffffffffffffffff";
 
 fn start() -> (Agent, String) {
+    start_with(Limits::default())
+}
+
+fn start_with(limits: Limits) -> (Agent, String) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            axum::serve(listener, tacita_relay::app(Store::in_memory()))
-                .await
-                .unwrap();
+            let app = tacita_relay::app(Store::in_memory(), Clients::new(limits));
+            tacita_relay::serve(listener, app).await.unwrap();
         });
     });
     let agent = Agent::config_builder()
@@ -192,4 +196,54 @@ fn enforces_limits_and_rejects_bad_requests() {
         tacita_relay::store::MAX_QUEUE_LEN
     );
     assert_eq!(agent.post(url).send(b"x").unwrap().status(), 507);
+}
+
+fn budget(amount: u32) -> Budget {
+    let refill = Duration::from_secs(24 * 60 * 60);
+    Budget { amount, refill }
+}
+
+#[test]
+fn a_client_that_asks_too_often_is_turned_away() {
+    let (agent, base) = start_with(Limits {
+        requests: budget(3),
+        ..Limits::default()
+    });
+    assert_eq!(create(&agent, &base, KEY), 201);
+    assert_eq!(deliver(&agent, &base, 1, b"one"), 202);
+    // Whatever it asks for, even something that does not exist.
+    let response = agent.get(format!("{base}/nothing")).call().unwrap();
+    assert_eq!(response.status(), 404);
+    assert_eq!(fetch(&agent, &base, KEY, 0).0, 429);
+    let response = agent.get(format!("{base}/nothing")).call().unwrap();
+    assert_eq!(response.status(), 429);
+}
+
+#[test]
+fn only_what_is_really_stored_counts() {
+    let (agent, base) = start_with(Limits {
+        queues: budget(1),
+        // Room for one of these, not for two.
+        bytes: budget(1500),
+        ..Limits::default()
+    });
+    // Refused for other reasons.
+    assert_eq!(deliver(&agent, &base, 1, &[0; 1000]), 404);
+    assert_eq!(create(&agent, &base, KEY), 201);
+    assert_eq!(deliver(&agent, &base, 1, &[0; 1000]), 202);
+
+    // Repeating is always possible: the first answer may have been lost.
+    assert_eq!(create(&agent, &base, KEY), 200);
+    assert_eq!(deliver(&agent, &base, 1, &[0; 1000]), 202);
+
+    let other = agent.put(format!("{base}/q/{:032x}", 7));
+    let response = other.header("Authorization", KEY).send_empty().unwrap();
+    assert_eq!(response.status(), 429);
+    assert_eq!(deliver(&agent, &base, 2, &[0; 1000]), 429);
+
+    // Reading and confirming stay possible, and do not give anything back.
+    assert_eq!(fetch(&agent, &base, KEY, 0).2, [0; 1000]);
+    assert_eq!(confirm(&agent, &base, KEY, 1), 204);
+    assert_eq!(deliver(&agent, &base, 2, &[0; 1000]), 429);
+    assert_eq!(fetch(&agent, &base, KEY, 0).0, 204);
 }

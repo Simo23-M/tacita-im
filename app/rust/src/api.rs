@@ -27,6 +27,8 @@ pub enum Problem {
     /// The invite is for people on another relay (ADR 0007).
     OtherRelay,
     RelayUnreachable,
+    /// It is there but refuses for now: too many requests, or no space.
+    RelayBusy,
     /// Something else is answering in the relay's place.
     WrongRelay,
     MessageTooLong,
@@ -328,6 +330,7 @@ fn from_messenger(error: messenger::Error) -> Problem {
     match error {
         messenger::Error::Core(error) => from_core(error),
         messenger::Error::Relay(relay::Error::WrongKey) => Problem::WrongRelay,
+        messenger::Error::Relay(error) if error.is_refusal() => Problem::RelayBusy,
         messenger::Error::Relay(_) => Problem::RelayUnreachable,
         messenger::Error::Closed => Problem::Storage,
     }

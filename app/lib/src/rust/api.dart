@@ -185,6 +185,9 @@ enum Problem {
   otherRelay,
   relayUnreachable,
 
+  /// It is there but refuses for now: too many requests, or no space.
+  relayBusy,
+
   /// Something else is answering in the relay's place.
   wrongRelay,
   messageTooLong,

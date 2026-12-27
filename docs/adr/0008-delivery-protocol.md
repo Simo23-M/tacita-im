@@ -38,6 +38,5 @@ own destination *inside* an encrypted message, so that the relay cannot read it.
 
 ## Before anyone else uses it
 
-- Limits per client. Storage and expiry are in [ADR 0012](0012-relay-storage.md).
 - Forwarding between relays (ADR 0007). Until then the client refuses to contact
   any relay but its own.

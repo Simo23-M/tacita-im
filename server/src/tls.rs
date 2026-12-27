@@ -7,7 +7,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
@@ -16,10 +18,13 @@ use rustls::crypto::aws_lc_rs::{default_provider, sign::any_eddsa_type};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::server::{AlwaysResolvesServerRawPublicKeys, ServerConfig};
 use rustls::sign::CertifiedKey;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
+
+use crate::limits::{Clients, OpenConnection};
 
 /// A client that connects and then stays silent is dropped after this.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -97,37 +102,45 @@ impl RelayKey {
     }
 }
 
-/// Accepts TLS connections, for [`axum::serve()`].
+/// Accepts TLS connections, for [`serve`](crate::serve).
 pub struct TlsListener {
     tcp: TcpListener,
     tls: TlsAcceptor,
+    clients: Clients,
     /// Running side by side, so that a slow client does not hold up the others.
-    handshakes: JoinSet<Option<(TlsStream<TcpStream>, SocketAddr)>>,
+    handshakes: JoinSet<Option<(ClientStream, SocketAddr)>>,
 }
 
 impl TlsListener {
-    pub fn new(tcp: TcpListener, key: &RelayKey) -> io::Result<Self> {
+    pub fn new(tcp: TcpListener, key: &RelayKey, clients: Clients) -> io::Result<Self> {
         Ok(Self {
             tcp,
             tls: TlsAcceptor::from(Arc::new(key.server_config()?)),
+            clients,
             handshakes: JoinSet::new(),
         })
     }
 }
 
 impl Listener for TlsListener {
-    type Io = TlsStream<TcpStream>;
+    type Io = ClientStream;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
             tokio::select! {
                 (stream, client) = Listener::accept(&mut self.tcp) => {
+                    // Before the handshake, which is the most expensive part. Closing
+                    // without an answer is all that can be said without it.
+                    let Some(open) = self.clients.connect(client.ip()) else {
+                        continue;
+                    };
                     let handshake = self.tls.accept(stream);
                     self.handshakes.spawn(async move {
                         let result = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await;
                         // Failures are not logged: they would only show who connects.
-                        Some((result.ok()?.ok()?, client))
+                        let stream = result.ok()?.ok()?;
+                        Some((ClientStream { stream, _open: open }, client))
                     });
                 }
                 Some(finished) = self.handshakes.join_next() => {
@@ -141,6 +154,52 @@ impl Listener for TlsListener {
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.tcp.local_addr()
+    }
+}
+
+/// An encrypted connection that counts among its client's until it is closed.
+pub struct ClientStream {
+    stream: TlsStream<TcpStream>,
+    _open: OpenConnection,
+}
+
+impl AsyncRead for ClientStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for ClientStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(context, bytes)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        parts: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(context, parts)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
 

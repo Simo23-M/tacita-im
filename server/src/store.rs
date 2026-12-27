@@ -30,6 +30,8 @@ pub enum Error {
     NotFound,
     /// The queue exists with another read key.
     Taken,
+    /// The client has used up its limits.
+    NotAllowed,
     /// The queue, the database or the disk is full.
     Full,
     Database(rusqlite::Error),
@@ -101,11 +103,18 @@ impl Store {
     }
 
     /// Creates a queue and returns `true`, or `false` if it is already there with
-    /// the same key.
-    pub fn create(&mut self, queue: &Id, read_key: &Id, today: u32) -> Result<bool> {
+    /// the same key. Asks `allowed` only if it has to add something.
+    pub fn create(
+        &mut self,
+        queue: &Id,
+        read_key: &Id,
+        today: u32,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<bool> {
         self.clean(today)?;
         match self.owned(queue, read_key, today) {
             Ok(()) => return Ok(false),
+            Err(Error::NotFound) if !allowed() => return Err(Error::NotAllowed),
             Err(Error::NotFound) => {}
             Err(error) => return Err(error),
         }
@@ -121,8 +130,16 @@ impl Store {
         Ok(true)
     }
 
-    /// Stores an envelope. Repeating it while it is still here has no effect.
-    pub fn deliver(&mut self, queue: &Id, id: &Id, payload: &[u8], today: u32) -> Result<()> {
+    /// Stores an envelope. Repeating it while it is still here has no effect. Asks
+    /// `allowed` only if it has to add something.
+    pub fn deliver(
+        &mut self,
+        queue: &Id,
+        id: &Id,
+        payload: &[u8],
+        today: u32,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<()> {
         self.clean(today)?;
         let sql = "SELECT (SELECT count(*) FROM envelopes WHERE queue = ?1),
                           EXISTS (SELECT 1 FROM envelopes WHERE queue = ?1 AND id = ?2)
@@ -140,6 +157,9 @@ impl Store {
         }
         if waiting >= MAX_QUEUE_LEN {
             return Err(Error::Full);
+        }
+        if !allowed() {
+            return Err(Error::NotAllowed);
         }
         let sql = "INSERT INTO envelopes (queue, id, arrived, payload) VALUES (?1, ?2, ?3, ?4)";
         self.connection
@@ -240,6 +260,10 @@ fn hash(read_key: &Id) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    fn always() -> bool {
+        true
+    }
+
     const QUEUE: Id = [1; 16];
     const KEY: Id = [2; 16];
     const DAY: u32 = 20_000;
@@ -253,16 +277,16 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("relay.db");
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.create(&QUEUE, &KEY, DAY), Ok(true));
+        assert_eq!(store.create(&QUEUE, &KEY, DAY, always), Ok(true));
         for id in [[8; 16], [7; 16], [9; 16]] {
-            store.deliver(&QUEUE, &id, &id, DAY).unwrap();
+            store.deliver(&QUEUE, &id, &id, DAY, always).unwrap();
         }
         store.confirm(&QUEUE, &KEY, &[8; 16], DAY).unwrap();
         assert!(Store::open(&path).is_err(), "two relays on one database");
         drop(store);
 
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.create(&QUEUE, &KEY, DAY), Ok(false));
+        assert_eq!(store.create(&QUEUE, &KEY, DAY, always), Ok(false));
         let first = store.oldest(&QUEUE, &KEY, DAY).unwrap();
         assert_eq!(first, Some(([7; 16], vec![7; 16])));
         store.confirm(&QUEUE, &KEY, &[7; 16], DAY).unwrap();
@@ -272,11 +296,11 @@ mod tests {
     #[test]
     fn envelopes_come_out_in_the_order_they_arrived() {
         let mut store = Store::in_memory();
-        store.create(&QUEUE, &KEY, DAY).unwrap();
+        store.create(&QUEUE, &KEY, DAY, always).unwrap();
         // Ids are random, so their order must not matter.
         let order = [[9; 16], [3; 16], [7; 16], [1; 16]];
         for id in &order {
-            store.deliver(&QUEUE, id, b"envelope", DAY).unwrap();
+            store.deliver(&QUEUE, id, b"envelope", DAY, always).unwrap();
         }
         for id in &order {
             assert_eq!(ids(&mut store, DAY), Some(*id));
@@ -288,9 +312,13 @@ mod tests {
     #[test]
     fn uncollected_envelopes_expire() {
         let mut store = Store::in_memory();
-        store.create(&QUEUE, &KEY, DAY).unwrap();
-        store.deliver(&QUEUE, &[1; 16], b"old", DAY).unwrap();
-        store.deliver(&QUEUE, &[2; 16], b"new", DAY + 1).unwrap();
+        store.create(&QUEUE, &KEY, DAY, always).unwrap();
+        store
+            .deliver(&QUEUE, &[1; 16], b"old", DAY, always)
+            .unwrap();
+        store
+            .deliver(&QUEUE, &[2; 16], b"new", DAY + 1, always)
+            .unwrap();
         assert_eq!(ids(&mut store, DAY + ENVELOPE_DAYS), Some([1; 16]));
         assert_eq!(ids(&mut store, DAY + ENVELOPE_DAYS + 1), Some([2; 16]));
         assert_eq!(ids(&mut store, DAY + ENVELOPE_DAYS + 2), None);
@@ -299,28 +327,28 @@ mod tests {
     #[test]
     fn only_abandoned_queues_expire() {
         let mut store = Store::in_memory();
-        store.create(&QUEUE, &KEY, DAY).unwrap();
+        store.create(&QUEUE, &KEY, DAY, always).unwrap();
         // The owner came back: the count starts again.
         let back = DAY + QUEUE_DAYS;
         assert_eq!(ids(&mut store, back), None);
         // Messages from others do not keep a queue alive.
         let last = back + QUEUE_DAYS;
-        store.deliver(&QUEUE, &[1; 16], b"x", last).unwrap();
-        let expired = store.deliver(&QUEUE, &[2; 16], b"x", last + 1);
+        store.deliver(&QUEUE, &[1; 16], b"x", last, always).unwrap();
+        let expired = store.deliver(&QUEUE, &[2; 16], b"x", last + 1, always);
         assert_eq!(expired, Err(Error::NotFound));
-        assert_eq!(store.create(&QUEUE, &KEY, last + 1), Ok(true));
+        assert_eq!(store.create(&QUEUE, &KEY, last + 1, always), Ok(true));
         assert_eq!(ids(&mut store, last + 1), None);
     }
 
     #[test]
     fn a_full_database_refuses_and_recovers() {
         let mut store = Store::in_memory();
-        store.create(&QUEUE, &KEY, DAY).unwrap();
+        store.create(&QUEUE, &KEY, DAY, always).unwrap();
         let pages = "max_page_count";
         store.connection.pragma_update(None, pages, 40).unwrap();
         let mut stored = 0;
         let error = loop {
-            match store.deliver(&QUEUE, &[stored; 16], &[0; 10_000], DAY) {
+            match store.deliver(&QUEUE, &[stored; 16], &[0; 10_000], DAY, always) {
                 Ok(()) => stored += 1,
                 Err(error) => break error,
             }
@@ -328,7 +356,9 @@ mod tests {
         assert_eq!(error, Error::Full);
         assert!(stored > 2);
         store.confirm(&QUEUE, &KEY, &[0; 16], DAY).unwrap();
-        store.deliver(&QUEUE, &[99; 16], &[0; 10_000], DAY).unwrap();
+        store
+            .deliver(&QUEUE, &[99; 16], &[0; 10_000], DAY, always)
+            .unwrap();
     }
 
     #[test]
@@ -336,9 +366,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("relay.db");
         let mut store = Store::open(&path).unwrap();
-        store.create(&QUEUE, &KEY, DAY).unwrap();
+        store.create(&QUEUE, &KEY, DAY, always).unwrap();
         store
-            .deliver(&QUEUE, &[3; 16], b"SOME-ENVELOPE", DAY)
+            .deliver(&QUEUE, &[3; 16], b"SOME-ENVELOPE", DAY, always)
             .unwrap();
         store.confirm(&QUEUE, &KEY, &[3; 16], DAY).unwrap();
         store.clean(DAY + 1).unwrap();

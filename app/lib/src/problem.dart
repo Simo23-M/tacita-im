@@ -8,6 +8,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.invalidInvite => strings.problemInvalidInvite,
   Problem.otherRelay => strings.problemOtherRelay,
   Problem.relayUnreachable => strings.problemUnreachable,
+  Problem.relayBusy => strings.problemBusy,
   Problem.wrongRelay => strings.problemWrongRelay,
   Problem.messageTooLong => strings.problemTooLong,
   Problem.chatClosed => strings.closedNotice,

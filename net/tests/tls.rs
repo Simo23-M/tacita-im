@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
-use common::start_relay;
+use common::{start_limited_relay, start_relay};
 use rustls::NamedGroup;
 use rustls::crypto::aws_lc_rs::{default_provider, sign::any_eddsa_type};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
@@ -18,6 +18,8 @@ use rustls::sign::CertifiedKey;
 use tacita_core::address::RelayAddress;
 use tacita_core::mailbox::Mailbox;
 use tacita_net::relay::{Connection, Error};
+use tacita_relay::limits::Limits;
+use tacita_relay::store::Store;
 use tacita_relay::tls::RelayKey;
 
 /// With a name instead of a number, to check that the name does not leak.
@@ -130,4 +132,35 @@ fn a_silent_client_does_not_hold_up_the_others() {
     let start = Instant::now();
     Connection::new(&address).check().unwrap();
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn one_client_cannot_keep_too_many_connections() {
+    let key = RelayKey::generate().unwrap();
+    let limits = Limits {
+        connections: 3,
+        ..Limits::default()
+    };
+    let (_runtime, address) = start_limited_relay("127.0.0.1:0", &key, Store::in_memory(), limits);
+
+    // Kept open after its request, as the app does.
+    let used = Connection::new(&address);
+    used.check().unwrap();
+    // Silent ones count as well.
+    let silent = [(); 2].map(|()| TcpStream::connect(address.host()).unwrap());
+    thread::sleep(Duration::from_millis(200));
+    let another = || Connection::new(&address).check();
+    assert!(matches!(another(), Err(Error::Unreachable(_))));
+    used.check().unwrap();
+
+    drop(silent);
+    thread::sleep(Duration::from_millis(200));
+    another().unwrap();
+    drop(used);
+    thread::sleep(Duration::from_millis(200));
+    let _open = [(); 3].map(|()| {
+        let connection = Connection::new(&address);
+        connection.check().unwrap();
+        connection
+    });
 }

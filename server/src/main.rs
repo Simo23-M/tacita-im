@@ -2,6 +2,7 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use tacita_relay::limits::{Clients, Limits};
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
 
@@ -17,6 +18,11 @@ struct Args {
     /// address on this relay stops working.
     #[arg(long)]
     data: Option<PathBuf>,
+    /// How many people may share one IP address. Multiplies the limits for each
+    /// address. Raise it if everyone seems to arrive from the same one, as behind
+    /// Docker, a proxy or an office network.
+    #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+    people_per_address: u32,
 }
 
 #[tokio::main]
@@ -38,13 +44,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if address.ip().is_unspecified() {
         address.set_ip(own_address().unwrap_or(address.ip()));
     }
-    let listener = TlsListener::new(tcp, &key)?;
+    // Every connection is an open file, and the usual limit is low. If it cannot be
+    // raised the relay still works, for fewer people.
+    let _ = rlimit::increase_nofile_limit(u64::MAX);
+    let clients = Clients::new(Limits::default().shared_by(args.people_per_address));
+    let listener = TlsListener::new(tcp, &key, clients.clone())?;
 
     let public: String = key.public().iter().map(|b| format!("{b:02x}")).collect();
     println!("Relay ready. Clients reach it with --relay and this address:\n");
     println!("{public}@{address}\n");
     tokio::select! {
-        result = axum::serve(listener, tacita_relay::app(store)) => result?,
+        result = tacita_relay::serve(listener, tacita_relay::app(store, clients)) => result?,
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())

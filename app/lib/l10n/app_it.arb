@@ -49,6 +49,7 @@
   "problemInvalidInvite": "Questo invito non è valido. Controlla di averlo copiato tutto, che non sia uno dei tuoi e che entrambe le app siano aggiornate.",
   "problemOtherRelay": "L'altra persona usa un relay diverso. Non è ancora possibile.",
   "problemUnreachable": "Il relay non risponde. Controlla la connessione e che il relay sia acceso.",
+  "problemBusy": "Il relay per ora non può accettare altro. Riprova più tardi.",
   "problemWrongRelay": "Qualcos'altro risponde al posto del relay, quindi Tacita non si collega. Prova un'altra rete o copia di nuovo l'indirizzo del relay.",
   "problemTooLong": "Il messaggio è troppo lungo. Dividilo.",
   "problemLocked": "Il telefono non restituisce la chiave che apre i tuoi messaggi. Riavvialo e riprova. Se non basta, i messaggi non si possono recuperare: per ricominciare cancella i dati dell'app dalle impostazioni.",

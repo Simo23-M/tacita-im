@@ -42,4 +42,4 @@ them the relay refuses, and the sender keeps the message and tries again.
   app should say so.
 - Overwriting does not guarantee deletion on flash storage, or in backups of the
   server.
-- There is still no limit per client, so one person can fill the relay.
+- One client can use only a part of this: see [ADR 0017](0017-relay-limits.md).

@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{User, connect, start_relay, start_relay_with};
+use common::{User, connect, start_limited_relay, start_relay, start_relay_with};
 use tacita_core::address::RelayAddress;
 use tacita_core::client::{Client, Event};
 use tacita_net::messenger::{Error, Update};
 use tacita_net::relay;
+use tacita_relay::limits::{Budget, Limits};
 use tacita_relay::store::Store;
 use tacita_relay::tls::RelayKey;
 
@@ -284,4 +285,38 @@ fn nobody_insists_once_both_sides_are_gone() {
         assert!(Instant::now() < deadline, "still trying");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn messages_beyond_the_limits_leave_later() {
+    let limits = Limits {
+        bytes: Budget {
+            amount: 20_000,
+            refill: Duration::from_secs(4),
+        },
+        ..Limits::default()
+    };
+    let key = RelayKey::generate().unwrap();
+    let (_runtime, relay) = start_limited_relay("127.0.0.1:0", &key, Store::in_memory(), limits);
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+
+    let start = Instant::now();
+    for number in 0..30 {
+        alice.send(0, &number.to_string());
+    }
+    while alice.unsent() > 0 {
+        alice.wait(|update| match update {
+            // The relay is there, and people should not go looking for a network.
+            Update::Offline(error) => panic!("{error}"),
+            update => matches!(update, Update::Sent).then_some(()),
+        });
+    }
+    for number in 0..30 {
+        assert_eq!(bob.wait_text(), number.to_string());
+    }
+    assert!(
+        start.elapsed() > Duration::from_secs(1),
+        "nothing was refused"
+    );
 }

@@ -3,22 +3,31 @@
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
 
+pub mod limits;
 pub mod store;
 pub mod tls;
 
 use std::collections::HashMap;
+use std::fmt;
+use std::io;
+use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::connect_info::Connected;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
+use axum::serve::{IncomingStream, Listener};
+use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
+use limits::Clients;
 use store::{Error, Id, Store, today};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
@@ -30,6 +39,7 @@ const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
 struct Relay {
     store: Arc<Mutex<Store>>,
     waiting: Waiting,
+    clients: Clients,
 }
 
 impl Relay {
@@ -44,6 +54,7 @@ impl Relay {
         result.map_err(|error| match error {
             Error::NotFound => StatusCode::NOT_FOUND,
             Error::Taken => StatusCode::CONFLICT,
+            Error::NotAllowed => StatusCode::TOO_MANY_REQUESTS,
             Error::Full => StatusCode::INSUFFICIENT_STORAGE,
             Error::Database(error) => {
                 // Only the kind of failure: no ids, keys or addresses.
@@ -97,28 +108,73 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The relay's behaviour. Serve it through a [`tls::TlsListener`]: requests carry
-/// queue ids and read keys.
-pub fn app(store: Store) -> Router {
+/// Who is at the other end of a connection.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Peer(pub SocketAddr);
+
+impl Connected<IncomingStream<'_, tls::TlsListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, tls::TlsListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+/// Without encryption, for tests.
+impl Connected<IncomingStream<'_, TcpListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+/// Runs the relay made by [`app`]. Use a [`tls::TlsListener`]: requests carry queue
+/// ids and read keys.
+pub async fn serve<L>(listener: L, app: Router) -> io::Result<()>
+where
+    L: Listener,
+    L::Addr: fmt::Debug,
+    Peer: for<'a> Connected<IncomingStream<'a, L>>,
+{
+    axum::serve(listener, app.into_make_service_with_connect_info::<Peer>()).await
+}
+
+/// The relay's behaviour. Works only through [`serve`], which tells it who is asking.
+pub fn app(store: Store, clients: Clients) -> Router {
     Router::new()
         .route("/q/{queue}", get(fetch).put(create).delete(remove))
         .route("/q/{queue}/{envelope}", post(deliver))
         .route("/q/{queue}/{envelope}", delete(confirm))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
+        .layer(middleware::from_fn_with_state(clients.clone(), limit))
         .with_state(Relay {
             store: Arc::new(Mutex::new(store)),
             waiting: Waiting::default(),
+            clients,
         })
+}
+
+/// Turns away clients that ask too often, before doing any work for them.
+async fn limit(
+    State(clients): State<Clients>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    if !clients.may_request(client.ip()) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    Ok(next.run(request).await)
 }
 
 /// Creates a queue. Repeating the call with the same key is harmless.
 async fn create(
     State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
     Path(queue): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
     let (queue, key) = (parse_id(&queue)?, read_key(&headers)?);
-    let work = move |store: &mut Store| store.create(&queue, &key, today());
+    let clients = relay.clients.clone();
+    let allowed = move || clients.may_create_queue(client.ip());
+    let work = move |store: &mut Store| store.create(&queue, &key, today(), allowed);
     let created = relay.store(work).await?;
     Ok(if created {
         StatusCode::CREATED
@@ -130,11 +186,15 @@ async fn create(
 /// Stores an envelope. Repeating it while it is still queued has no effect.
 async fn deliver(
     State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
     Path((queue, envelope)): Path<(String, String)>,
     payload: Bytes,
 ) -> Result<StatusCode, StatusCode> {
     let (queue, envelope) = (parse_id(&queue)?, parse_id(&envelope)?);
-    let work = move |store: &mut Store| store.deliver(&queue, &envelope, &payload, today());
+    let (clients, size) = (relay.clients.clone(), payload.len());
+    let allowed = move || clients.may_store(client.ip(), size);
+    let work =
+        move |store: &mut Store| store.deliver(&queue, &envelope, &payload, today(), allowed);
     relay.store(work).await?;
     relay.waiting.wake(&queue);
     Ok(StatusCode::ACCEPTED)

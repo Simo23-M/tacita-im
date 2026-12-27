@@ -104,7 +104,7 @@ protocol. We accept it and will not claim otherwise.
 4. Push messages contain no content, sender or conversation identifier. What the
    device shows by itself may name the sender, never the content.
 5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
-   only, for a short period still to be set.
+   only, for at most a day ([ADR 0017](adr/0017-relay-limits.md)).
 6. All parsing of remote input happens in memory-safe code and is fuzzed.
 7. No analytics or crash reporting without opt-in.
 8. No feature may expose a device's IP address to a contact. Calls go through a

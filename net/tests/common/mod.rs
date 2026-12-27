@@ -9,6 +9,7 @@ use tacita_core::client::{Chat, Client, Event};
 use tacita_core::content::Content;
 use tacita_core::store::Secret;
 use tacita_net::messenger::{Messenger, Update};
+use tacita_relay::limits::{Clients, Limits};
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
 use tokio::runtime::Runtime;
@@ -19,13 +20,26 @@ pub fn start_relay(host: &str, key: &RelayKey) -> (Runtime, RelayAddress) {
 }
 
 pub fn start_relay_with(host: &str, key: &RelayKey, store: Store) -> (Runtime, RelayAddress) {
+    start_limited_relay(host, key, store, Limits::default())
+}
+
+pub fn start_limited_relay(
+    host: &str,
+    key: &RelayKey,
+    store: Store,
+    limits: Limits,
+) -> (Runtime, RelayAddress) {
     let runtime = Runtime::new().unwrap();
     let tcp = runtime
         .block_on(tokio::net::TcpListener::bind(host))
         .unwrap();
     let host = tcp.local_addr().unwrap().to_string();
-    let listener = TlsListener::new(tcp, key).unwrap();
-    runtime.spawn(async { axum::serve(listener, tacita_relay::app(store)).await });
+    let clients = Clients::new(limits);
+    let listener = TlsListener::new(tcp, key, clients.clone()).unwrap();
+    runtime.spawn(tacita_relay::serve(
+        listener,
+        tacita_relay::app(store, clients),
+    ));
     (runtime, RelayAddress::new(key.public(), &host).unwrap())
 }
 

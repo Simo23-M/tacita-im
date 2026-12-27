@@ -252,8 +252,9 @@ impl Shared {
                 }
                 Err(relay::Error::NoQueue)
                     if self.with_client(|client| client.undeliverable(envelope.id))? => {}
-                // Only this queue is missing or full: go on with the others.
-                Err(error @ (relay::Error::NoQueue | relay::Error::Refused(_))) => {
+                // The relay is there, but not for this envelope: a missing or full
+                // queue says nothing about the others.
+                Err(error) if error.is_refusal() => {
                     refused.push(envelope.to);
                     problem = Some(error);
                 }
@@ -354,7 +355,7 @@ impl Shared {
             Error::Closed => {}
             Error::Core(error) => (self.on_update)(Update::NotSaved(error)),
             // The relay is there; it just has no such queue, or no room.
-            Error::Relay(relay::Error::NoQueue | relay::Error::Refused(_)) => self.now_online(),
+            Error::Relay(error) if error.is_refusal() => self.now_online(),
             Error::Relay(error) => {
                 if std::mem::replace(&mut *lock(&self.online), false) {
                     (self.on_update)(Update::Offline(error));

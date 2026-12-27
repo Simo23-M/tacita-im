@@ -3,34 +3,25 @@
 mod common;
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request};
 use axum::middleware::{self, Next};
-use axum::serve::IncomingStream;
 use common::{User, connect};
 use tacita_core::address::RelayAddress;
+use tacita_relay::Peer;
+use tacita_relay::limits::{Clients, Limits};
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
 
-/// The client's port identifies the connection.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Connection(SocketAddr);
-
-impl Connected<IncomingStream<'_, TlsListener>> for Connection {
-    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
-        Self(*stream.remote_addr())
-    }
-}
-
 #[test]
 fn no_connection_touches_two_queues() {
-    let seen: Arc<Mutex<HashMap<Connection, HashSet<String>>>> = Arc::default();
+    // The port of the peer identifies the connection.
+    let seen: Arc<Mutex<HashMap<Peer, HashSet<String>>>> = Arc::default();
     let record = seen.clone();
-    let app = tacita_relay::app(Store::in_memory()).layer(middleware::from_fn(
-        move |ConnectInfo(client): ConnectInfo<Connection>, request: Request, next: Next| {
+    let clients = Clients::new(Limits::default());
+    let app = tacita_relay::app(Store::in_memory(), clients.clone()).layer(middleware::from_fn(
+        move |ConnectInfo(client): ConnectInfo<Peer>, request: Request, next: Next| {
             let queue = request.uri().path().split('/').nth(2);
             // The first request only checks that the relay is there.
             if let Some(queue) = queue {
@@ -47,9 +38,8 @@ fn no_connection_touches_two_queues() {
     let host = listener.local_addr().unwrap().to_string();
     let key = RelayKey::generate().unwrap();
     let relay = RelayAddress::new(key.public(), &host).unwrap();
-    let listener = TlsListener::new(listener, &key).unwrap();
-    let service = app.into_make_service_with_connect_info::<Connection>();
-    runtime.spawn(async { axum::serve(listener, service).await });
+    let listener = TlsListener::new(listener, &key, clients).unwrap();
+    runtime.spawn(tacita_relay::serve(listener, app));
 
     let (alice, bob, carol) = (User::new(), User::new(), User::new());
     connect(&relay, &alice, &bob);
