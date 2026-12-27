@@ -47,7 +47,8 @@ Where a passphrase protects it, a weak one can be guessed offline.
 
 **A temporary compromise of device keys.** Past messages already deleted from the
 device stay protected (forward secrecy). Security recovers once the device
-updates its keys and the attacker is gone (post-compromise security).
+renews its keys, which happens as people write, if the attacker only listened
+(post-compromise security, [ADR 0018](adr/0018-renewing-keys.md)).
 
 ## Out of scope
 

@@ -10,22 +10,34 @@
 //! Nothing is kept in memory between calls. Each one reads the state from the
 //! database and writes it back in the caller's transaction, so if that is undone,
 //! everything here is too.
+//!
+//! # Renewing keys
+//!
+//! Someone who copies a device's keys must not be able to read the conversation
+//! forever. So each side replaces its keys as people take turns writing: a *renewal*
+//! (an MLS commit) starts a new *epoch*, with keys that the old ones do not reveal.
+//! See ADR 0018.
+//!
+//! Only one side may renew in each epoch, and the epoch's number says which, so two
+//! renewals never compete. A renewal travels with every message until an answer shows
+//! that it has arrived, so losing envelopes cannot separate the two sides.
 
 use std::fmt;
 
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
-    BasicCredential, Ciphersuite, CreationFromExternalError, CredentialWithKey, GroupId,
-    KeyPackage, KeyPackageIn, LeafNodeLifetimePolicy, MlsGroup, MlsGroupCreateConfig,
-    MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut, OpenMlsProvider,
-    ProcessMessageError, ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome,
-    Welcome, WelcomeError,
+    BasicCredential, Capabilities, CapabilitiesPolicy, Ciphersuite, CreationFromExternalError,
+    CredentialWithKey, ExtensionType, GroupId, KeyPackage, KeyPackageIn, LeafNode, LeafNodeIndex,
+    LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig,
+    MlsMessageBodyIn, MlsMessageIn, MlsMessageOut, OpenMlsProvider, ProcessMessageError,
+    ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome, Welcome,
+    WelcomeError,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::storage::StorageProvider as _;
-use rusqlite::{Connection, OptionalExtension as _};
+use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -37,6 +49,14 @@ pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_
 
 /// Both devices of a 1:1 conversation. Multi-device support will change this.
 const MEMBERS: usize = 2;
+
+/// Devices that renew their keys say so in the capabilities that MLS lets them sign,
+/// as if it were an extension. The number is in the range for private use.
+const RENEWS_KEYS: ExtensionType = ExtensionType::Unknown(0xF7AC);
+
+/// The other side writes with the previous keys until a renewal reaches it. By the time
+/// it can start another epoch, all of those messages have been sent.
+const PAST_EPOCHS: usize = 1;
 
 /// Cryptography, randomness and key storage for OpenMLS.
 struct Provider<'a> {
@@ -119,6 +139,7 @@ impl ConversationId {
 
 /// The device whose keys and conversations are in the database.
 pub struct Device<'a> {
+    db: &'a Transaction<'a>,
     provider: Provider<'a>,
     signer: SignatureKeyPair,
 }
@@ -145,7 +166,11 @@ impl<'a> Device<'a> {
                 signer
             }
         };
-        Ok(Self { provider, signer })
+        Ok(Self {
+            db,
+            provider,
+            signer,
+        })
     }
 
     pub fn identity(&self) -> Identity {
@@ -157,6 +182,8 @@ impl<'a> Device<'a> {
     pub fn key_package(&self) -> Result<Vec<u8>> {
         // The private half stays in the provider's storage.
         let bundle = KeyPackage::builder()
+            .leaf_node_capabilities(capabilities())
+            .capabilities_policy(CapabilitiesPolicy::Widen)
             .build(CIPHERSUITE, &self.provider, &self.signer, self.credential())
             .map_err(|_| Error::Crypto("create key package"))?;
         encode(&bundle.key_package().clone().into())
@@ -176,6 +203,7 @@ impl<'a> Device<'a> {
 
     /// Forgets a conversation and all its keys.
     pub fn delete_conversation(&self, conversation: &ConversationId) -> Result<()> {
+        self.forget_renewal(conversation)?;
         Ok(self.group(conversation)?.delete(self.provider.storage())?)
     }
 
@@ -224,7 +252,9 @@ impl<'a> Device<'a> {
         let welcome = decode_welcome(welcome)?;
         let staged = StagedWelcome::new_from_welcome(
             &self.provider,
-            &MlsGroupJoinConfig::default(),
+            &MlsGroupJoinConfig::builder()
+                .max_past_epochs(PAST_EPOCHS)
+                .build(),
             welcome,
             None,
         )
@@ -240,36 +270,116 @@ impl<'a> Device<'a> {
     /// The identity of the other device in the conversation.
     pub fn peer(&self, conversation: &ConversationId) -> Result<Identity> {
         let group = self.group(conversation)?;
-        group
-            .members()
-            .find(|member| member.index != group.own_leaf_index())
-            .map(|member| Identity(member.signature_key))
-            .ok_or(Error::Crypto("find the other member"))
+        let (_, leaf) = peer_leaf(&group)?;
+        Ok(Identity::from_bytes(leaf.signature_key().as_slice()))
     }
 
+    /// Encrypts a message, after renewing this device's keys if it is its turn.
     pub fn encrypt(&self, conversation: &ConversationId, plaintext: &[u8]) -> Result<Vec<u8>> {
         let mut group = self.group(conversation)?;
+        if both_renew(&group)? && is_turn_of(&group, group.own_leaf_index()) {
+            self.renew(conversation, &mut group)?;
+        }
         let message = group
             .create_message(&self.provider, &self.signer, plaintext)
             .map_err(|_| Error::Crypto("encrypt"))?;
-        encode(&message)
+        let mut bytes = self.unconfirmed_renewal(conversation)?.unwrap_or_default();
+        bytes.extend(encode(&message)?);
+        Ok(bytes)
     }
 
-    /// Decrypts a message. Accepts application messages only: changes to the
-    /// group are [`Error::Rejected`] until multi-device exists.
+    /// Decrypts a message, after applying the renewal that may come with it. Any other
+    /// change to the group is [`Error::Rejected`] until multi-device exists.
+    ///
+    /// After an error the caller must undo its transaction, or a renewal could remain
+    /// applied without its message.
     pub fn decrypt(&self, conversation: &ConversationId, message: &[u8]) -> Result<Vec<u8>> {
         let mut group = self.group(conversation)?;
-        let processed = group
-            .process_message(&self.provider, decode_protocol_message(message)?)
-            .map_err(|error| match error {
-                ProcessMessageError::StorageError(error) => error.into(),
-                _ => Error::Rejected,
-            })?;
-        match processed.into_content() {
-            ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
-            // Nothing has been applied yet, so dropping it leaves the group as it was.
-            _ => Err(Error::Rejected),
+        let (renewal, message) = decode_message(message)?;
+        // Usually it is a repetition of one already applied.
+        if let Some(renewal) = renewal
+            && renewal.epoch() == group.epoch()
+        {
+            self.apply_renewal(&mut group, renewal)?;
         }
+        let current = message.epoch() == group.epoch();
+        let ProcessedMessageContent::ApplicationMessage(message) =
+            self.process(&mut group, message)?
+        else {
+            // Nothing has been applied yet, so dropping it leaves the group as it was.
+            return Err(Error::Rejected);
+        };
+        if current {
+            // Only who has this device's latest renewal can write with these keys.
+            self.forget_renewal(conversation)?;
+        }
+        Ok(message.into_bytes())
+    }
+
+    /// Replaces this device's keys and starts a new epoch.
+    fn renew(&self, conversation: &ConversationId, group: &mut MlsGroup) -> Result<()> {
+        let renewal = group
+            .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
+            .map_err(|_| Error::Crypto("renew keys"))?;
+        // At once, without asking anyone: in this epoch nobody else can.
+        group
+            .merge_pending_commit(&self.provider)
+            .map_err(|_| Error::Crypto("apply renewal"))?;
+        let sql = "INSERT OR REPLACE INTO renewals (conversation, renewal) VALUES (?1, ?2)";
+        let renewal = encode(&renewal.into_commit())?;
+        let values = params![conversation.as_bytes(), renewal];
+        self.db.sql.execute(sql, values)?;
+        Ok(())
+    }
+
+    fn unconfirmed_renewal(&self, conversation: &ConversationId) -> Result<Option<Vec<u8>>> {
+        let sql = "SELECT renewal FROM renewals WHERE conversation = ?1";
+        let row = |row: &Row| row.get(0);
+        let renewal = self.db.sql.query_row(sql, [conversation.as_bytes()], row);
+        Ok(renewal.optional()?)
+    }
+
+    fn forget_renewal(&self, conversation: &ConversationId) -> Result<()> {
+        let sql = "DELETE FROM renewals WHERE conversation = ?1";
+        self.db.sql.execute(sql, [conversation.as_bytes()])?;
+        Ok(())
+    }
+
+    /// Accepts new keys from the other side, and nothing else: the commit could also
+    /// add a member or replace the identity that people have compared.
+    fn apply_renewal(&self, group: &mut MlsGroup, renewal: ProtocolMessage) -> Result<()> {
+        let (index, before) = peer_leaf(group)?;
+        let before = before.clone();
+        if !is_turn_of(group, index) {
+            return Err(Error::Rejected);
+        }
+        let ProcessedMessageContent::StagedCommitMessage(commit) = self.process(group, renewal)?
+        else {
+            return Err(Error::Rejected);
+        };
+        let same_person = commit.update_path_leaf_node().is_some_and(|after| {
+            after.signature_key() == before.signature_key()
+                && after.credential() == before.credential()
+        });
+        if !same_person || commit.queued_proposals().next().is_some() {
+            return Err(Error::Rejected);
+        }
+        group
+            .merge_staged_commit(&self.provider, *commit)
+            .map_err(|_| Error::Crypto("apply renewal"))
+    }
+
+    fn process(
+        &self,
+        group: &mut MlsGroup,
+        message: ProtocolMessage,
+    ) -> Result<ProcessedMessageContent> {
+        let processed = group.process_message(&self.provider, message);
+        let processed = processed.map_err(|error| match error {
+            ProcessMessageError::StorageError(error) => error.into(),
+            _ => Error::Rejected,
+        })?;
+        Ok(processed.into_content())
     }
 
     /// How this device presents itself in MLS. The credential repeats the key,
@@ -285,6 +395,34 @@ impl<'a> Device<'a> {
         let id = GroupId::from_slice(conversation.as_bytes());
         MlsGroup::load(self.provider.storage(), &id)?.ok_or(Error::UnknownConversation)
     }
+}
+
+fn peer_leaf(group: &MlsGroup) -> Result<(LeafNodeIndex, &LeafNode)> {
+    group
+        .members()
+        .find(|member| member.index != group.own_leaf_index())
+        .and_then(|member| Some((member.index, group.public_group().leaf(member.index)?)))
+        .ok_or(Error::Crypto("find the other member"))
+}
+
+/// Not in conversations that started before renewals existed.
+fn both_renew(group: &MlsGroup) -> Result<bool> {
+    let renews = |leaf: &LeafNode| leaf.capabilities().extensions().contains(&RENEWS_KEYS);
+    let (_, peer) = peer_leaf(group)?;
+    Ok(group.own_leaf_node().is_some_and(renews) && renews(peer))
+}
+
+/// Whether this member is the one that may renew its keys now. The two take turns,
+/// starting with the one who was invited to the group: its first keys are the oldest.
+fn is_turn_of(group: &MlsGroup, member: LeafNodeIndex) -> bool {
+    group.epoch().as_u64() % MEMBERS as u64 == u64::from(member.u32())
+}
+
+/// What this device can do. What MLS requires is added by the library.
+fn capabilities() -> Capabilities {
+    Capabilities::builder()
+        .extensions(vec![RENEWS_KEYS])
+        .build()
 }
 
 /// A full disk must not look like a bad welcome, or a good one would be lost.
@@ -303,6 +441,9 @@ fn create_config() -> MlsGroupCreateConfig {
         .ciphersuite(CIPHERSUITE)
         // Puts the member list inside the encrypted welcome.
         .use_ratchet_tree_extension(true)
+        .max_past_epochs(PAST_EPOCHS)
+        .capabilities(capabilities())
+        .capabilities_policy(CapabilitiesPolicy::Widen)
         .build()
 }
 
@@ -331,8 +472,19 @@ fn decode_welcome(bytes: &[u8]) -> Result<Welcome> {
     }
 }
 
-fn decode_protocol_message(bytes: &[u8]) -> Result<ProtocolMessage> {
-    decode(bytes)?
-        .try_into_protocol_message()
-        .map_err(|_| Error::Malformed)
+/// Reads a message and the renewal that may come before it.
+fn decode_message(mut bytes: &[u8]) -> Result<(Option<ProtocolMessage>, ProtocolMessage)> {
+    let first = MlsMessageIn::tls_deserialize(&mut bytes).map_err(|_| Error::Malformed)?;
+    let second = match bytes {
+        [] => None,
+        rest => Some(decode(rest)?),
+    };
+    let protocol = |message: MlsMessageIn| {
+        let message = message.try_into_protocol_message();
+        message.map_err(|_| Error::Malformed)
+    };
+    Ok(match second {
+        None => (None, protocol(first)?),
+        Some(second) => (Some(protocol(first)?), protocol(second)?),
+    })
 }

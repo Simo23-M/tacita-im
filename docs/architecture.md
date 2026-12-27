@@ -77,7 +77,8 @@ MLS changes membership and keys through *commits*, and each epoch accepts exactl
 one. Independent queues do not provide that order, so each group needs one
 agreed place to order its commits.
 
-The candidate design is a per-group *ordering log* on one relay: it accepts the
+Two devices do not need one: they take turns ([ADR 0018](adr/0018-renewing-keys.md)).
+For larger groups, the candidate design is a per-group *ordering log* on one relay: it accepts the
 first commit for an epoch and rejects the rest, without seeing contents. The cost
 is that this relay learns how active that group is. This must be settled by a
 separate ADR before groups or multi-device are built.
@@ -101,8 +102,8 @@ Delivery is at least once, so the core must discard duplicates.
 ## Transports
 
 Internet and, later, Bluetooth implement the same interface: carry opaque
-envelopes. Messages can be written offline; commits wait until the ordering log
-is reachable.
+envelopes. Messages can be written offline. In larger groups, commits will wait until
+the ordering log is reachable.
 
 ## Planned layout
 

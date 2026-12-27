@@ -1,7 +1,7 @@
 use tacita_core::Result;
 use tacita_core::address::RelayAddress;
 use tacita_core::device::{ConversationId, Device, Identity};
-use tacita_core::store::{Store, Transaction};
+use tacita_core::store::{Secret, Store, Transaction};
 
 #[allow(dead_code, reason = "each test file uses some of these")]
 pub fn relay(host: &str) -> RelayAddress {
@@ -16,6 +16,11 @@ pub struct TestDevice(Store);
 impl TestDevice {
     pub fn new() -> Result<Self> {
         Store::in_memory().map(Self)
+    }
+
+    /// Works on a file, so that it can be copied.
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        Store::open(path, &Secret::Key([7; 32])).map(Self)
     }
 
     fn with<T>(&mut self, work: impl FnOnce(&Device) -> Result<T>) -> Result<T> {

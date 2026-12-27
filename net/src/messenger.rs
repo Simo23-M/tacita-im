@@ -230,7 +230,7 @@ impl Shared {
                 Err(error) => {
                     self.report(error);
                     connections.clear();
-                    self.alarm.wait(rings, Some(retry.next()));
+                    retry.wait(&self.alarm, rings);
                 }
             }
         }
@@ -303,7 +303,7 @@ impl Shared {
                     // it does so on purpose (ADR 0012).
                     created = false;
                     self.report(error);
-                    self.alarm.wait(rings, Some(retry.next()));
+                    retry.wait(&self.alarm, rings);
                 }
             }
         }
@@ -383,8 +383,9 @@ impl Alarm {
         self.rang.notify_all();
     }
 
-    /// Returns at once if it rang after `seen` was read, so no ring is missed.
-    fn wait(&self, seen: u64, limit: Option<Duration>) {
+    /// Returns whether it rang. At once if it did after `seen` was read, so no ring is
+    /// missed.
+    fn wait(&self, seen: u64, limit: Option<Duration>) -> bool {
         let deadline = limit.map(|limit| Instant::now() + limit);
         let mut rings = lock(&self.rings);
         while *rings == seen {
@@ -397,11 +398,12 @@ impl Alarm {
             };
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return;
+                return false;
             }
             let result = self.rang.wait_timeout(rings, left);
             rings = result.unwrap_or_else(PoisonError::into_inner).0;
         }
+        true
     }
 }
 
@@ -414,6 +416,16 @@ impl Default for Retry {
 }
 
 impl Retry {
+    /// Waits longer after each failure. When it rings somebody wants something now, so
+    /// it starts again from the shortest wait: writing many messages without a network
+    /// must not delay them.
+    fn wait(&mut self, alarm: &Alarm, seen: u64) {
+        let limit = self.next();
+        if alarm.wait(seen, Some(limit)) {
+            *self = Self::default();
+        }
+    }
+
     fn next(&mut self) -> Duration {
         let now = self.0;
         self.0 = (now * 2).min(LAST_RETRY);
@@ -457,9 +469,10 @@ mod tests {
         let alarm = Alarm::default();
         let seen = alarm.rings();
         alarm.ring();
-        alarm.wait(seen, None); // Would hang.
+        assert!(alarm.wait(seen, None)); // Would hang.
         let start = Instant::now();
-        alarm.wait(alarm.rings(), Some(Duration::from_millis(50)));
+        let rang = alarm.wait(alarm.rings(), Some(Duration::from_millis(50)));
+        assert!(!rang);
         assert!(start.elapsed() >= Duration::from_millis(50));
     }
 
@@ -468,5 +481,16 @@ mod tests {
         let mut retry = Retry::default();
         let waits: Vec<_> = (0..8).map(|_| retry.next().as_secs()).collect();
         assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+
+        // Someone writes: try soon again.
+        let alarm = Alarm::default();
+        let seen = alarm.rings();
+        alarm.ring();
+        retry.wait(&alarm, seen);
+        assert_eq!(retry.next(), FIRST_RETRY);
+        retry.0 = Duration::from_millis(1);
+        let seen = alarm.rings();
+        retry.wait(&alarm, seen); // Nobody does.
+        assert_eq!(retry.next(), Duration::from_millis(2));
     }
 }

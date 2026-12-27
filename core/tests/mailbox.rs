@@ -76,7 +76,8 @@ fn the_relay_cannot_link_the_two_directions_or_tell_messages_apart() {
         .unwrap();
     alice.join(&welcome).unwrap();
     let from_bob = bob.encrypt(&id, b"ciao").unwrap();
-    let from_alice = alice.encrypt(&id, &[b'x'; 500]).unwrap();
+    // With a renewal of her keys, which must not show either.
+    let from_alice = alice.encrypt(&id, &[b'x'; 350]).unwrap();
 
     // The problem: MLS alone repeats the group id in both directions.
     assert!(!windows(&from_bob).is_disjoint(&windows(&from_alice)));
