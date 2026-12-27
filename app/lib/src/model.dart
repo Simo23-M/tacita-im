@@ -1,0 +1,236 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import 'rust/api.dart';
+import 'system.dart';
+
+enum ConnectionStatus { online, offline, wrongRelay }
+
+/// What the screens show, read again whenever the core reports a change. The
+/// database is the only source: nothing here is kept in two places.
+///
+/// It also runs without a screen, to receive messages in the background.
+class AppModel extends ChangeNotifier {
+  AppModel(this.tacita, this.system) {
+    final now = WidgetsBinding.instance.lifecycleState;
+    _onScreen = now.isVisible;
+    _attended = now.isAttended;
+    // Not `onShow` and `onHide`: a window that opens after the app has started in
+    // the background goes from detached to resumed, without calling them.
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        final back = state.isAttended && !_attended;
+        _attended = state.isAttended;
+        // Chats that are open are now being read.
+        if (back) notifyListeners();
+        if (state.isVisible != _onScreen) {
+          unawaited(_setOnScreen(state.isVisible));
+        }
+        // Permissions may have changed while the system's settings were open.
+        if (state == AppLifecycleState.resumed) unawaited(_readBackground());
+      },
+    );
+    unawaited(_setOnScreen(_onScreen));
+    _updates = tacita.updates().listen(_onUpdate);
+    _events = system?.events.listen((event) {
+      if (event == SystemEvent.refresh) unawaited(_quietly(tacita.refresh()));
+    });
+    unawaited(_readBackground());
+  }
+
+  final Tacita tacita;
+
+  /// Null where notifications and sharing are not available.
+  final System? system;
+  late final StreamSubscription<AppUpdate> _updates;
+  late final StreamSubscription<SystemEvent>? _events;
+  late final AppLifecycleListener _lifecycle;
+
+  /// Null until read for the first time, or where it is not available.
+  BackgroundStatus? background;
+
+  /// The person has just refused, so they need to know how to change their mind.
+  bool notificationsRefused = false;
+
+  /// Null until read for the first time.
+  List<ChatSummary>? chats;
+  ConnectionStatus connection = ConnectionStatus.online;
+
+  /// The device cannot save new messages, or read the ones it has.
+  bool storageFailing = false;
+
+  late bool _onScreen;
+  late bool _attended;
+  bool _reading = false;
+  bool _readAgain = false;
+  bool _disposed = false;
+
+  /// How many unread messages of each chat the person already knows about.
+  final _known = <String, int>{};
+
+  /// Whether someone is looking at the app, so that what it shows has been read.
+  bool get attended => _attended;
+
+  ChatSummary? chat(String id) =>
+      chats?.where((chat) => chat.id == id).firstOrNull;
+
+  void _onUpdate(AppUpdate update) {
+    switch (update) {
+      case AppUpdate.chats:
+        storageFailing = false;
+        unawaited(reload());
+        return;
+      case AppUpdate.online:
+        connection = ConnectionStatus.online;
+      case AppUpdate.offline:
+        connection = ConnectionStatus.offline;
+      case AppUpdate.wrongRelay:
+        connection = ConnectionStatus.wrongRelay;
+      case AppUpdate.notSaved:
+        storageFailing = true;
+    }
+    notifyListeners();
+  }
+
+  /// Reads the chats. Changes that arrive meanwhile cause one more reading.
+  Future<void> reload() async {
+    _readAgain = true;
+    if (_reading) return;
+    _reading = true;
+    try {
+      while (_readAgain && !_disposed) {
+        _readAgain = false;
+        final first = chats == null;
+        final read = await tacita.chats();
+        if (_disposed) return;
+        chats = read;
+        notifyListeners();
+        await _updateNotifications(read, first: first);
+      }
+    } on Problem {
+      storageFailing = true;
+      if (!_disposed) notifyListeners();
+    } finally {
+      _reading = false;
+    }
+  }
+
+  Future<void> markRead(String chat) async {
+    try {
+      await tacita.markRead(chat: chat);
+    } on Problem {
+      // Not reading again: the chat would try once more, and so on without end.
+      return;
+    }
+    await reload();
+  }
+
+  /// Deletes a chat for good. The notification, if any, goes away on its own.
+  Future<void> delete(String chat) async {
+    await tacita.deleteChat(chat: chat);
+    await reload();
+  }
+
+  Future<void> setBackground(bool on) async {
+    final system = this.system!;
+    background = on ? await system.turnOn() : await system.turnOff();
+    notificationsRefused = on && !background!.allowed;
+    if (!_disposed) notifyListeners();
+    if (on && background!.on && !background!.battery) {
+      await system.allowBattery();
+    }
+  }
+
+  Future<void> _readBackground() async {
+    final status = await system?.status();
+    if (_disposed || status == null) return;
+    background = status;
+    if (status.allowed) notificationsRefused = false;
+    notifyListeners();
+  }
+
+  /// One notification for each chat with news, unless the person is looking at the
+  /// app. It goes away once the chat has been read or deleted.
+  Future<void> _updateNotifications(
+    List<ChatSummary> chats, {
+    required bool first,
+  }) async {
+    final system = this.system;
+    if (system == null) return;
+    final left = {for (final chat in chats) chat.id};
+    final deleted = _known.keys.where((id) => !left.contains(id)).toList();
+    for (final id in deleted) {
+      _known.remove(id);
+      await system.cancel(id);
+    }
+    for (final chat in chats) {
+      final known = _known[chat.id];
+      _known[chat.id] = chat.unread;
+      if (chat.unread == 0) {
+        // At the start there may be one left from the last time.
+        if (known != 0) await system.cancel(chat.id);
+      } else if (!_attended && chat.unread > (known ?? 0)) {
+        final status = background ?? await system.status();
+        // On a computer the switch is about running without a window.
+        if (!status.on && !isDesktop) continue;
+        await system.notify(
+          chat: chat.id,
+          name: chat.name,
+          unread: chat.unread,
+          // The first time these are old messages: show them again, silently.
+          alert: !first,
+        );
+      }
+    }
+  }
+
+  Future<void> _setOnScreen(bool onScreen) async {
+    _onScreen = onScreen;
+    await _quietly(tacita.setIdle(idle: !onScreen));
+    if (!onScreen || _disposed) return;
+    await _quietly(tacita.refresh());
+  }
+
+  /// For what is tried again anyway.
+  Future<void> _quietly(Future<void> action) async {
+    try {
+      await action;
+    } on Problem {
+      // The usual attempts go on in the background.
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_updates.cancel());
+    unawaited(_events?.cancel());
+    _lifecycle.dispose();
+    super.dispose();
+  }
+}
+
+extension on AppLifecycleState? {
+  /// Without a window the state is missing or detached.
+  bool get isVisible =>
+      this == AppLifecycleState.resumed || this == AppLifecycleState.inactive;
+
+  /// On a computer a window can be visible, or covered, while its owner is busy with
+  /// another one.
+  bool get isAttended =>
+      isDesktop ? this == AppLifecycleState.resumed : isVisible;
+}
+
+/// Gives the model to the screens below and rebuilds them when it changes.
+class ModelScope extends InheritedNotifier<AppModel> {
+  const ModelScope({required AppModel model, required super.child, super.key})
+    : super(notifier: model);
+
+  static AppModel of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ModelScope>()!.notifier!;
+
+  /// Without rebuilding when it changes. For use outside of `build`.
+  static AppModel read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ModelScope>()!.notifier!;
+}

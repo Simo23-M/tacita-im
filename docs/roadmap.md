@@ -5,12 +5,21 @@ There are no dates. A phase ends when its exit criterion is met.
 | Phase | Contents | Exit criterion |
 |---|---|---|
 | **0. Foundations** | Threat model, decisions, license, Flutter-Rust spike | OpenMLS runs behind Flutter on Android, iOS and web |
-| **1. Does it stand up?** | Core, server, 1:1 chat by QR code: command line first, then Android | Two phones exchange messages after both have been offline |
-| **2. Daily use** | iOS, desktop, notifications, multi-device, backup and recovery | Used daily by a few testers |
+| **1. Does it stand up?** | Core, server, 1:1 chat by QR code: command line first, then Android with notifications | Two phones exchange messages after both have been offline |
+| **2. Daily use** | iOS with notifications, desktop, multi-device, backup and recovery | Used daily by a few testers |
 | **3. Core features** | Groups, photos, files, voice notes | Stable closed beta |
 | **4. Finding people** | Usernames, optional phone number, anti-spam | Bulk lookups are blocked |
 | **5. Launch** | Web, external audit, reproducible builds, GDPR work | Serious audit findings are fixed |
 | **6. Later** | Bluetooth mesh, third-party relays, advertising section, calls | Each has its own design |
+
+## Current status
+
+- **Phase 0:** done except for the spike on iOS, which needs a Mac.
+- **Phase 1:** the [core](../core/README.md), a relay that
+  [saves what it receives](adr/0012-relay-storage.md), a
+  [command-line client](../cli/README.md) and an [app](../app/README.md) for
+  Android and [Linux](adr/0019-linux-app.md) work together in tests. Missing: trying them
+  on two real devices.
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 

@@ -1,0 +1,22 @@
+[package]
+name = "tacita-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "tacita"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
+tacita-core = { path = "../core" }
+tacita-net = { path = "../net" }
+tacita-qr = { path = "../qr" }
+
+[lints.rust]
+unsafe_code = "forbid"

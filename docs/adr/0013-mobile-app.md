@@ -1,0 +1,39 @@
+# 0013: The mobile app
+
+Status: accepted for development
+
+## Decision
+
+**Layers.** `core` holds the rules and the database, `net` sends and receives in the
+background, `app/rust` translates for Dart, Flutter draws. The command-line client uses
+the same `core` and `net`. Dart never sees keys, except the one below.
+
+**The database key** is 32 random bytes, encrypted with a key in the Android Keystore
+through `flutter_secure_storage`. The app never replaces a missing key and never
+deletes data by itself: the plugin does so by default when an error occurs, and that
+is switched off.
+
+**No backups.** Android's cloud backup and phone-to-phone transfer are off. An old
+database would bring back used keys ([ADR 0010](0010-local-storage.md)).
+
+**Leaving few traces.** Messages do not appear in the list of recent apps (Android 13
+and later), and the keyboard is asked not to learn from what is typed.
+
+**The relay is shown before accepting an invite,** because it will see the device's IP
+address ([ADR 0007](0007-ip-addresses.md)).
+
+## Alternatives
+
+- **Our own Keystore code:** fewer dependencies, but easy to get wrong across the many
+  Android versions.
+- **A passphrase at every start:** stronger if the phone is taken while unlocked, but
+  tiring. Could be offered as an option.
+
+## Consequences
+
+- Messages arrive while the app is open. For the rest of the time see
+  [ADR 0015](0015-notifications.md).
+- An invite sent through another app can be read there. That is why people compare
+  codes. Scanning it in person avoids that ([ADR 0014](0014-qr-codes.md)).
+- Losing or resetting the phone loses all chats.
+- Deleting chats and invites is described in [ADR 0016](0016-deleting-chats.md).

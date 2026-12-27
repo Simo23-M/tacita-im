@@ -12,3 +12,15 @@ add a new record that supersedes the old one.
 | [0005](0005-identity-and-discovery.md) | Keys as identity, optional discovery | Accepted |
 | [0006](0006-license.md) | AGPL-3.0 with app store permission | Accepted, app store wording needs legal review |
 | [0007](0007-ip-addresses.md) | Never share device IP addresses | Accepted |
+| [0008](0008-delivery-protocol.md) | First delivery protocol and invites | Accepted for development |
+| [0009](0009-sealed-envelopes.md) | Sealed envelopes | Accepted for development |
+| [0010](0010-local-storage.md) | Encrypted local storage | Accepted for development |
+| [0011](0011-relay-connections.md) | Encrypted connections and relay identity | Accepted for development |
+| [0012](0012-relay-storage.md) | What the relay keeps, and for how long | Accepted for development |
+| [0013](0013-mobile-app.md) | The mobile app | Accepted for development |
+| [0014](0014-qr-codes.md) | Invites as QR codes | Accepted for development |
+| [0015](0015-notifications.md) | Notifications without a push service | Accepted for development |
+| [0016](0016-deleting-chats.md) | Deleting chats | Accepted for development |
+| [0017](0017-relay-limits.md) | Limits for each client of a relay | Accepted for development |
+| [0018](0018-renewing-keys.md) | Renewing keys | Accepted for development |
+| [0019](0019-linux-app.md) | The Linux app | Accepted for development |

@@ -1,0 +1,490 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/strings.dart';
+import '../layout.dart';
+import '../model.dart';
+import '../problem.dart';
+import '../qr_view.dart';
+import '../rust/api.dart';
+import '../system.dart';
+import '../theme.dart';
+import 'chats.dart';
+import 'details.dart';
+
+class ChatScreen extends StatelessWidget {
+  const ChatScreen({required this.id, super.key});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final chat = ModelScope.of(context).chat(id);
+    final split = SplitScope.of(context);
+    final strings = Strings.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        // Beside the list there is nothing to go back to.
+        automaticallyImplyLeading: !split,
+        titleSpacing: split ? 24 : null,
+        title: Text(chatName(chat, strings)),
+        actions: [
+          IconButton(
+            tooltip: strings.details,
+            icon: const Icon(Icons.info_outline),
+            onPressed: () => unawaited(
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => DetailsScreen(id: id)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (!split) const ConnectionBanner(),
+            Expanded(
+              child: switch (chat?.state) {
+                null => const SizedBox.shrink(),
+                ChatState.invited => _InvitePanel(id: id),
+                ChatState.connecting => Center(
+                  child: Text(strings.stateConnecting),
+                ),
+                ChatState.ready => _Conversation(id: id),
+                ChatState.closed => _Conversation(id: id, closed: true),
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown until someone uses the invite.
+class _InvitePanel extends StatefulWidget {
+  const _InvitePanel({required this.id});
+
+  final String id;
+
+  @override
+  State<_InvitePanel> createState() => _InvitePanelState();
+}
+
+class _InvitePanelState extends State<_InvitePanel> {
+  Future<(String, QrCode?)?>? _invite;
+  bool _copied = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _invite ??= _read(ModelScope.of(context).tacita);
+  }
+
+  Future<(String, QrCode?)?> _read(Tacita tacita) async {
+    final text = await tacita.inviteText(chat: widget.id);
+    if (text == null) return null;
+    return (text, await tacita.inviteQr(chat: widget.id));
+  }
+
+  Future<void> _copy(String invite) async {
+    await Clipboard.setData(ClipboardData(text: invite));
+    if (mounted) setState(() => _copied = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return FutureBuilder(
+      future: _invite,
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(explain(snapshot.error!, strings)),
+          );
+        }
+        if (data == null) return const SizedBox.shrink();
+        final system = ModelScope.of(context).system;
+        final (invite, code) = data;
+        return PageList(
+          children: [
+            Text(
+              strings.inviteTitle,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              strings.inviteBody,
+              style: TextStyle(color: Palette.of(context).muted),
+            ),
+            const SizedBox(height: 24),
+            if (code != null) ...[
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: QrView(code, label: strings.qrLabel),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+            ],
+            if (system != null && system.canShare) ...[
+              FilledButton(
+                onPressed: () => unawaited(system.share(invite)),
+                child: Text(strings.share),
+              ),
+              const SizedBox(height: 12),
+            ],
+            OutlinedButton(
+              onPressed: () => unawaited(_copy(invite)),
+              child: Text(_copied ? strings.copied : strings.copy),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Conversation extends StatefulWidget {
+  const _Conversation({required this.id, this.closed = false});
+
+  final String id;
+
+  /// The other person has deleted the chat, so this copy can only be read.
+  final bool closed;
+
+  @override
+  State<_Conversation> createState() => _ConversationState();
+}
+
+class _ConversationState extends State<_Conversation> {
+  static const _page = 100;
+
+  final _text = TextEditingController();
+  final _scroll = ScrollController();
+  List<ChatMessage>? _messages;
+  int _limit = _page;
+  bool _sending = false;
+
+  /// Whether new messages can be considered read.
+  bool _visible = false;
+  Object? _problem;
+
+  /// Only the latest reading counts, if two overlap.
+  int _reading = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_loadOlder);
+  }
+
+  /// Runs at first and whenever the model reports a change.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final model = ModelScope.of(context);
+    // Also runs when a screen above this one is closed.
+    _visible = model.attended && (ModalRoute.isCurrentOf(context) ?? true);
+    unawaited(_load(model));
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(AppModel model) async {
+    final reading = ++_reading;
+    try {
+      final messages = await model.tacita.messages(
+        chat: widget.id,
+        limit: _limit,
+      );
+      if (!mounted || reading != _reading) return;
+      setState(() => _messages = messages);
+      if (_visible && (model.chat(widget.id)?.unread ?? 0) > 0) {
+        await model.markRead(widget.id);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _problem = error);
+    }
+  }
+
+  void _loadOlder() {
+    final messages = _messages;
+    if (messages == null || messages.length < _limit) return;
+    if (_scroll.position.extentAfter > 600) return;
+    _limit += _page;
+    unawaited(_load(ModelScope.of(context)));
+  }
+
+  /// On a computer Enter sends, and with Shift it starts a new line.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final enter =
+        event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (!isDesktop || !enter || HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    // While choosing a character, as in Chinese, Enter confirms it.
+    if (_text.value.isComposingRangeValid) return KeyEventResult.ignored;
+    if (event is KeyDownEvent) unawaited(_send());
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _send() async {
+    final text = _text.text.trim();
+    if (text.isEmpty || _sending) return;
+    final model = ModelScope.of(context);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    try {
+      await model.tacita.send(chat: widget.id, text: text);
+      // Only now: if it fails the text must not disappear.
+      _text.clear();
+      await model.reload();
+    } catch (error) {
+      _problem = error;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final messages = _messages;
+    return Column(
+      children: [
+        Expanded(
+          child: switch (messages) {
+            null => const SizedBox.shrink(),
+            [] when widget.closed => const SizedBox.shrink(),
+            [] => _Ready(id: widget.id),
+            _ => ListView.builder(
+              controller: _scroll,
+              // Starts from the bottom, where the latest message is.
+              reverse: true,
+              padding: const EdgeInsets.all(16),
+              itemCount: messages.length,
+              itemBuilder: (context, index) {
+                final message = messages[index];
+                final older = index + 1 < messages.length
+                    ? _time(messages[index + 1])
+                    : null;
+                final newDay =
+                    older == null ||
+                    !DateUtils.isSameDay(older, _time(message));
+                return Column(
+                  children: [
+                    if (newDay) _Day(_time(message)),
+                    _Bubble(message),
+                  ],
+                );
+              },
+            ),
+          },
+        ),
+        const Divider(),
+        if (widget.closed)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                strings.closedNotice,
+                style: TextStyle(color: Palette.of(context).muted),
+              ),
+            ),
+          ),
+        if (_problem case final problem?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                explain(problem, strings),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ),
+        if (!widget.closed)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Focus(
+                    canRequestFocus: false,
+                    onKeyEvent: _onKey,
+                    child: TextField(
+                      controller: _text,
+                      // On a phone this would open the keyboard over the messages.
+                      autofocus: isDesktop,
+                      // Keeps what is written here out of the keyboard's memory.
+                      enableIMEPersonalizedLearning: false,
+                      textCapitalization: TextCapitalization.sentences,
+                      keyboardType: TextInputType.multiline,
+                      minLines: 1,
+                      maxLines: 6,
+                      decoration: InputDecoration(
+                        hintText: strings.messageHint,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: strings.send,
+                  icon: const Icon(Icons.arrow_upward),
+                  color: Theme.of(context).colorScheme.primary,
+                  onPressed: _sending ? null : _send,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+DateTime _time(ChatMessage message) =>
+    DateTime.fromMillisecondsSinceEpoch(message.time * 1000);
+
+/// The moment to compare codes is before writing anything.
+class _Ready extends StatelessWidget {
+  const _Ready({required this.id});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Text(
+              strings.readyTitle,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              strings.readyBody,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Palette.of(context).muted),
+            ),
+            const SizedBox(height: 16),
+            TextButton(
+              onPressed: () => unawaited(
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DetailsScreen(id: id),
+                  ),
+                ),
+              ),
+              child: Text(strings.compareCodes),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Day extends StatelessWidget {
+  const _Day(this.day);
+
+  final DateTime day;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 16),
+    child: Text(
+      DateFormat.MMMMEEEEd(Localizations.localeOf(context).toString())
+          .format(day),
+      style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+    ),
+  );
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble(this.message);
+
+  final ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final strings = Strings.of(context);
+    final locale = Localizations.localeOf(context).toString();
+    final time = DateFormat.Hm(locale).format(_time(message));
+    return Align(
+      alignment: message.outgoing
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+        constraints: BoxConstraints(
+          maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
+        ),
+        decoration: BoxDecoration(
+          color: message.outgoing ? palette.sent : palette.received,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            SelectableText(
+              message.text,
+              style: const TextStyle(fontSize: 16, height: 1.35),
+            ),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  time,
+                  style: TextStyle(color: palette.muted, fontSize: 12),
+                ),
+                if (message.waiting) ...[
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.schedule,
+                    size: 13,
+                    color: palette.muted,
+                    semanticLabel: strings.waiting,
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,6 +1,8 @@
 # Architecture
 
-Status: draft. Nothing here is implemented yet.
+Status: draft. So far there are 1:1 conversations in the [core](../core/README.md),
+a relay, a [command-line client](../cli/README.md) and an
+[app](../app/README.md).
 
 ```mermaid
 flowchart LR
@@ -11,7 +13,7 @@ flowchart LR
   core -->|encrypted envelopes| delivery[Delivery service]
   delivery -->|encrypted blobs| blobs[Attachment store]
   delivery -.->|opt-in lookups| directory[Directory]
-  delivery -.->|content-free wake-up| push[APNs / FCM]
+  delivery -.->|content-free wake-up| push[Apple push, iOS only]
 ```
 
 ## Components
@@ -34,9 +36,10 @@ who choose a username or phone number.
 ## Addresses
 
 A queue address always includes its relay, for example
-`tacita://relay.example/q/<random>`. At launch there is one relay. Clients must
-still treat the host as data, so third-party relays can be opened later without
-a protocol change.
+`tacita://<relay key>@relay.example/q/<random>`. The client talks only to a server
+that has that key ([ADR 0011](adr/0011-relay-connections.md)). At launch there is one
+relay. Clients must still treat the address as data, so third-party relays can be
+opened later without a protocol change.
 
 ## IP addresses and forwarding
 
@@ -74,19 +77,24 @@ MLS changes membership and keys through *commits*, and each epoch accepts exactl
 one. Independent queues do not provide that order, so each group needs one
 agreed place to order its commits.
 
-The candidate design is a per-group *ordering log* on one relay: it accepts the
+Two devices do not need one: they take turns ([ADR 0018](adr/0018-renewing-keys.md)).
+For larger groups, the candidate design is a per-group *ordering log* on one relay: it accepts the
 first commit for an epoch and rejects the rest, without seeing contents. The cost
 is that this relay learns how active that group is. This must be settled by a
 separate ADR before groups or multi-device are built.
 
 ## A message, end to end
 
-1. The core encrypts the message with MLS and pads it.
-2. It writes the envelope to a local outbox, so a crash or lost connection loses nothing.
+1. The core encrypts the message with MLS, then pads it and seals it for the
+   recipient's queue ([ADR 0009](adr/0009-sealed-envelopes.md)).
+2. It saves the envelope, the history and the new key state together
+   ([ADR 0010](adr/0010-local-storage.md)), so a crash or lost connection loses nothing.
 3. It sends the envelope to its own relay, addressed to the queues of the recipient
    devices. If a queue is on another relay, the first relay forwards it.
-4. The recipient's relay stores it and, if needed, sends a content-free push.
-5. The recipient fetches, decrypts, stores, and only then confirms.
+4. The recipient's relay stores it until the device, which stays connected, takes it.
+   Android uses no push service ([ADR 0015](adr/0015-notifications.md)). iOS will need
+   a content-free push.
+5. The recipient fetches, opens the seal, decrypts, stores, and only then confirms.
 6. The relay deletes the envelope.
 
 Delivery is at least once, so the core must discard duplicates.
@@ -94,15 +102,16 @@ Delivery is at least once, so the core must discard duplicates.
 ## Transports
 
 Internet and, later, Bluetooth implement the same interface: carry opaque
-envelopes. Messages can be written offline; commits wait until the ordering log
-is reachable.
+envelopes. Messages can be written offline. In larger groups, commits will wait until
+the ordering log is reachable.
 
 ## Planned layout
 
 ```text
 core/      Rust: protocol, storage, sync
 server/    Rust: delivery, attachments, directory
-app/       Flutter
+cli/       Rust: command-line client for development
+app/       Flutter: Android and Linux
 docs/      Design documents and decisions
 spikes/    Throwaway experiments, never shipped
 ```

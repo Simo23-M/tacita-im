@@ -1,0 +1,35 @@
+name: tacita
+description: "Private messenger. Experimental and not audited."
+publish_to: 'none'
+version: 0.6.0+7
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  camera: ^0.12.2
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  # The same version as in rust/Cargo.toml and in the code generator.
+  flutter_rust_bridge: 2.13.0
+  flutter_secure_storage: ^11.2.0
+  intl: any
+  material_ui: ^1.1.0
+  path_provider: ^2.1.7
+  tacita_app:
+    path: rust_builder
+
+dev_dependencies:
+  camera_platform_interface: ^2.15.1
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  plugin_platform_interface: ^2.1.8
+
+flutter:
+  generate: true
+  uses-material-design: true

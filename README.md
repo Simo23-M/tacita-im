@@ -2,8 +2,9 @@
 
 Tacita: open source, privacy-first messenger. Named after the Roman goddess of silence.
 
-> **Status: design phase.** There is no usable app yet, and nothing here has
-> been audited. Do not rely on Tacita to protect real conversations.
+> **Status: early development.** There is a first [app for Android and
+> Linux](app/README.md) to experiment with, and nothing here has been audited. Do not
+> rely on Tacita to protect real conversations.
 
 ## Principles
 

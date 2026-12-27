@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Tacita
+Comment=Private messages
+Comment[it]=Messaggi privati
+Exec=/opt/tacita/tacita
+Icon=im.tacita.app
+Categories=Network;InstantMessaging;
+StartupWMClass=im.tacita.app
+Actions=quit;
+
+[Desktop Action quit]
+Name=Quit
+Name[it]=Esci
+Exec=/opt/tacita/tacita --quit

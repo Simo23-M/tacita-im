@@ -24,10 +24,10 @@ Write the core and the server in Rust.
 
 - Early progress is slower while Rust is learned.
 - The core stays synchronous where possible; async stays at the network edge.
-- The central parts of the core are written by the maintainer, who must be able
-  to explain every line of security-critical code.
+- The maintainer must be able to explain every line of security-critical code,
+  whoever wrote it.
 
 ## Revisit if
 
-After two in-memory clients exchange messages, the language is still a bigger
-obstacle than the problem. Then reduce Rust to a thin layer, or evaluate MLS++.
+The language stays a bigger obstacle than the problem for the maintainer. Then
+reduce Rust to a thin layer, or evaluate MLS++.

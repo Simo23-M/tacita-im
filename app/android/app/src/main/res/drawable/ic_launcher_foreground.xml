@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A speech bubble with a closed mouth: "tacita" means silent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M42,34 H66 A10,10 0 0 1 76,44 V56 A10,10 0 0 1 66,66 H52 L41,76 V66 A9,9 0 0 1 32,57 V44 A10,10 0 0 1 42,34 Z M45,48.2 H63 A1.8,1.8 0 0 1 63,51.8 H45 A1.8,1.8 0 0 1 45,48.2 Z" />
+</vector>

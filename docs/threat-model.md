@@ -43,10 +43,12 @@ even by running their own relay.
 scale, or write to people who never agreed to be contacted.
 
 **A thief with a locked device.** Must not read local history without unlocking it.
+Where a passphrase protects it, a weak one can be guessed offline.
 
 **A temporary compromise of device keys.** Past messages already deleted from the
 device stay protected (forward secrecy). Security recovers once the device
-updates its keys and the attacker is gone (post-compromise security).
+renews its keys, which happens as people write, if the attacker only listened
+(post-compromise security, [ADR 0018](adr/0018-renewing-keys.md)).
 
 ## Out of scope
 
@@ -65,16 +67,21 @@ These limits must be stated plainly to users.
 
 | Who | What they can observe |
 |---|---|
-| Your relay | Your IP address, connection times, activity of the queues you read, padded message sizes |
+| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
 | SMS provider (opt-in) | Phone numbers being verified |
-| Apple and Google | Which devices receive Tacita pushes, and when |
+| Apple, once there is an iOS app | Which devices receive Tacita pushes, and when |
+| Google | Nothing about messages: Android uses no push service ([ADR 0015](adr/0015-notifications.md)) |
 | App stores | Who installed the app |
 
 Queue addresses are random and not tied to an account. That removes the *record*
 of who talks to whom; it does not make correlation impossible.
+
+Envelopes are sealed for their queue, so nothing in them links the two directions of
+a conversation ([ADR 0009](adr/0009-sealed-envelopes.md)). While there is only one
+relay, IP addresses and timing still can.
 
 ## Platform caveats
 
@@ -95,9 +102,10 @@ protocol. We accept it and will not claim otherwise.
 1. Contacts can compare a safety code, and see a notice when a contact's devices change.
 2. Every device added to an account is visible to its owner and contacts.
 3. Message sizes are padded to fixed buckets.
-4. Push notifications contain no content, sender or conversation identifier.
+4. Push messages contain no content, sender or conversation identifier. What the
+   device shows by itself may name the sender, never the content.
 5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
-   only, for a short period still to be set.
+   only, for at most a day ([ADR 0017](adr/0017-relay-limits.md)).
 6. All parsing of remote input happens in memory-safe code and is fuzzed.
 7. No analytics or crash reporting without opt-in.
 8. No feature may expose a device's IP address to a contact. Calls go through a
