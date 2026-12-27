@@ -176,7 +176,7 @@ class AppModel extends ChangeNotifier {
         if (!status.on && !isDesktop) continue;
         await system.notify(
           chat: chat.id,
-          name: chat.name,
+          name: chat.title,
           unread: chat.unread,
           // The first time these are old messages: show them again, silently.
           alert: !first,
@@ -233,4 +233,10 @@ class ModelScope extends InheritedNotifier<AppModel> {
   /// Without rebuilding when it changes. For use outside of `build`.
   static AppModel read(BuildContext context) =>
       context.getInheritedWidgetOfExactType<ModelScope>()!.notifier!;
+}
+
+extension ChatTitle on ChatSummary {
+  /// What to call the other person: as this person chose, or else as they introduce
+  /// themselves. Empty if neither is known.
+  String get title => name.isEmpty ? theirName : name;
 }

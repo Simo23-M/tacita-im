@@ -70,6 +70,19 @@ mixin _Submitting<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Fills a field with what was used last.
+  Future<void> _propose(
+    Future<String?> Function() read,
+    TextEditingController field,
+  ) async {
+    try {
+      final last = await read();
+      if (mounted && last != null && field.text.isEmpty) field.text = last;
+    } catch (_) {
+      // Only a convenience: the field stays empty.
+    }
+  }
+
   /// Leaves the list of chats behind the new one.
   void showChat(String id) {
     if (mounted) Navigator.of(context).openChat(id);
@@ -106,16 +119,9 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(_proposeRelay(ModelScope.of(context)));
-  }
-
-  Future<void> _proposeRelay(AppModel model) async {
-    try {
-      final last = await model.tacita.lastRelay();
-      if (mounted && last != null && _relay.text.isEmpty) _relay.text = last;
-    } catch (_) {
-      // Only a convenience: the field stays empty.
-    }
+    final model = ModelScope.of(context);
+    unawaited(_propose(model.tacita.lastName, _name));
+    unawaited(_propose(model.tacita.lastRelay, _relay));
   }
 
   @override
@@ -127,7 +133,7 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
 
   Future<void> _create() => submit((model) async {
     final chat = await model.tacita.invite(
-      name: _name.text,
+      yourName: _name.text,
       relay: _relay.text,
     );
     await model.reload();
@@ -179,10 +185,19 @@ class AcceptScreen extends StatefulWidget {
 class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
   final _name = TextEditingController();
   final _invite = TextEditingController();
+  bool _proposed = false;
 
   /// Set once the invite has been read. Accepting shows this device's IP address
   /// to that host, so people decide first (ADR 0007).
   String? _host;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_proposed) return;
+    _proposed = true;
+    unawaited(_propose(ModelScope.of(context).tacita.lastName, _name));
+  }
 
   @override
   void dispose() {
@@ -206,7 +221,7 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
 
   Future<void> _accept() => submit((model) async {
     final chat = await model.tacita.accept(
-      name: _name.text,
+      yourName: _name.text,
       invite: _invite.text,
     );
     await model.reload();
@@ -284,7 +299,7 @@ class _NameField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Label(strings.nameLabel),
+        _Label(strings.yourNameLabel),
         TextField(
           controller: controller,
           autofocus: isDesktop,
@@ -293,7 +308,7 @@ class _NameField extends StatelessWidget {
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
-            helperText: strings.nameHelp,
+            helperText: strings.yourNameHelp,
             counterText: '',
           ),
         ),

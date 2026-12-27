@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{OptionalExtension as _, params};
 
 use crate::address::{QueueAddress, QueueId, RelayAddress};
-use crate::content::Content;
+use crate::content::{Content, clean_name};
 use crate::delivery::{Envelope, EnvelopeId, Inbox, Outbox};
 use crate::device::{ConversationId, Device, Identity};
 use crate::invite::Invite;
@@ -30,6 +30,8 @@ pub enum Event {
     Message(ConversationId, Content),
     /// The other side has deleted the chat. Nothing more can be sent.
     Closed(ConversationId),
+    /// The other side has said how it wants to be called.
+    Named(ConversationId),
     /// The envelope was invalid, or from a newer version of Tacita.
     Refused(Error),
 }
@@ -51,8 +53,13 @@ pub struct Message {
 pub struct Chat {
     /// Where its messages arrive. Identifies the chat on this device.
     pub queue: QueueId,
-    /// Chosen by this device's owner, empty at first. Never sent.
+    /// What this device's owner calls the other side, empty at first. Never sent.
     pub name: String,
+    /// How this device's owner introduces themselves here, or empty.
+    pub own_name: String,
+    /// How the other side introduces itself, or empty. Nobody has checked it: only the
+    /// identities prove who it is.
+    pub peer_name: String,
     /// Missing until someone uses the invite.
     pub conversation: Option<ConversationId>,
     /// Whether [`Client::send`] works already.
@@ -164,7 +171,8 @@ impl Client {
         self.store.transaction(|db| {
             let sql = "SELECT queue, name, conversations.id, peer IS NOT NULL, coalesce(closed, 0),
                               (SELECT count(*) FROM messages WHERE number > seen
-                               AND conversation = conversations.id AND NOT outgoing)
+                               AND conversation = conversations.id AND NOT outgoing),
+                              own_name, coalesce(peer_name, '')
                        FROM mailboxes LEFT JOIN conversations ON mailbox = queue
                        ORDER BY mailboxes.rowid";
             db.sql
@@ -178,6 +186,8 @@ impl Client {
                         connected: row.get(3)?,
                         closed: row.get(4)?,
                         unread: row.get(5)?,
+                        own_name: row.get(6)?,
+                        peer_name: row.get(7)?,
                         last: None,
                     })
                 })?
@@ -206,6 +216,38 @@ impl Client {
         })
     }
 
+    /// Chooses how the other side sees this device's owner. It is sent encrypted, now or
+    /// as soon as the other side can be written to.
+    pub fn introduce(&mut self, queue: QueueId, name: &str) -> Result<()> {
+        self.store.transaction(|db| {
+            let sql = "UPDATE mailboxes SET own_name = ?2 WHERE queue = ?1 AND own_name != ?2";
+            if db
+                .sql
+                .execute(sql, params![queue.to_bytes(), clean_name(name)])?
+                == 0
+            {
+                // The same as before, or there is no such chat.
+                return Mailbox::load(db, queue)?
+                    .map(drop)
+                    .ok_or(Error::UnknownConversation);
+            }
+            let sql = "SELECT id FROM conversations WHERE mailbox = ?1";
+            let conversation: Option<Vec<u8>> = db
+                .sql
+                .query_row(sql, [queue.to_bytes()], |row| row.get(0))
+                .optional()?;
+            let Some(id) = conversation else {
+                return Ok(());
+            };
+            match send_name(db, &ConversationId::from_bytes(id)) {
+                // It leaves on connecting, or it no longer matters.
+                Err(Error::NotConnected | Error::Closed) => Ok(()),
+                result => result,
+            }
+        })
+    }
+
+    /// Changes what this device's owner calls the other side.
     pub fn rename(&mut self, queue: QueueId, name: &str) -> Result<()> {
         self.store.transaction(|db| {
             let sql = "UPDATE mailboxes SET name = ?2 WHERE queue = ?1";
@@ -392,12 +434,23 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
                 "UPDATE conversations SET peer = ?2 WHERE id = ?1",
                 params![conversation.as_bytes(), peer.to_string()],
             )?;
+            let sql = "SELECT own_name != '' FROM mailboxes WHERE queue = ?1";
+            if db.sql.query_row(sql, [queue], |row| row.get(0))? {
+                send_name(db, &conversation)?;
+            }
             Event::Connected(conversation)
         }
         Content::Closed => {
             let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";
             db.sql.execute(sql, [conversation.as_bytes()])?;
             Event::Closed(conversation)
+        }
+        Content::Name(name) => {
+            db.sql.execute(
+                "UPDATE conversations SET peer_name = ?2 WHERE id = ?1",
+                params![conversation.as_bytes(), clean_name(&name)],
+            )?;
+            Event::Named(conversation)
         }
         Content::Text(_) => {
             record(db, &conversation, false, &content)?;
@@ -483,6 +536,16 @@ fn delete_conversation(
     db.sql
         .execute("DELETE FROM conversations WHERE id = ?1", [id])?;
     Ok(())
+}
+
+/// Tells the other side what this device's owner is called in this conversation.
+fn send_name(db: &Transaction, conversation: &ConversationId) -> Result<()> {
+    let sql = "SELECT own_name FROM mailboxes JOIN conversations ON mailbox = queue
+               WHERE conversations.id = ?1";
+    let name: String = db
+        .sql
+        .query_row(sql, [conversation.as_bytes()], |row| row.get(0))?;
+    enqueue(db, conversation, &Content::Name(name)).map(drop)
 }
 
 /// Encrypts for the other side and queues the result.

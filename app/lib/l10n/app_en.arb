@@ -22,8 +22,8 @@
   },
   "bannerOffline": "Offline. Your messages will leave as soon as the relay answers.",
   "bannerStorage": "This device cannot save messages. Free some space.",
-  "nameLabel": "Name",
-  "nameHelp": "Only you see it.",
+  "nameLabel": "What you call this person",
+  "nameHelp": "Only you see it. If you leave it empty, you see the name they give.",
   "relayLabel": "Relay address",
   "relayHelp": "The relay prints it when it starts: a long key, @, and where it is.",
   "create": "Create",
@@ -101,6 +101,17 @@
     "placeholders": {
       "count": {
         "type": "int"
+      }
+    }
+  },
+  "nameHelpIntroduced": "Only you see it. They call themselves “{name}”.",
+  "yourNameLabel": "Your name",
+  "yourNameHelp": "The other person sees it. The relay does not.",
+  "invite": "Invite",
+  "@nameHelpIntroduced": {
+    "placeholders": {
+      "name": {
+        "type": "String"
       }
     }
   }

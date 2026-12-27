@@ -32,6 +32,21 @@ fn two_users_exchange_messages() {
 }
 
 #[test]
+fn both_names_arrive_on_their_own() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    let invite = alice.messenger.invite(&relay).unwrap();
+    let queue = invite.destination.address().queue();
+    alice.messenger.introduce(queue, "Alice").unwrap();
+    let queue = bob.messenger.accept(&invite, &relay).unwrap();
+    bob.messenger.introduce(queue, "Bob").unwrap();
+    for (user, expected) in [(&alice, "Bob"), (&bob, "Alice")] {
+        user.wait(|update| matches!(update, Update::Received(Event::Named(_))).then_some(()));
+        assert_eq!(user.chats()[0].peer_name, expected);
+    }
+}
+
+#[test]
 fn each_chat_stays_separate() {
     let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
     let (alice, bob, carol) = (User::new(), User::new(), User::new());

@@ -7,14 +7,14 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `code`, `find`, `from_core`, `from_messenger`, `hex`, `message`, `parse_invite`, `summary`, `with_client`
+// These functions are ignored because they are not marked as `pub`: `code`, `find`, `from_core`, `from_messenger`, `hex`, `introduce_on`, `message`, `parse_invite`, `summary`, `with_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>>
 abstract class Tacita implements RustOpaqueInterface {
   /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
-  /// first. Returns the chat's id.
-  Future<String> accept({required String name, required String invite});
+  /// first. The other person will see `your_name`. Returns the chat's id.
+  Future<String> accept({required String yourName, required String invite});
 
   /// The most recent first.
   Future<List<ChatSummary>> chats();
@@ -26,8 +26,12 @@ abstract class Tacita implements RustOpaqueInterface {
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
 
-  /// Creates a chat and the invite for it. Returns the chat's id.
-  Future<String> invite({required String name, required String relay});
+  /// Changes what the other person sees.
+  Future<void> introduce({required String chat, required String yourName});
+
+  /// Creates a chat and the invite for it. The other person will see `your_name`.
+  /// Returns the chat's id.
+  Future<String> invite({required String yourName, required String relay});
 
   /// The host that will see this device's IP address if the invite is accepted.
   Future<String> inviteHost({required String invite});
@@ -37,6 +41,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// The text to send to the person invited, until they use it.
   Future<String?> inviteText({required String chat});
+
+  /// The name used last to introduce oneself, to propose it again.
+  Future<String?> lastName();
 
   /// The relay used last, to propose it again.
   Future<String?> lastRelay();
@@ -58,6 +65,7 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
 
+  /// Changes what this device's owner calls the other person.
   Future<void> rename({required String chat, required String name});
 
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
@@ -141,7 +149,15 @@ enum ChatState {
 class ChatSummary {
   /// Identifies the chat on this device.
   final String id;
+
+  /// What this device's owner calls the other person, or empty. Only they see it.
   final String name;
+
+  /// How the other person introduces themselves, or empty. Nobody has checked it.
+  final String theirName;
+
+  /// What the other person sees, or empty.
+  final String yourName;
   final ChatState state;
 
   /// How many messages nobody has looked at yet.
@@ -151,6 +167,8 @@ class ChatSummary {
   const ChatSummary({
     required this.id,
     required this.name,
+    required this.theirName,
+    required this.yourName,
     required this.state,
     required this.unread,
     this.last,
@@ -160,6 +178,8 @@ class ChatSummary {
   int get hashCode =>
       id.hashCode ^
       name.hashCode ^
+      theirName.hashCode ^
+      yourName.hashCode ^
       state.hashCode ^
       unread.hashCode ^
       last.hashCode;
@@ -171,6 +191,8 @@ class ChatSummary {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
+          theirName == other.theirName &&
+          yourName == other.yourName &&
           state == other.state &&
           unread == other.unread &&
           last == other.last;

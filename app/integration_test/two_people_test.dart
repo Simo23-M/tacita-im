@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
@@ -41,7 +42,7 @@ void main() {
     await waitFor(find.byType(FilledButton));
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'Bob');
+    await tester.enterText(find.byType(TextField).first, 'Alice');
     await tester.enterText(find.byType(TextField).last, relay);
     await tester.tap(find.byType(FilledButton));
     await waitFor(find.byType(OutlinedButton));
@@ -70,11 +71,13 @@ void main() {
     // Broken into lines, as some chat apps do.
     final broken = '${invite.substring(0, 200)}\n${invite.substring(200)}\n';
     expect(relay, endsWith(await bob.inviteHost(invite: broken)));
-    final chat = await bob.accept(name: 'Alice', invite: broken);
+    final chat = await bob.accept(yourName: 'Bob', invite: broken);
     await bob.send(chat: chat, text: 'ciao da Bob');
 
     // The invite gives way to the conversation by itself.
     await waitFor(find.text('ciao da Bob'));
+    // Each side sees the name that the other gave.
+    await waitFor(find.text('Bob'));
     await tester.enterText(find.byType(TextField), 'ciao da Alice');
     await tester.tap(find.byIcon(Icons.arrow_upward));
     await waitFor(find.text('ciao da Alice'));
@@ -86,6 +89,7 @@ void main() {
     } while (messages.length < 2 && DateTime.now().isBefore(end));
     expect(messages.first.text, 'ciao da Alice');
     expect(messages.first.outgoing, isFalse);
+    expect((await bob.chats()).single.theirName, 'Alice');
 
     // Both see the same two codes, the other way round.
     final codes = (await bob.codes(chat: chat))!;
@@ -98,11 +102,17 @@ void main() {
 
     // Its own invite is of no use to Alice.
     await expectLater(
-      bob.accept(name: '', invite: 'tacita://nonsense'),
+      bob.accept(yourName: '', invite: 'tacita://nonsense'),
       throwsA(Problem.invalidInvite),
     );
 
     // Bob is told that Alice has deleted the chat.
+    await tester.dragUntilVisible(
+      find.byType(OutlinedButton),
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(OutlinedButton));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);

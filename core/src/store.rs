@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_3.sql"),
     include_str!("schema_4.sql"),
     include_str!("schema_5.sql"),
+    include_str!("schema_6.sql"),
 ];
 
 /// What unlocks the database. Deliberately without `Debug`.
@@ -145,7 +146,8 @@ mod tests {
     #[test]
     fn upgrades_once_and_refuses_a_newer_database() {
         let mut store = Store::in_memory().unwrap();
-        let add = ["", "", "", "", "", "CREATE TABLE added (x INTEGER)"];
+        let mut add = vec![""; MIGRATIONS.len()];
+        add.push("CREATE TABLE added (x INTEGER)");
         store.upgrade(&add).unwrap();
         // Would fail if it created the table again.
         store.upgrade(&add).unwrap();
@@ -155,17 +157,12 @@ mod tests {
     #[test]
     fn a_failed_upgrade_changes_nothing() {
         let mut store = Store::in_memory().unwrap();
-        let broken = [
-            "",
-            "",
-            "",
-            "",
-            "",
-            "CREATE TABLE added (x INTEGER)",
-            "nonsense",
-        ];
+        let mut upgrade = vec![""; MIGRATIONS.len()];
+        upgrade.push("CREATE TABLE added (x INTEGER)");
+        let mut broken = upgrade.clone();
+        broken.push("nonsense");
         assert!(store.upgrade(&broken).is_err());
-        store.upgrade(&broken[..6]).unwrap();
+        store.upgrade(&upgrade).unwrap();
     }
 
     #[test]

@@ -9,7 +9,7 @@ import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 
-/// The name of a chat and the codes that prove who is on the other side.
+/// The names of a chat and the codes that prove who is on the other side.
 class DetailsScreen extends StatefulWidget {
   const DetailsScreen({required this.id, super.key});
 
@@ -20,11 +20,7 @@ class DetailsScreen extends StatefulWidget {
 }
 
 class _DetailsScreenState extends State<DetailsScreen> {
-  final _name = TextEditingController();
   Future<SafetyCodes?>? _codes;
-
-  /// How the last renaming went.
-  String? _outcome;
 
   /// Why the chat could not be deleted.
   Object? _problem;
@@ -35,30 +31,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
     final model = ModelScope.of(context);
     // Just deleted: this screen is on its way out.
     if (_codes != null && model.chat(widget.id) == null) return;
-    if (_codes == null) _name.text = model.chat(widget.id)?.name ?? '';
     // Again at every change: the other person may join while this is open.
     _codes = model.tacita.codes(chat: widget.id);
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  Future<void> _rename() async {
-    final model = ModelScope.of(context);
-    final strings = Strings.of(context);
-    FocusScope.of(context).unfocus();
-    String result;
-    try {
-      await model.tacita.rename(chat: widget.id, name: _name.text);
-      await model.reload();
-      result = strings.saved;
-    } catch (error) {
-      result = explain(error, strings);
-    }
-    if (mounted) setState(() => _outcome = result);
   }
 
   Future<void> _delete(ChatState? state) async {
@@ -101,7 +75,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final state = ModelScope.of(context).chat(widget.id)?.state;
+    final model = ModelScope.of(context);
+    final chat = model.chat(widget.id);
+    final state = chat?.state;
+    final theirName = chat?.theirName ?? '';
     final error = Theme.of(context).colorScheme.error;
     final muted = Palette.of(context).muted;
     final heading = Theme.of(context).textTheme.titleMedium;
@@ -110,25 +87,22 @@ class _DetailsScreenState extends State<DetailsScreen> {
       body: SafeArea(
         child: PageList(
           children: [
-            Text(strings.nameLabel, style: heading),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _name,
-              maxLength: 60,
-              enableIMEPersonalizedLearning: false,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => setState(() => _outcome = null),
-              onSubmitted: (_) => unawaited(_rename()),
-              decoration: InputDecoration(
-                helperText: _outcome ?? strings.nameHelp,
-                counterText: '',
-                suffixIcon: IconButton(
-                  tooltip: strings.save,
-                  icon: const Icon(Icons.check),
-                  onPressed: () => unawaited(_rename()),
-                ),
-              ),
+            _NameEditor(
+              label: strings.nameLabel,
+              help: theirName.isEmpty
+                  ? strings.nameHelp
+                  : strings.nameHelpIntroduced(theirName),
+              hint: theirName,
+              initial: chat?.name ?? '',
+              save: (name) => model.tacita.rename(chat: widget.id, name: name),
+            ),
+            const SizedBox(height: 32),
+            _NameEditor(
+              label: strings.yourNameLabel,
+              help: strings.yourNameHelp,
+              initial: chat?.yourName ?? '',
+              save: (name) =>
+                  model.tacita.introduce(chat: widget.id, yourName: name),
             ),
             const SizedBox(height: 32),
             Text(strings.codesTitle, style: heading),
@@ -184,6 +158,82 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
 String _deleteLabel(ChatState? state, Strings strings) =>
     state == ChatState.invited ? strings.deleteInvite : strings.deleteChat;
+
+class _NameEditor extends StatefulWidget {
+  const _NameEditor({
+    required this.label,
+    required this.help,
+    required this.initial,
+    required this.save,
+    this.hint,
+  });
+
+  final String label;
+  final String help;
+  final String? hint;
+  final String initial;
+  final Future<void> Function(String) save;
+
+  @override
+  State<_NameEditor> createState() => _NameEditorState();
+}
+
+class _NameEditorState extends State<_NameEditor> {
+  late final _name = TextEditingController(text: widget.initial);
+
+  /// How the last saving went.
+  String? _outcome;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final model = ModelScope.of(context);
+    final strings = Strings.of(context);
+    FocusScope.of(context).unfocus();
+    String result;
+    try {
+      await widget.save(_name.text);
+      await model.reload();
+      result = strings.saved;
+    } catch (error) {
+      result = explain(error, strings);
+    }
+    if (mounted) setState(() => _outcome = result);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(widget.label, style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _name,
+        maxLength: 60,
+        enableIMEPersonalizedLearning: false,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.done,
+        onChanged: (_) => setState(() => _outcome = null),
+        onSubmitted: (_) => unawaited(_save()),
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          helperText: _outcome ?? widget.help,
+          helperMaxLines: 3,
+          counterText: '',
+          suffixIcon: IconButton(
+            tooltip: Strings.of(context).save,
+            icon: const Icon(Icons.check),
+            onPressed: () => unawaited(_save()),
+          ),
+        ),
+      ),
+    ],
+  );
+}
 
 class _Code extends StatelessWidget {
   const _Code(this.label, this.code);

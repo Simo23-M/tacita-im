@@ -130,6 +130,13 @@ impl Messenger {
         Ok(queue)
     }
 
+    /// Chooses how the other side sees this device's owner. See [`Client::introduce`].
+    pub fn introduce(&self, queue: QueueId, name: &str) -> Result<()> {
+        self.with_client(|client| client.introduce(queue, name))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Saves a text, which leaves as soon as the relay can be reached.
     pub fn send(&self, conversation: &ConversationId, text: &str) -> Result<()> {
         self.with_client(|client| client.send(conversation, text))?;
@@ -339,6 +346,10 @@ impl Shared {
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
         if let Some(event) = event {
+            if matches!(event, Event::Connected(_)) {
+                // Perhaps a name was waiting to be sent.
+                self.alarm.ring();
+            }
             (self.on_update)(Update::Received(event));
         }
         Ok(true)

@@ -230,8 +230,9 @@ class _Unread extends StatelessWidget {
 }
 
 String chatName(ChatSummary? chat, Strings strings) {
-  final name = chat?.name ?? '';
-  return name.isEmpty ? strings.unnamed : name;
+  final title = chat?.title ?? '';
+  if (title.isNotEmpty) return title;
+  return chat?.state == ChatState.invited ? strings.invite : strings.unnamed;
 }
 
 /// The time if it was today, otherwise the date.

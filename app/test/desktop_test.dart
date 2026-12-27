@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/rust/api.dart';
 
 import 'fake.dart';
@@ -111,6 +112,12 @@ void main() {
     await tester.tap(find.text('Bob'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Details'));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Delete chat'),
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete chat'));
     await tester.pumpAndSettle();

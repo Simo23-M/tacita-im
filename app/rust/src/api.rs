@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use flutter_rust_bridge::frb;
-use tacita_core::address::RelayAddress;
+use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::{self, Client, Event};
 use tacita_core::content::Content;
 use tacita_core::device::Identity;
@@ -69,7 +69,12 @@ pub enum ChatState {
 pub struct ChatSummary {
     /// Identifies the chat on this device.
     pub id: String,
+    /// What this device's owner calls the other person, or empty. Only they see it.
     pub name: String,
+    /// How the other person introduces themselves, or empty. Nobody has checked it.
+    pub their_name: String,
+    /// What the other person sees, or empty.
+    pub your_name: String,
     pub state: ChatState,
     /// How many messages nobody has looked at yet.
     pub unread: u32,
@@ -172,12 +177,20 @@ impl Tacita {
         Ok(last.map(|mailbox| mailbox.address().relay().to_string()))
     }
 
-    /// Creates a chat and the invite for it. Returns the chat's id.
-    pub fn invite(&self, name: String, relay: String) -> Result<String, Problem> {
+    /// The name used last to introduce oneself, to propose it again.
+    pub fn last_name(&self) -> Result<Option<String>, Problem> {
+        let chats = self.with_client(Client::chats)?.into_iter();
+        let mut names = chats.map(|chat| chat.own_name).rev();
+        Ok(names.find(|name| !name.is_empty()))
+    }
+
+    /// Creates a chat and the invite for it. The other person will see `your_name`.
+    /// Returns the chat's id.
+    pub fn invite(&self, your_name: String, relay: String) -> Result<String, Problem> {
         let relay: RelayAddress = relay.trim().parse().map_err(|_| Problem::InvalidRelay)?;
         let invite = self.messenger.invite(&relay).map_err(from_messenger)?;
         let queue = invite.destination.address().queue();
-        self.with_client(|client| client.rename(queue, name.trim()))?;
+        self.introduce_on(queue, &your_name)?;
         Ok(hex(&queue.to_bytes()))
     }
 
@@ -213,15 +226,15 @@ impl Tacita {
     }
 
     /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
-    /// first. Returns the chat's id.
-    pub fn accept(&self, name: String, invite: String) -> Result<String, Problem> {
+    /// first. The other person will see `your_name`. Returns the chat's id.
+    pub fn accept(&self, your_name: String, invite: String) -> Result<String, Problem> {
         let invite = parse_invite(&invite)?;
         let relay = invite.destination.address().relay();
         let queue = self
             .messenger
             .accept(&invite, relay)
             .map_err(from_messenger)?;
-        self.with_client(|client| client.rename(queue, name.trim()))?;
+        self.introduce_on(queue, &your_name)?;
         Ok(hex(&queue.to_bytes()))
     }
 
@@ -231,9 +244,15 @@ impl Tacita {
         self.with_client(|client| client.mark_read(queue))
     }
 
+    /// Changes what this device's owner calls the other person.
     pub fn rename(&self, chat: String, name: String) -> Result<(), Problem> {
         let queue = self.find(&chat)?.queue;
         self.with_client(|client| client.rename(queue, name.trim()))
+    }
+
+    /// Changes what the other person sees.
+    pub fn introduce(&self, chat: String, your_name: String) -> Result<(), Problem> {
+        self.introduce_on(self.find(&chat)?.queue, &your_name)
     }
 
     /// Deletes a chat, or an invite, with its messages. The relay and the other person
@@ -267,6 +286,12 @@ impl Tacita {
         self.messenger.set_idle(idle).map_err(from_messenger)
     }
 
+    fn introduce_on(&self, queue: QueueId, name: &str) -> Result<(), Problem> {
+        self.messenger
+            .introduce(queue, name)
+            .map_err(from_messenger)
+    }
+
     fn with_client<T>(
         &self,
         work: impl FnOnce(&mut Client) -> tacita_core::Result<T>,
@@ -286,6 +311,8 @@ fn summary(chat: client::Chat) -> ChatSummary {
     ChatSummary {
         id: hex(&chat.queue.to_bytes()),
         name: chat.name,
+        their_name: chat.peer_name,
+        your_name: chat.own_name,
         state: match (&chat.conversation, chat.connected) {
             _ if chat.closed => ChatState::Closed,
             (None, _) => ChatState::Invited,

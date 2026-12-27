@@ -13,6 +13,8 @@ class FakeTacita implements Tacita {
   final messageLists = <String, List<ChatMessage>>{};
   final sent = <String>[];
   final unread = <String, int>{};
+  final theirNames = <String, String>{};
+  final yourNames = <String, String>{};
   bool? idle;
   bool readOnly = false;
   Problem? failure;
@@ -32,6 +34,8 @@ class FakeTacita implements Tacita {
   ChatSummary _chat(String name, ChatState state) => ChatSummary(
     id: name,
     name: name,
+    theirName: '',
+    yourName: '',
     state: state,
     last: messageLists[name]?.firstOrNull,
     unread: unread[name] ?? 0,
@@ -51,6 +55,8 @@ class FakeTacita implements Tacita {
       ChatSummary(
         id: chat.id,
         name: chat.name,
+        theirName: theirNames[chat.id] ?? '',
+        yourName: yourNames[chat.id] ?? '',
         state: chat.state,
         last: messageLists[chat.id]?.firstOrNull,
         unread: unread[chat.id] ?? 0,
@@ -83,11 +89,34 @@ class FakeTacita implements Tacita {
   Future<String?> lastRelay() async => goodRelay;
 
   @override
-  Future<String> invite({required String name, required String relay}) async {
+  Future<String?> lastName() async => yourNames.values.lastOrNull;
+
+  /// The new chat has no name, and its id is `new`.
+  @override
+  Future<String> invite({
+    required String yourName,
+    required String relay,
+  }) async {
     if (relay != goodRelay) throw Problem.invalidRelay;
-    add(name, ChatState.invited);
-    return _answer(name);
+    return _create(yourName, ChatState.invited);
   }
+
+  String _create(String yourName, ChatState state) {
+    _answer(null);
+    add('new', state);
+    chatList.last = _summary(chatList.last, name: '');
+    yourNames['new'] = yourName;
+    return 'new';
+  }
+
+  ChatSummary _summary(ChatSummary chat, {required String name}) => ChatSummary(
+    id: chat.id,
+    name: name,
+    theirName: '',
+    yourName: '',
+    state: chat.state,
+    unread: 0,
+  );
 
   @override
   Future<String?> inviteText({required String chat}) async => goodInvite;
@@ -110,21 +139,21 @@ class FakeTacita implements Tacita {
       invite == goodInvite ? 'relay.example' : throw Problem.invalidInvite;
 
   @override
-  Future<String> accept({required String name, required String invite}) async {
-    _answer(null);
-    add(name, ChatState.ready);
-    return name;
-  }
+  Future<String> accept({
+    required String yourName,
+    required String invite,
+  }) async => _create(yourName, ChatState.ready);
+
+  @override
+  Future<void> introduce({
+    required String chat,
+    required String yourName,
+  }) async => yourNames[chat] = yourName;
 
   @override
   Future<void> rename({required String chat, required String name}) async {
     final index = chatList.indexWhere((candidate) => candidate.id == chat);
-    chatList[index] = ChatSummary(
-      id: chat,
-      name: name,
-      state: chatList[index].state,
-      unread: 0,
-    );
+    chatList[index] = _summary(chatList[index], name: name);
   }
 
   @override

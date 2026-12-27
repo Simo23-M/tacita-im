@@ -15,8 +15,8 @@
   "previewYou": "Tu: {text}",
   "bannerOffline": "Offline. I messaggi partiranno appena il relay risponde.",
   "bannerStorage": "Questo dispositivo non riesce a salvare i messaggi. Libera un po' di spazio.",
-  "nameLabel": "Nome",
-  "nameHelp": "Lo vedi solo tu.",
+  "nameLabel": "Come chiami questa persona",
+  "nameHelp": "Lo vedi solo tu. Se lo lasci vuoto, vedi il nome che si dà.",
   "relayLabel": "Indirizzo del relay",
   "relayHelp": "Lo stampa il relay quando si avvia: una lunga chiave, @ e dove si trova.",
   "create": "Crea",
@@ -82,5 +82,9 @@
   "problemLockedDesktop": "La chiave che apre i tuoi messaggi è nel portachiavi del sistema, che non la restituisce. Sbloccalo, oppure installane uno come GNOME Keyring o KWallet, e riprova. Se la chiave è persa, i messaggi non si possono recuperare: per ricominciare elimina la cartella ~/.local/share/im.tacita.app.",
   "backgroundBodyDesktop": "Chiudendo la finestra Tacita si nasconde, resta collegata al tuo relay e parte anche insieme alla sessione. Per uscire premi Ctrl+Q. Le notifiche dicono chi ha scritto, mai che cosa.",
   "chooseChat": "Scegli una chat",
-  "newMessages": "{count, plural, one{Nuovo messaggio} other{{count} nuovi messaggi}}"
+  "newMessages": "{count, plural, one{Nuovo messaggio} other{{count} nuovi messaggi}}",
+  "nameHelpIntroduced": "Lo vedi solo tu. Si presenta come «{name}».",
+  "yourNameLabel": "Il tuo nome",
+  "yourNameHelp": "Lo vede l'altra persona. Il relay no.",
+  "invite": "Invito"
 }

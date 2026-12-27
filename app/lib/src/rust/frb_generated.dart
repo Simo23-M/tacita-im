@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -540755;
+  int get rustContentHash => -869844415;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,7 +81,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 abstract class RustLibApi extends BaseApi {
   Future<String> crateApiTacitaAccept({
     required Tacita that,
-    required String name,
+    required String yourName,
     required String invite,
   });
 
@@ -97,9 +97,15 @@ abstract class RustLibApi extends BaseApi {
     required String chat,
   });
 
+  Future<void> crateApiTacitaIntroduce({
+    required Tacita that,
+    required String chat,
+    required String yourName,
+  });
+
   Future<String> crateApiTacitaInvite({
     required Tacita that,
-    required String name,
+    required String yourName,
     required String relay,
   });
 
@@ -117,6 +123,8 @@ abstract class RustLibApi extends BaseApi {
     required Tacita that,
     required String chat,
   });
+
+  Future<String?> crateApiTacitaLastName({required Tacita that});
 
   Future<String?> crateApiTacitaLastRelay({required Tacita that});
 
@@ -183,7 +191,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<String> crateApiTacitaAccept({
     required Tacita that,
-    required String name,
+    required String yourName,
     required String invite,
   }) {
     return handler.executeNormal(
@@ -194,7 +202,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_String(name, serializer);
+          sse_encode_String(yourName, serializer);
           sse_encode_String(invite, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -208,7 +216,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaAcceptConstMeta,
-        argValues: [that, name, invite],
+        argValues: [that, yourName, invite],
         apiImpl: this,
       ),
     );
@@ -216,7 +224,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiTacitaAcceptConstMeta => const TaskConstMeta(
     debugName: "Tacita_accept",
-    argNames: ["that", "name", "invite"],
+    argNames: ["that", "yourName", "invite"],
   );
 
   @override
@@ -325,9 +333,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaIntroduce({
+    required Tacita that,
+    required String chat,
+    required String yourName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          sse_encode_String(yourName, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaIntroduceConstMeta,
+        argValues: [that, chat, yourName],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaIntroduceConstMeta => const TaskConstMeta(
+    debugName: "Tacita_introduce",
+    argNames: ["that", "chat", "yourName"],
+  );
+
+  @override
   Future<String> crateApiTacitaInvite({
     required Tacita that,
-    required String name,
+    required String yourName,
     required String relay,
   }) {
     return handler.executeNormal(
@@ -338,12 +385,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_String(name, serializer);
+          sse_encode_String(yourName, serializer);
           sse_encode_String(relay, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -352,7 +399,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaInviteConstMeta,
-        argValues: [that, name, relay],
+        argValues: [that, yourName, relay],
         apiImpl: this,
       ),
     );
@@ -360,7 +407,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiTacitaInviteConstMeta => const TaskConstMeta(
     debugName: "Tacita_invite",
-    argNames: ["that", "name", "relay"],
+    argNames: ["that", "yourName", "relay"],
   );
 
   @override
@@ -380,7 +427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -417,7 +464,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -454,7 +501,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -475,6 +522,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<String?> crateApiTacitaLastName({required Tacita that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaLastNameConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaLastNameConstMeta =>
+      const TaskConstMeta(debugName: "Tacita_last_name", argNames: ["that"]);
+
+  @override
   Future<String?> crateApiTacitaLastRelay({required Tacita that}) {
     return handler.executeNormal(
       NormalTask(
@@ -487,7 +565,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -522,7 +600,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -561,7 +639,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 13,
             port: port_,
           );
         },
@@ -595,7 +673,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 14,
             port: port_,
           );
         },
@@ -627,7 +705,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 15,
             port: port_,
           );
         },
@@ -664,7 +742,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 16,
             port: port_,
           );
         },
@@ -707,7 +785,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 17,
             port: port_,
           );
         },
@@ -746,7 +824,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 18,
             port: port_,
           );
         },
@@ -783,7 +861,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 19,
             port: port_,
           );
         },
@@ -819,7 +897,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 18,
+              funcId: 20,
               port: port_,
             );
           },
@@ -948,14 +1026,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary dco_decode_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ChatSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
-      state: dco_decode_chat_state(arr[2]),
-      unread: dco_decode_u_32(arr[3]),
-      last: dco_decode_opt_box_autoadd_chat_message(arr[4]),
+      theirName: dco_decode_String(arr[2]),
+      yourName: dco_decode_String(arr[3]),
+      state: dco_decode_chat_state(arr[4]),
+      unread: dco_decode_u_32(arr[5]),
+      last: dco_decode_opt_box_autoadd_chat_message(arr[6]),
     );
   }
 
@@ -1194,12 +1274,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
+    var var_theirName = sse_decode_String(deserializer);
+    var var_yourName = sse_decode_String(deserializer);
     var var_state = sse_decode_chat_state(deserializer);
     var var_unread = sse_decode_u_32(deserializer);
     var var_last = sse_decode_opt_box_autoadd_chat_message(deserializer);
     return ChatSummary(
       id: var_id,
       name: var_name,
+      theirName: var_theirName,
+      yourName: var_yourName,
       state: var_state,
       unread: var_unread,
       last: var_last,
@@ -1478,6 +1562,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
+    sse_encode_String(self.theirName, serializer);
+    sse_encode_String(self.yourName, serializer);
     sse_encode_chat_state(self.state, serializer);
     sse_encode_u_32(self.unread, serializer);
     sse_encode_opt_box_autoadd_chat_message(self.last, serializer);
@@ -1655,11 +1741,11 @@ class TacitaImpl extends RustOpaque implements Tacita {
   );
 
   /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
-  /// first. Returns the chat's id.
-  Future<String> accept({required String name, required String invite}) =>
+  /// first. The other person will see `your_name`. Returns the chat's id.
+  Future<String> accept({required String yourName, required String invite}) =>
       RustLib.instance.api.crateApiTacitaAccept(
         that: this,
-        name: name,
+        yourName: yourName,
         invite: invite,
       );
 
@@ -1676,11 +1762,20 @@ class TacitaImpl extends RustOpaque implements Tacita {
   Future<void> deleteChat({required String chat}) =>
       RustLib.instance.api.crateApiTacitaDeleteChat(that: this, chat: chat);
 
-  /// Creates a chat and the invite for it. Returns the chat's id.
-  Future<String> invite({required String name, required String relay}) =>
+  /// Changes what the other person sees.
+  Future<void> introduce({required String chat, required String yourName}) =>
+      RustLib.instance.api.crateApiTacitaIntroduce(
+        that: this,
+        chat: chat,
+        yourName: yourName,
+      );
+
+  /// Creates a chat and the invite for it. The other person will see `your_name`.
+  /// Returns the chat's id.
+  Future<String> invite({required String yourName, required String relay}) =>
       RustLib.instance.api.crateApiTacitaInvite(
         that: this,
-        name: name,
+        yourName: yourName,
         relay: relay,
       );
 
@@ -1695,6 +1790,10 @@ class TacitaImpl extends RustOpaque implements Tacita {
   /// The text to send to the person invited, until they use it.
   Future<String?> inviteText({required String chat}) =>
       RustLib.instance.api.crateApiTacitaInviteText(that: this, chat: chat);
+
+  /// The name used last to introduce oneself, to propose it again.
+  Future<String?> lastName() =>
+      RustLib.instance.api.crateApiTacitaLastName(that: this);
 
   /// The relay used last, to propose it again.
   Future<String?> lastRelay() =>
@@ -1718,6 +1817,7 @@ class TacitaImpl extends RustOpaque implements Tacita {
   Future<void> refresh() =>
       RustLib.instance.api.crateApiTacitaRefresh(that: this);
 
+  /// Changes what this device's owner calls the other person.
   Future<void> rename({required String chat, required String name}) => RustLib
       .instance
       .api
