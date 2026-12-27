@@ -52,7 +52,7 @@ impl Default for Limits {
             // address.
             queues: budget(500, DAY),
             // Envelopes last 30 days: one client can hold a quarter of the database.
-            bytes: budget(8 * 1024 * 1024, DAY),
+            bytes: budget(32 * 1024 * 1024, DAY),
             connections: 512,
         }
     }

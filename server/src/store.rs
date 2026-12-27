@@ -14,15 +14,16 @@ use subtle::ConstantTimeEq as _;
 pub type Id = [u8; 16];
 
 /// Envelopes that one queue can hold.
-pub const MAX_QUEUE_LEN: usize = 256;
-/// An envelope that nobody collects is deleted after this many days.
+pub const MAX_QUEUE_LEN: usize = 1024;
+/// An envelope that nobody collects is deleted after this many days, and so is a slot.
 pub const ENVELOPE_DAYS: u32 = 30;
 /// A queue whose owner never returns is deleted after this many days.
 pub const QUEUE_DAYS: u32 = 90;
 /// Size limit of the whole database.
-const MAX_BYTES: u32 = 1024 * 1024 * 1024;
+const MAX_BYTES: i64 = 4 * 1024 * 1024 * 1024;
 
-const VERSION: u32 = 1;
+/// Each entry upgrades the database by one version. Only ever add to the end.
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("schema_2.sql")];
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -83,18 +84,19 @@ impl Store {
         // Overwrite deleted envelopes instead of only unlisting them.
         connection.pragma_update(None, "secure_delete", "ON")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        let page: u32 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        let page: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
         connection.pragma_update(None, "max_page_count", MAX_BYTES / page)?;
 
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        match transaction.pragma_query_value(None, "user_version", |row| row.get(0))? {
-            0 => {
-                transaction.execute_batch(include_str!("schema.sql"))?;
-                transaction.pragma_update(None, "user_version", VERSION)?;
-            }
-            VERSION => {}
-            _ => return Err("the database was written by a newer version".into()),
+        let version = "user_version";
+        let current: u32 = transaction.pragma_query_value(None, version, |row| row.get(0))?;
+        let missing = MIGRATIONS
+            .get(current as usize..)
+            .ok_or("the database was written by a newer version")?;
+        for migration in missing {
+            transaction.execute_batch(migration)?;
         }
+        transaction.pragma_update(None, version, MIGRATIONS.len() as u32)?;
         transaction.commit()?;
         Ok(Self {
             connection,
@@ -202,6 +204,35 @@ impl Store {
         Ok(())
     }
 
+    /// Writes a slot if it is empty. Returns what it held already, or `None` if it now
+    /// holds `payload`. Asks `allowed` only if it has to add something.
+    pub fn claim(
+        &mut self,
+        slot: &Id,
+        payload: &[u8],
+        today: u32,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Option<Vec<u8>>> {
+        if let Some(held) = self.slot(slot, today)? {
+            return Ok(Some(held));
+        }
+        if !allowed() {
+            return Err(Error::NotAllowed);
+        }
+        self.connection
+            .prepare_cached("INSERT INTO slots (id, arrived, payload) VALUES (?1, ?2, ?3)")?
+            .execute(params![slot, today, payload])?;
+        Ok(None)
+    }
+
+    /// What a slot holds. There is no key: its id is a secret of those who use it.
+    pub fn slot(&mut self, slot: &Id, today: u32) -> Result<Option<Vec<u8>>> {
+        self.clean(today)?;
+        let sql = "SELECT payload FROM slots WHERE id = ?1";
+        let mut statement = self.connection.prepare_cached(sql)?;
+        Ok(statement.query_row([slot], |row| row.get(0)).optional()?)
+    }
+
     /// Checks the read key and notes that the owner is still around.
     fn owned(&mut self, queue: &Id, read_key: &Id, today: u32) -> Result<()> {
         let (expected, used): ([u8; 32], u32) = self
@@ -229,6 +260,10 @@ impl Store {
         let transaction = self.connection.transaction()?;
         transaction.execute(
             "DELETE FROM envelopes WHERE arrived < ?1",
+            [today.saturating_sub(ENVELOPE_DAYS)],
+        )?;
+        transaction.execute(
+            "DELETE FROM slots WHERE arrived < ?1",
             [today.saturating_sub(ENVELOPE_DAYS)],
         )?;
         transaction.execute(
@@ -325,6 +360,42 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_belongs_to_whoever_comes_first() {
+        let mut store = Store::in_memory();
+        let (slot, other) = ([1; 16], [2; 16]);
+        assert_eq!(store.slot(&slot, DAY), Ok(None));
+        let refused = store.claim(&slot, b"first", DAY, || false);
+        assert_eq!(refused, Err(Error::NotAllowed));
+        assert_eq!(store.claim(&slot, b"first", DAY, always), Ok(None));
+        let first = Ok(Some(b"first".to_vec()));
+        assert_eq!(store.claim(&slot, b"second", DAY, always), first);
+        assert_eq!(store.slot(&slot, DAY), first);
+        assert_eq!(store.claim(&other, b"second", DAY, always), Ok(None));
+
+        assert_eq!(store.slot(&slot, DAY + ENVELOPE_DAYS), first);
+        assert_eq!(store.slot(&slot, DAY + ENVELOPE_DAYS + 1), Ok(None));
+    }
+
+    #[test]
+    fn a_database_from_the_first_version_keeps_its_data() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("relay.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(MIGRATIONS[0]).unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        let sql = "INSERT INTO queues (id, read_key, used) VALUES (?1, ?2, ?3)";
+        old.execute(sql, params![QUEUE, hash(&KEY), DAY]).unwrap();
+        drop(old);
+
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(store.create(&QUEUE, &KEY, DAY, always), Ok(false));
+        assert_eq!(store.claim(&[1; 16], b"x", DAY, always), Ok(None));
+        drop(store);
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(store.slot(&[1; 16], DAY), Ok(Some(b"x".to_vec())));
+    }
+
+    #[test]
     fn only_abandoned_queues_expire() {
         let mut store = Store::in_memory();
         store.create(&QUEUE, &KEY, DAY, always).unwrap();
@@ -345,7 +416,7 @@ mod tests {
         let mut store = Store::in_memory();
         store.create(&QUEUE, &KEY, DAY, always).unwrap();
         let pages = "max_page_count";
-        store.connection.pragma_update(None, pages, 40).unwrap();
+        store.connection.pragma_update(None, pages, 43).unwrap();
         let mut stored = 0;
         let error = loop {
             match store.deliver(&QUEUE, &[stored; 16], &[0; 10_000], DAY, always) {
@@ -393,7 +464,10 @@ mod tests {
         let path = folder.path().join("relay.db");
         let store = Store::open(&path).unwrap();
         let version = "user_version";
-        store.connection.pragma_update(None, version, 2).unwrap();
+        store
+            .connection
+            .pragma_update(None, version, MIGRATIONS.len() as u32 + 1)
+            .unwrap();
         drop(store);
         assert!(Store::open(&path).is_err());
     }

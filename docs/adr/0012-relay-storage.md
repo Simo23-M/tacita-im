@@ -16,14 +16,15 @@ data is overwritten (`secure_delete`).
 
 **Only what it needs.** For each queue: its id, a SHA-256 of the read key, the last
 day on which its owner asked for envelopes. For each envelope: id, queue, day of
-arrival, sealed payload. No IP addresses, no senders, no times more precise than a day.
+arrival, sealed payload. For each slot ([ADR 0022](0022-groups.md)): id, day, sealed
+payload, deleted after 30 days. No IP addresses, no senders, no times more precise than a day.
 
 **Nothing stays forever.** The owner can delete a queue at any time
 ([ADR 0016](0016-deleting-chats.md)). An envelope that nobody collects is deleted after 30 days.
 A queue whose owner does not return is deleted after 90. Writing to a queue does not
 keep it alive. A client that finds its queue missing creates it again.
 
-**Limits.** 256 envelopes for each queue and 1 GiB for the whole database. Beyond
+**Limits.** 1024 envelopes for each queue and 4 GiB for the whole database. Beyond
 them the relay refuses, and the sender keeps the message and tries again.
 
 ## Alternatives

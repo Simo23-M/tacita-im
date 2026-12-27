@@ -1,5 +1,6 @@
 //! A store-and-forward relay for opaque envelopes. See ADR 0008, ADR 0012 and, for
-//! the encryption of connections, [`tls`].
+//! the encryption of connections, [`tls`]. It also keeps slots that can be written
+//! only once, which let the members of a group agree on an order: see ADR 0022.
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
 
@@ -142,6 +143,7 @@ pub fn app(store: Store, clients: Clients) -> Router {
         .route("/q/{queue}", get(fetch).put(create).delete(remove))
         .route("/q/{queue}/{envelope}", post(deliver))
         .route("/q/{queue}/{envelope}", delete(confirm))
+        .route("/s/{slot}", get(read_slot).put(claim))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
         .layer(middleware::from_fn_with_state(clients.clone(), limit))
         .with_state(Relay {
@@ -257,6 +259,35 @@ async fn remove(
     // Whoever is waiting on it looks again and finds nothing.
     relay.waiting.wake(&queue);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Writes a slot. If it was already written, answers 409 with what it holds. Repeating
+/// the call is harmless.
+async fn claim(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(slot): Path<String>,
+    payload: Bytes,
+) -> Result<Response, StatusCode> {
+    let slot = parse_id(&slot)?;
+    let (clients, size) = (relay.clients.clone(), payload.len());
+    let allowed = move || clients.may_store(client.ip(), size);
+    let mine = payload.clone();
+    let work = move |store: &mut Store| store.claim(&slot, &payload, today(), allowed);
+    Ok(match relay.store(work).await? {
+        None => StatusCode::CREATED.into_response(),
+        Some(held) if held == mine => StatusCode::OK.into_response(),
+        Some(held) => (StatusCode::CONFLICT, held).into_response(),
+    })
+}
+
+async fn read_slot(
+    State(relay): State<Relay>,
+    Path(slot): Path<String>,
+) -> Result<Vec<u8>, StatusCode> {
+    let slot = parse_id(&slot)?;
+    let held = relay.store(move |store| store.slot(&slot, today())).await?;
+    held.ok_or(StatusCode::NOT_FOUND)
 }
 
 fn read_key(headers: &HeaderMap) -> Result<Id, StatusCode> {
