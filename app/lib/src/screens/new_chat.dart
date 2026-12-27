@@ -9,6 +9,7 @@ import '../model.dart';
 import '../problem.dart';
 import '../system.dart';
 import '../theme.dart';
+import 'group.dart';
 import 'scan.dart';
 
 class NewChatScreen extends StatelessWidget {
@@ -21,13 +22,15 @@ class NewChatScreen extends StatelessWidget {
   );
 }
 
-/// The two ways to start: only one of the two people creates the invite.
+/// The ways to start. For a chat between two people, only one creates the invite. For a
+/// group there must be someone to invite.
 class NewChatOptions extends StatelessWidget {
   const NewChatOptions({super.key});
 
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
+    final chats = ModelScope.of(context).chats ?? const [];
     void open(Widget screen) => unawaited(
       Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => screen)),
@@ -44,13 +47,20 @@ class NewChatOptions extends StatelessWidget {
           onPressed: () => open(const AcceptScreen()),
           child: Text(strings.haveInvite),
         ),
+        if (chats.any(canBeInvited)) ...[
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: () => open(const NewGroupScreen()),
+            child: Text(strings.newGroup),
+          ),
+        ],
       ],
     );
   }
 }
 
 /// Runs one action at a time and shows what went wrong.
-mixin _Submitting<T extends StatefulWidget> on State<T> {
+mixin Submitting<T extends StatefulWidget> on State<T> {
   bool busy = false;
   String? problem;
 
@@ -71,7 +81,7 @@ mixin _Submitting<T extends StatefulWidget> on State<T> {
   }
 
   /// Fills a field with what was used last.
-  Future<void> _propose(
+  Future<void> propose(
     Future<String?> Function() read,
     TextEditingController field,
   ) async {
@@ -109,7 +119,7 @@ class InviteScreen extends StatefulWidget {
   State<InviteScreen> createState() => _InviteScreenState();
 }
 
-class _InviteScreenState extends State<InviteScreen> with _Submitting {
+class _InviteScreenState extends State<InviteScreen> with Submitting {
   final _contact = TextEditingController();
   final _name = TextEditingController();
   final _relay = TextEditingController();
@@ -121,8 +131,8 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
     if (_proposed) return;
     _proposed = true;
     final model = ModelScope.of(context);
-    unawaited(_propose(model.tacita.lastName, _name));
-    unawaited(_propose(model.tacita.lastRelay, _relay));
+    unawaited(propose(model.tacita.lastName, _name));
+    unawaited(propose(model.tacita.lastRelay, _relay));
   }
 
   @override
@@ -157,7 +167,7 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
       body: SafeArea(
         child: PageList(
           children: [
-            _NameField(
+            NameField(
               _contact,
               label: strings.inviteeLabel,
               help: strings.inviteeHelp,
@@ -171,9 +181,9 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
                   : null,
             ),
             const SizedBox(height: 24),
-            _NameField.yours(_name, strings),
+            NameField.yours(_name, strings),
             const SizedBox(height: 24),
-            _Label(strings.relayLabel),
+            Label(strings.relayLabel),
             TextField(
               controller: _relay,
               autocorrect: false,
@@ -205,7 +215,7 @@ class AcceptScreen extends StatefulWidget {
   State<AcceptScreen> createState() => _AcceptScreenState();
 }
 
-class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
+class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   final _name = TextEditingController();
   final _invite = TextEditingController();
   bool _proposed = false;
@@ -219,7 +229,7 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(_propose(ModelScope.of(context).tacita.lastName, _name));
+    unawaited(propose(ModelScope.of(context).tacita.lastName, _name));
   }
 
   @override
@@ -260,9 +270,9 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
       body: SafeArea(
         child: PageList(
           children: [
-            _NameField.yours(_name, strings, autofocus: isDesktop),
+            NameField.yours(_name, strings, autofocus: isDesktop),
             const SizedBox(height: 24),
-            _Label(strings.inviteLabel),
+            Label(strings.inviteLabel),
             if (defaultTargetPlatform == TargetPlatform.android) ...[
               OutlinedButton(
                 onPressed: busy ? null : _scan,
@@ -311,23 +321,27 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
   }
 }
 
-class _NameField extends StatelessWidget {
-  const _NameField(
+class NameField extends StatelessWidget {
+  const NameField(
     this.controller, {
     required this.label,
     required this.help,
     this.autofocus = false,
     this.button,
+    super.key,
   });
 
-  _NameField.yours(
+  NameField.yours(
     TextEditingController controller,
     Strings strings, {
     bool autofocus = false,
+    String? help,
+    Key? key,
   }) : this(
          controller,
+         key: key,
          label: strings.yourNameLabel,
-         help: strings.yourNameHelp,
+         help: help ?? strings.yourNameHelp,
          autofocus: autofocus,
        );
 
@@ -342,7 +356,7 @@ class _NameField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Label(label),
+        Label(label),
         TextField(
           controller: controller,
           autofocus: autofocus,
@@ -361,8 +375,8 @@ class _NameField extends StatelessWidget {
   }
 }
 
-class _Label extends StatelessWidget {
-  const _Label(this.text);
+class Label extends StatelessWidget {
+  const Label(this.text, {super.key});
 
   final String text;
 

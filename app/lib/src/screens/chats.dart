@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../rust/api.dart';
@@ -168,22 +169,33 @@ class _ChatRow extends StatelessWidget {
     final unread = chat.unread > 0;
     final preview = switch (chat.state) {
       ChatState.invited => strings.stateInvited,
+      ChatState.connecting when chat.group => strings.stateWaitingGroup,
       ChatState.connecting => strings.stateConnecting,
+      ChatState.closed when chat.group => strings.stateRemoved,
       ChatState.closed => strings.stateClosed,
       ChatState.ready when last == null => strings.stateReady,
-      ChatState.ready when last!.outgoing => strings.previewYou(last.text),
-      ChatState.ready => last!.text,
+      ChatState.ready => describePreview(last!, strings),
     };
     return ListTile(
       selected: selected,
       selectedTileColor: Palette.of(context).received,
       selectedColor: Theme.of(context).colorScheme.onSurface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-      title: Text(
-        chatName(chat, strings),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      title: Row(
+        children: [
+          if (chat.group) ...[
+            Icon(Icons.group_outlined, size: 18, color: muted),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Text(
+              chatName(chat, strings),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
       ),
       subtitle: Text(
         preview.replaceAll('\n', ' '),

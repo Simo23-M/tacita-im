@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `code`, `find`, `from_core`, `from_messenger`, `hex`, `introduce_on`, `message`, `parse_invite`, `summary`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `event`, `find`, `from_core`, `from_messenger`, `guest`, `hex`, `introduce_on`, `message`, `parse_invite`, `people`, `relay_of`, `short_code`, `shown`, `summary`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>>
 abstract class Tacita implements RustOpaqueInterface {
@@ -16,15 +16,27 @@ abstract class Tacita implements RustOpaqueInterface {
   /// first. The other person will see `your_name`. Returns the chat's id.
   Future<String> accept({required String yourName, required String invite});
 
+  Future<void> cancelGroupInvite({required String group, required String chat});
+
   /// The most recent first.
   Future<List<ChatSummary>> chats();
 
   /// Missing until someone has joined.
   Future<SafetyCodes?> codes({required String chat});
 
+  /// Creates a group and invites the people in `chats`, at least one. It uses the relay
+  /// of the first. Returns the group's id, to use as that of a chat.
+  Future<String> createGroup({
+    required String name,
+    required String yourName,
+    required List<String> chats,
+  });
+
   /// Deletes a chat, or an invite, with its messages. The relay and the other person
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
+
+  Future<GroupInfo> group({required String group});
 
   /// Changes what the other person sees.
   Future<void> introduce({required String chat, required String yourName});
@@ -46,6 +58,12 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The text to send to the person invited, until they use it.
   Future<String?> inviteText({required String chat});
 
+  Future<void> inviteToGroup({required String group, required String chat});
+
+  /// Accepts a [`GroupInvite`]. The other members will see `your_name`. Returns the id
+  /// to use as that of a chat.
+  Future<String> joinGroup({required String group, required String yourName});
+
   /// The name used last to introduce oneself, to propose it again.
   Future<String?> lastName();
 
@@ -66,11 +84,18 @@ abstract class Tacita implements RustOpaqueInterface {
   static Future<Tacita> open({required String path, required List<int> key}) =>
       RustLib.instance.api.crateApiTacitaOpen(path: path, key: key);
 
+  /// Chooses whether everyone can add people, or only administrators.
+  Future<void> openGroup({required String group, required bool open});
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
 
+  Future<void> removeFromGroup({required String group, required String member});
+
   /// Changes what this device's owner calls the other person.
   Future<void> rename({required String chat, required String name});
+
+  Future<void> renameGroup({required String group, required String name});
 
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
   /// brightness byte per pixel, in rows that start every `stride` bytes.
@@ -82,6 +107,12 @@ abstract class Tacita implements RustOpaqueInterface {
   });
 
   Future<void> send({required String chat, required String text});
+
+  Future<void> setGroupAdmin({
+    required String group,
+    required String member,
+    required bool admin,
+  });
 
   /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
   /// that in the background it uses the battery sparingly.
@@ -107,7 +138,17 @@ enum AppUpdate {
 }
 
 class ChatMessage {
+  /// Empty for events and invites.
   final String text;
+
+  /// In a group, who wrote it. `None` for this device's owner and between two people.
+  final String? author;
+
+  /// Something that happened in the group, instead of a message.
+  final GroupEvent? event;
+
+  /// An invite to a group, instead of a message.
+  final GroupInvite? invite;
   final bool outgoing;
 
   /// Not yet with the relay.
@@ -118,6 +159,9 @@ class ChatMessage {
 
   const ChatMessage({
     required this.text,
+    this.author,
+    this.event,
+    this.invite,
     required this.outgoing,
     required this.waiting,
     required this.time,
@@ -125,7 +169,13 @@ class ChatMessage {
 
   @override
   int get hashCode =>
-      text.hashCode ^ outgoing.hashCode ^ waiting.hashCode ^ time.hashCode;
+      text.hashCode ^
+      author.hashCode ^
+      event.hashCode ^
+      invite.hashCode ^
+      outgoing.hashCode ^
+      waiting.hashCode ^
+      time.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -133,6 +183,9 @@ class ChatMessage {
       other is ChatMessage &&
           runtimeType == other.runtimeType &&
           text == other.text &&
+          author == other.author &&
+          event == other.event &&
+          invite == other.invite &&
           outgoing == other.outgoing &&
           waiting == other.waiting &&
           time == other.time;
@@ -154,6 +207,9 @@ class ChatSummary {
   /// Identifies the chat on this device.
   final String id;
 
+  /// Whether it is a group. Then `name` is the group's, the same for everyone.
+  final bool group;
+
   /// What this device's owner calls the other person, or empty. Only they see it.
   final String name;
 
@@ -170,6 +226,7 @@ class ChatSummary {
 
   const ChatSummary({
     required this.id,
+    required this.group,
     required this.name,
     required this.theirName,
     required this.yourName,
@@ -181,6 +238,7 @@ class ChatSummary {
   @override
   int get hashCode =>
       id.hashCode ^
+      group.hashCode ^
       name.hashCode ^
       theirName.hashCode ^
       yourName.hashCode ^
@@ -194,12 +252,207 @@ class ChatSummary {
       other is ChatSummary &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          group == other.group &&
           name == other.name &&
           theirName == other.theirName &&
           yourName == other.yourName &&
           state == other.state &&
           unread == other.unread &&
           last == other.last;
+}
+
+/// Its author is that of the message.
+class GroupEvent {
+  final GroupEventKind kind;
+
+  /// Who it is about, if not the author. `None` can also mean this device's owner: see
+  /// `about_you`.
+  final String? person;
+  final bool aboutYou;
+
+  /// The new name, if the group was renamed.
+  final String name;
+
+  const GroupEvent({
+    required this.kind,
+    this.person,
+    required this.aboutYou,
+    required this.name,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^ person.hashCode ^ aboutYou.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupEvent &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          person == other.person &&
+          aboutYou == other.aboutYou &&
+          name == other.name;
+}
+
+enum GroupEventKind {
+  created,
+  added,
+  removed,
+  left,
+  renamed,
+
+  /// Made an administrator, or no longer one.
+  appointed,
+  dismissed,
+
+  /// Everyone can add people, or only administrators.
+  opened,
+  restricted,
+}
+
+/// A chat with someone who is not in the group.
+class GroupGuest {
+  final String chat;
+  final String name;
+
+  const GroupGuest({required this.chat, required this.name});
+
+  @override
+  int get hashCode => chat.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupGuest &&
+          runtimeType == other.runtimeType &&
+          chat == other.chat &&
+          name == other.name;
+}
+
+class GroupInfo {
+  /// Empty until this device is let in.
+  final List<GroupMember> members;
+
+  /// Invited from this device, and still to accept.
+  final List<GroupGuest> invited;
+
+  /// Who could be invited.
+  final List<GroupGuest> contacts;
+
+  /// Whether everyone can add people, and not only administrators.
+  final bool open;
+  final bool youAdmin;
+  final bool youCanAdd;
+
+  /// Whether changes made here have not reached the relay yet.
+  final bool changing;
+
+  const GroupInfo({
+    required this.members,
+    required this.invited,
+    required this.contacts,
+    required this.open,
+    required this.youAdmin,
+    required this.youCanAdd,
+    required this.changing,
+  });
+
+  @override
+  int get hashCode =>
+      members.hashCode ^
+      invited.hashCode ^
+      contacts.hashCode ^
+      open.hashCode ^
+      youAdmin.hashCode ^
+      youCanAdd.hashCode ^
+      changing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupInfo &&
+          runtimeType == other.runtimeType &&
+          members == other.members &&
+          invited == other.invited &&
+          contacts == other.contacts &&
+          open == other.open &&
+          youAdmin == other.youAdmin &&
+          youCanAdd == other.youCanAdd &&
+          changing == other.changing;
+}
+
+class GroupInvite {
+  /// To pass to [`Tacita::join_group`].
+  final String group;
+  final String name;
+
+  /// Whether it can still be accepted.
+  final bool open;
+
+  const GroupInvite({
+    required this.group,
+    required this.name,
+    required this.open,
+  });
+
+  @override
+  int get hashCode => group.hashCode ^ name.hashCode ^ open.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupInvite &&
+          runtimeType == other.runtimeType &&
+          group == other.group &&
+          name == other.name &&
+          open == other.open;
+}
+
+class GroupMember {
+  /// To pass to the methods that change the group.
+  final String id;
+
+  /// What the chat with them is called here, or how they introduce themselves.
+  final String name;
+
+  /// How they introduce themselves, if it is not `name`.
+  final String? theirName;
+
+  /// Whether there is a chat with them on this device.
+  final bool known;
+  final bool you;
+  final bool admin;
+
+  const GroupMember({
+    required this.id,
+    required this.name,
+    this.theirName,
+    required this.known,
+    required this.you,
+    required this.admin,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      theirName.hashCode ^
+      known.hashCode ^
+      you.hashCode ^
+      admin.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupMember &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          theirName == other.theirName &&
+          known == other.known &&
+          you == other.you &&
+          admin == other.admin;
 }
 
 /// What went wrong, in the terms of someone using the app.
@@ -216,10 +469,23 @@ enum Problem {
 
   /// Something else is answering in the relay's place.
   wrongRelay,
+
+  /// It must be updated before it can be used for groups.
+  oldRelay,
   messageTooLong,
 
   /// The other side has deleted the chat.
   chatClosed,
+
+  /// Only an administrator can do it.
+  notAdmin,
+
+  /// Already in the group, or still there as a deleted member.
+  alreadyInGroup,
+  groupFull,
+
+  /// The only administrator must first choose another.
+  lastAdmin,
 
   /// The key does not open the database.
   locked,

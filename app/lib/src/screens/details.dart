@@ -8,6 +8,7 @@ import '../model.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import 'name_editor.dart';
 
 /// The names of a chat and the codes that prove who is on the other side.
 class DetailsScreen extends StatefulWidget {
@@ -87,7 +88,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       body: SafeArea(
         child: PageList(
           children: [
-            _NameEditor(
+            NameEditor(
               label: strings.nameLabel,
               help: theirName.isEmpty
                   ? strings.nameHelp
@@ -97,7 +98,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
               save: (name) => model.tacita.rename(chat: widget.id, name: name),
             ),
             const SizedBox(height: 32),
-            _NameEditor(
+            NameEditor(
               label: strings.yourNameLabel,
               help: strings.yourNameHelp,
               initial: chat?.yourName ?? '',
@@ -158,82 +159,6 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
 String _deleteLabel(ChatState? state, Strings strings) =>
     state == ChatState.invited ? strings.deleteInvite : strings.deleteChat;
-
-class _NameEditor extends StatefulWidget {
-  const _NameEditor({
-    required this.label,
-    required this.help,
-    required this.initial,
-    required this.save,
-    this.hint,
-  });
-
-  final String label;
-  final String help;
-  final String? hint;
-  final String initial;
-  final Future<void> Function(String) save;
-
-  @override
-  State<_NameEditor> createState() => _NameEditorState();
-}
-
-class _NameEditorState extends State<_NameEditor> {
-  late final _name = TextEditingController(text: widget.initial);
-
-  /// How the last saving went.
-  String? _outcome;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final model = ModelScope.of(context);
-    final strings = Strings.of(context);
-    FocusScope.of(context).unfocus();
-    String result;
-    try {
-      await widget.save(_name.text);
-      await model.reload();
-      result = strings.saved;
-    } catch (error) {
-      result = explain(error, strings);
-    }
-    if (mounted) setState(() => _outcome = result);
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(widget.label, style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 8),
-      TextField(
-        controller: _name,
-        maxLength: 60,
-        enableIMEPersonalizedLearning: false,
-        textCapitalization: TextCapitalization.words,
-        textInputAction: TextInputAction.done,
-        onChanged: (_) => setState(() => _outcome = null),
-        onSubmitted: (_) => unawaited(_save()),
-        decoration: InputDecoration(
-          hintText: widget.hint,
-          helperText: _outcome ?? widget.help,
-          helperMaxLines: 3,
-          counterText: '',
-          suffixIcon: IconButton(
-            tooltip: Strings.of(context).save,
-            icon: const Icon(Icons.check),
-            onPressed: () => unawaited(_save()),
-          ),
-        ),
-      ),
-    ],
-  );
-}
 
 class _Code extends StatelessWidget {
   const _Code(this.label, this.code);

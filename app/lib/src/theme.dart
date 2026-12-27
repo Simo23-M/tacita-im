@@ -71,6 +71,16 @@ class _NoTransition extends PageTransitionsBuilder {
   ) => child;
 }
 
+/// Null means the usual color.
+WidgetStateProperty<Color?> _whenOff(Color color) =>
+    WidgetStateProperty.resolveWith(
+      (states) =>
+          states.contains(WidgetState.selected) ||
+              states.contains(WidgetState.disabled)
+          ? null
+          : color,
+    );
+
 ThemeData _theme({
   required Brightness brightness,
   required Color paper,
@@ -127,6 +137,11 @@ ThemeData _theme({
         fontSize: 20,
         fontWeight: FontWeight.w600,
       ),
+    ),
+    // With the usual colors, one that is off looks like one that cannot be used.
+    switchTheme: SwitchThemeData(
+      thumbColor: _whenOff(palette.muted),
+      trackOutlineColor: _whenOff(palette.muted),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(

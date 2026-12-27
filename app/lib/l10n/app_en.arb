@@ -117,5 +117,177 @@
   },
   "inviteeLabel": "Who you are inviting",
   "inviteeHelp": "Only you see it.",
-  "pickContact": "Choose from contacts"
+  "pickContact": "Choose from contacts",
+  "newGroup": "New group",
+  "groupNameLabel": "Group name",
+  "groupNameHelp": "The people you invite and the members see it.",
+  "groupPeopleLabel": "Who to invite",
+  "groupPeopleHelp": "Only people you already have a chat with. Each one decides whether to join.",
+  "groupYourNameHelp": "All the members see it. The relay does not.",
+  "createGroup": "Create group",
+  "members": "Members",
+  "you": "You",
+  "admin": "Administrator",
+  "stranger": "You have no chat with this person",
+  "callsThemselves": "Calls themselves “{name}”",
+  "@callsThemselves": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "memberActions": "Change {name}",
+  "@memberActions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "makeAdmin": "Make administrator",
+  "dismissAdmin": "No longer administrator",
+  "removeMember": "Remove from group",
+  "removeMemberBody": "{name} will no longer receive messages, and keeps those already received.",
+  "@removeMemberBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "everyoneAdds": "Everyone can add people",
+  "everyoneAddsHelp": "If it is off, only administrators can.",
+  "addPeople": "Add people",
+  "noContacts": "Everyone you have a chat with on this relay is here or has been invited.",
+  "invitedPeople": "Invited",
+  "cancelInvite": "Cancel the invite to {name}",
+  "@cancelInvite": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupChanging": "Saving the change…",
+  "leaveGroup": "Leave group",
+  "leaveGroupBody": "Its messages and keys disappear from this device. The others see that you left.",
+  "leave": "Leave",
+  "stateWaitingGroup": "Waiting to be let in",
+  "waitingGroupBody": "It opens as soon as the phone of whoever invited you is online.",
+  "stateRemoved": "You are no longer in this group",
+  "removedNotice": "You are no longer in this group. You can still read it. To come back, first delete it and then use a new invite.",
+  "deleteGroup": "Delete group",
+  "groupInvite": "Invites you to the group “{name}”",
+  "@groupInvite": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupInviteSent": "You sent an invite to the group “{name}”",
+  "@groupInviteSent": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "join": "Join",
+  "joinBody": "The members will see your name and write to you here. You do not need a chat with each of them.",
+  "previewFrom": "{name}: {text}",
+  "@previewFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "problemOldRelay": "This relay does not support groups yet. Whoever runs it must update it.",
+  "problemNotAdmin": "Only an administrator can do this.",
+  "problemAlreadyInGroup": "Already in this group. If you were removed, first delete the old copy.",
+  "problemGroupFull": "The group is full: 32 people at most.",
+  "problemLastAdmin": "You are the only administrator. Choose another first.",
+  "eventCreated": "You created the group",
+  "eventAdded": "{who, select, you{You added {person}} toYou{{actor} added you} other{{actor} added {person}}}",
+  "@eventAdded": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventRemoved": "{who, select, you{You removed {person}} toYou{{actor} removed you} other{{actor} removed {person}}}",
+  "@eventRemoved": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventLeft": "{actor} left the group",
+  "@eventLeft": {
+    "placeholders": {
+      "actor": {
+        "type": "String"
+      }
+    }
+  },
+  "eventRenamed": "{who, select, you{You renamed the group “{person}”} toYou{} other{{actor} renamed the group “{person}”}}",
+  "@eventRenamed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventAppointed": "{who, select, you{You made {person} an administrator} toYou{{actor} made you an administrator} other{{actor} made {person} an administrator}}",
+  "@eventAppointed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDismissed": "{who, select, you{{person} is no longer an administrator} toYou{You are no longer an administrator} other{{person} is no longer an administrator}}",
+  "@eventDismissed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventOpened": "Now everyone can add people",
+  "eventRestricted": "Now only administrators can add people"
 }

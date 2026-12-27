@@ -106,6 +106,76 @@ void main() {
       throwsA(Problem.invalidInvite),
     );
 
+    // Alice creates a group from the screen, and Bob joins it.
+    Future<T> untilBob<T>(Future<T?> Function() read) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (true) {
+        final value = await read();
+        if (value != null) return value;
+        if (DateTime.now().isAfter(end)) fail('Bob waited in vain');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    // The window is wide, so the list of chats is beside the details.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OutlinedButton).last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Gita');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.widgetWithText(AppBar, 'Gita'));
+    final received = await untilBob(() async {
+      final messages = await bob.messages(chat: chat, limit: 10);
+      return messages.first.invite;
+    });
+    expect((received.name, received.open), ('Gita', true));
+    final group = await bob.joinGroup(group: received.group, yourName: 'Bob');
+    await untilBob(() async {
+      final chats = (await bob.chats()).where((chat) => chat.id == group);
+      return chats.single.state == ChatState.ready ? true : null;
+    });
+    await bob.send(chat: group, text: 'ciao a tutti');
+    await waitFor(find.text('ciao a tutti'));
+    await tester.tap(find.byIcon(Icons.info_outline));
+    await waitFor(find.byIcon(Icons.more_vert));
+
+    // Made an administrator from the screen, Bob can change the name.
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byWidgetPredicate((it) => it is PopupMenuItem).first);
+    await tester.pumpAndSettle();
+    await untilBob(() async {
+      final info = await bob.group(group: group);
+      return info.youAdmin ? true : null;
+    });
+    await bob.renameGroup(group: group, name: 'Mare');
+    await waitFor(find.widgetWithText(AppBar, 'Mare'));
+    await bob.deleteChat(chat: group);
+    await untilBob(
+      () async => find.byIcon(Icons.more_vert).evaluate().isEmpty ? true : null,
+    );
+    await tester.dragUntilVisible(
+      find.byType(OutlinedButton),
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OutlinedButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Mare'), findsNothing);
+    await tester.tap(find.text('Bob'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.info_outline));
+    await tester.pumpAndSettle();
+
     // Bob is told that Alice has deleted the chat.
     await tester.dragUntilVisible(
       find.byType(OutlinedButton),

@@ -16,6 +16,12 @@ class FakeTacita implements Tacita {
   final theirNames = <String, String>{};
   final yourNames = <String, String>{};
   bool? idle;
+
+  /// What the core knows of each group.
+  final groups = <String, GroupInfo>{};
+
+  /// The changes asked for, in words.
+  final changes = <String>[];
   bool readOnly = false;
   Problem? failure;
   int refreshes = 0;
@@ -31,15 +37,28 @@ class FakeTacita implements Tacita {
     chatList.add(_chat(name, state));
   }
 
-  ChatSummary _chat(String name, ChatState state) => ChatSummary(
-    id: name,
-    name: name,
-    theirName: '',
-    yourName: '',
-    state: state,
-    last: messageLists[name]?.firstOrNull,
-    unread: unread[name] ?? 0,
-  );
+  void addGroup(
+    String name,
+    GroupInfo info, {
+    List<ChatMessage> messages = const [],
+    ChatState state = ChatState.ready,
+  }) {
+    messageLists[name] = [...messages];
+    groups[name] = info;
+    chatList.add(_chat(name, state, group: true));
+  }
+
+  ChatSummary _chat(String name, ChatState state, {bool group = false}) =>
+      ChatSummary(
+        id: name,
+        group: group,
+        name: name,
+        theirName: '',
+        yourName: '',
+        state: state,
+        last: messageLists[name]?.firstOrNull,
+        unread: unread[name] ?? 0,
+      );
 
   T _answer<T>(T value) => failure == null ? value : throw failure!;
 
@@ -54,6 +73,7 @@ class FakeTacita implements Tacita {
     for (final chat in chatList)
       ChatSummary(
         id: chat.id,
+        group: chat.group,
         name: chat.name,
         theirName: theirNames[chat.id] ?? '',
         yourName: yourNames[chat.id] ?? '',
@@ -114,6 +134,7 @@ class FakeTacita implements Tacita {
 
   ChatSummary _summary(ChatSummary chat, {required String name}) => ChatSummary(
     id: chat.id,
+    group: chat.group,
     name: name,
     theirName: '',
     yourName: '',
@@ -170,6 +191,69 @@ class FakeTacita implements Tacita {
       const SafetyCodes(yours: '11 22', theirs: '33 44');
 
   @override
+  Future<String> createGroup({
+    required String name,
+    required String yourName,
+    required List<String> chats,
+  }) async {
+    _answer(null);
+    changes.add('create $name as $yourName with ${chats.join(' ')}');
+    addGroup(name, groupOf());
+    return name;
+  }
+
+  @override
+  Future<GroupInfo> group({required String group}) async =>
+      _answer(groups[group]!);
+
+  @override
+  Future<String> joinGroup({
+    required String group,
+    required String yourName,
+  }) async {
+    _answer(null);
+    changes.add('join $group as $yourName');
+    addGroup(group, groupOf(members: []), state: ChatState.connecting);
+    return group;
+  }
+
+  Future<void> _change(String change) async {
+    _answer(null);
+    changes.add(change);
+  }
+
+  @override
+  Future<void> inviteToGroup({required String group, required String chat}) =>
+      _change('invite $chat');
+
+  @override
+  Future<void> cancelGroupInvite({
+    required String group,
+    required String chat,
+  }) => _change('cancel $chat');
+
+  @override
+  Future<void> renameGroup({required String group, required String name}) =>
+      _change('rename $name');
+
+  @override
+  Future<void> openGroup({required String group, required bool open}) =>
+      _change('open $open');
+
+  @override
+  Future<void> setGroupAdmin({
+    required String group,
+    required String member,
+    required bool admin,
+  }) => _change('admin $member $admin');
+
+  @override
+  Future<void> removeFromGroup({
+    required String group,
+    required String member,
+  }) => _change('remove $member');
+
+  @override
   Future<void> refresh() async => refreshes++;
 
   @override
@@ -184,6 +268,69 @@ extension Texts on String {
     required bool outgoing,
     bool waiting = false,
     int time = 1767000000,
-  }) =>
-      ChatMessage(text: this, outgoing: outgoing, waiting: waiting, time: time);
+    String? author,
+  }) => ChatMessage(
+    text: this,
+    author: author,
+    outgoing: outgoing,
+    waiting: waiting,
+    time: time,
+  );
 }
+
+GroupInfo groupOf({
+  List<GroupMember>? members,
+  List<GroupGuest> invited = const [],
+  List<GroupGuest> contacts = const [],
+  bool open = false,
+  bool admin = false,
+  bool changing = false,
+}) => GroupInfo(
+  members: members ?? [member('Me', you: true, admin: admin)],
+  invited: invited,
+  contacts: contacts,
+  open: open,
+  youAdmin: admin,
+  youCanAdd: admin || open,
+  changing: changing,
+);
+
+GroupMember member(
+  String name, {
+  bool you = false,
+  bool admin = false,
+  bool known = true,
+  String? theirName,
+}) => GroupMember(
+  id: name,
+  name: name,
+  theirName: theirName,
+  known: known,
+  you: you,
+  admin: admin,
+);
+
+/// Something that happened in a group. Without an author it was this device's owner.
+ChatMessage event(
+  GroupEventKind kind, {
+  String? author,
+  String? person,
+  bool aboutYou = false,
+  String name = '',
+}) => ChatMessage(
+  text: '',
+  author: author,
+  event: GroupEvent(kind: kind, person: person, aboutYou: aboutYou, name: name),
+  outgoing: author == null,
+  waiting: false,
+  time: 1767000000,
+);
+
+ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
+    ChatMessage(
+      text: '',
+      invite: GroupInvite(group: name, name: name, open: open),
+      outgoing: sent,
+      waiting: false,
+      time: 1767000000,
+    );

@@ -64,6 +64,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage dco_decode_box_autoadd_chat_message(dynamic raw);
 
   @protected
+  GroupEvent dco_decode_box_autoadd_group_event(dynamic raw);
+
+  @protected
+  GroupInvite dco_decode_box_autoadd_group_invite(dynamic raw);
+
+  @protected
   QrCode dco_decode_box_autoadd_qr_code(dynamic raw);
 
   @protected
@@ -79,16 +85,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatSummary dco_decode_chat_summary(dynamic raw);
 
   @protected
+  GroupEvent dco_decode_group_event(dynamic raw);
+
+  @protected
+  GroupEventKind dco_decode_group_event_kind(dynamic raw);
+
+  @protected
+  GroupGuest dco_decode_group_guest(dynamic raw);
+
+  @protected
+  GroupInfo dco_decode_group_info(dynamic raw);
+
+  @protected
+  GroupInvite dco_decode_group_invite(dynamic raw);
+
+  @protected
+  GroupMember dco_decode_group_member(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
   List<ChatMessage> dco_decode_list_chat_message(dynamic raw);
 
   @protected
   List<ChatSummary> dco_decode_list_chat_summary(dynamic raw);
+
+  @protected
+  List<GroupGuest> dco_decode_list_group_guest(dynamic raw);
+
+  @protected
+  List<GroupMember> dco_decode_list_group_member(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
@@ -101,6 +134,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMessage? dco_decode_opt_box_autoadd_chat_message(dynamic raw);
+
+  @protected
+  GroupEvent? dco_decode_opt_box_autoadd_group_event(dynamic raw);
+
+  @protected
+  GroupInvite? dco_decode_opt_box_autoadd_group_invite(dynamic raw);
 
   @protected
   QrCode? dco_decode_opt_box_autoadd_qr_code(dynamic raw);
@@ -168,6 +207,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage sse_decode_box_autoadd_chat_message(SseDeserializer deserializer);
 
   @protected
+  GroupEvent sse_decode_box_autoadd_group_event(SseDeserializer deserializer);
+
+  @protected
+  GroupInvite sse_decode_box_autoadd_group_invite(SseDeserializer deserializer);
+
+  @protected
   QrCode sse_decode_box_autoadd_qr_code(SseDeserializer deserializer);
 
   @protected
@@ -183,16 +228,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatSummary sse_decode_chat_summary(SseDeserializer deserializer);
 
   @protected
+  GroupEvent sse_decode_group_event(SseDeserializer deserializer);
+
+  @protected
+  GroupEventKind sse_decode_group_event_kind(SseDeserializer deserializer);
+
+  @protected
+  GroupGuest sse_decode_group_guest(SseDeserializer deserializer);
+
+  @protected
+  GroupInfo sse_decode_group_info(SseDeserializer deserializer);
+
+  @protected
+  GroupInvite sse_decode_group_invite(SseDeserializer deserializer);
+
+  @protected
+  GroupMember sse_decode_group_member(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
   List<ChatMessage> sse_decode_list_chat_message(SseDeserializer deserializer);
 
   @protected
   List<ChatSummary> sse_decode_list_chat_summary(SseDeserializer deserializer);
+
+  @protected
+  List<GroupGuest> sse_decode_list_group_guest(SseDeserializer deserializer);
+
+  @protected
+  List<GroupMember> sse_decode_list_group_member(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
@@ -205,6 +277,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMessage? sse_decode_opt_box_autoadd_chat_message(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GroupEvent? sse_decode_opt_box_autoadd_group_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GroupInvite? sse_decode_opt_box_autoadd_group_invite(
     SseDeserializer deserializer,
   );
 
@@ -286,6 +368,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_group_event(
+    GroupEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_group_invite(
+    GroupInvite self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_qr_code(QrCode self, SseSerializer serializer);
 
   @protected
@@ -304,10 +398,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_chat_summary(ChatSummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_group_event(GroupEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_event_kind(
+    GroupEventKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_group_guest(GroupGuest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_info(GroupInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_invite(GroupInvite self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_member(GroupMember self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_chat_message(
@@ -318,6 +436,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_chat_summary(
     List<ChatSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_group_guest(
+    List<GroupGuest> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_group_member(
+    List<GroupMember> self,
     SseSerializer serializer,
   );
 
@@ -336,6 +466,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_chat_message(
     ChatMessage? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_group_event(
+    GroupEvent? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_group_invite(
+    GroupInvite? self,
     SseSerializer serializer,
   );
 

@@ -7,9 +7,10 @@ use std::time::SystemTime;
 
 use flutter_rust_bridge::frb;
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::{self, Client, Event};
-use tacita_core::content::Content;
-use tacita_core::device::Identity;
+use tacita_core::content::{Content, Note, clean_name};
+use tacita_core::device::{ConversationId, Identity};
 use tacita_core::invite::Invite;
 use tacita_core::store::{Secret, Store};
 use tacita_net::messenger::{self, Messenger, Update};
@@ -31,9 +32,18 @@ pub enum Problem {
     RelayBusy,
     /// Something else is answering in the relay's place.
     WrongRelay,
+    /// It must be updated before it can be used for groups.
+    OldRelay,
     MessageTooLong,
     /// The other side has deleted the chat.
     ChatClosed,
+    /// Only an administrator can do it.
+    NotAdmin,
+    /// Already in the group, or still there as a deleted member.
+    AlreadyInGroup,
+    GroupFull,
+    /// The only administrator must first choose another.
+    LastAdmin,
     /// The key does not open the database.
     Locked,
     /// Written by a later version of the app.
@@ -69,6 +79,8 @@ pub enum ChatState {
 pub struct ChatSummary {
     /// Identifies the chat on this device.
     pub id: String,
+    /// Whether it is a group. Then `name` is the group's, the same for everyone.
+    pub group: bool,
     /// What this device's owner calls the other person, or empty. Only they see it.
     pub name: String,
     /// How the other person introduces themselves, or empty. Nobody has checked it.
@@ -82,12 +94,87 @@ pub struct ChatSummary {
 }
 
 pub struct ChatMessage {
+    /// Empty for events and invites.
     pub text: String,
+    /// In a group, who wrote it. `None` for this device's owner and between two people.
+    pub author: Option<String>,
+    /// Something that happened in the group, instead of a message.
+    pub event: Option<GroupEvent>,
+    /// An invite to a group, instead of a message.
+    pub invite: Option<GroupInvite>,
     pub outgoing: bool,
     /// Not yet with the relay.
     pub waiting: bool,
     /// Seconds since 1970, by this device's clock.
     pub time: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupEventKind {
+    Created,
+    Added,
+    Removed,
+    Left,
+    Renamed,
+    /// Made an administrator, or no longer one.
+    Appointed,
+    Dismissed,
+    /// Everyone can add people, or only administrators.
+    Opened,
+    Restricted,
+}
+
+/// Its author is that of the message.
+pub struct GroupEvent {
+    pub kind: GroupEventKind,
+    /// Who it is about, if not the author. `None` can also mean this device's owner: see
+    /// `about_you`.
+    pub person: Option<String>,
+    pub about_you: bool,
+    /// The new name, if the group was renamed.
+    pub name: String,
+}
+
+pub struct GroupInvite {
+    /// To pass to [`Tacita::join_group`].
+    pub group: String,
+    pub name: String,
+    /// Whether it can still be accepted.
+    pub open: bool,
+}
+
+pub struct GroupMember {
+    /// To pass to the methods that change the group.
+    pub id: String,
+    /// What the chat with them is called here, or how they introduce themselves.
+    pub name: String,
+    /// How they introduce themselves, if it is not `name`.
+    pub their_name: Option<String>,
+    /// Whether there is a chat with them on this device.
+    pub known: bool,
+    pub you: bool,
+    pub admin: bool,
+}
+
+/// A chat with someone who is not in the group.
+pub struct GroupGuest {
+    pub chat: String,
+    pub name: String,
+}
+
+pub struct GroupInfo {
+    /// Empty until this device is let in.
+    pub members: Vec<GroupMember>,
+    /// Invited from this device, and still to accept.
+    pub invited: Vec<GroupGuest>,
+    /// Who could be invited.
+    pub contacts: Vec<GroupGuest>,
+    /// Whether everyone can add people, and not only administrators.
+    pub open: bool,
+    pub you_admin: bool,
+    pub you_can_add: bool,
+    /// Whether changes made here have not reached the relay yet.
+    pub changing: bool,
 }
 
 /// What two people compare to be sure that nobody is between them.
@@ -152,16 +239,21 @@ impl Tacita {
             let time = chat.last.as_ref().map(|message| message.time);
             std::cmp::Reverse(time.unwrap_or(SystemTime::now()))
         });
-        Ok(chats.into_iter().map(summary).collect())
+        chats.into_iter().map(|chat| self.summary(chat)).collect()
     }
 
     /// The last `limit` messages, the most recent first.
     pub fn messages(&self, chat: String, limit: u32) -> Result<Vec<ChatMessage>, Problem> {
-        let Some(conversation) = self.find(&chat)?.conversation else {
+        let chat = self.find(&chat)?;
+        let Some(conversation) = &chat.conversation else {
             return Ok(Vec::new());
         };
-        let history = self.with_client(|client| client.history(&conversation, limit))?;
-        Ok(history.into_iter().rev().filter_map(message).collect())
+        let history = self.with_client(|client| client.history(conversation, limit))?;
+        let people = self.people(&chat)?;
+        let messages = history.into_iter().rev();
+        messages
+            .filter_map(|message| self.message(message, &people).transpose())
+            .collect()
     }
 
     pub fn send(&self, chat: String, text: String) -> Result<(), Problem> {
@@ -281,6 +373,135 @@ impl Tacita {
         }))
     }
 
+    /// Creates a group and invites the people in `chats`, at least one. It uses the relay
+    /// of the first. Returns the group's id, to use as that of a chat.
+    pub fn create_group(
+        &self,
+        name: String,
+        your_name: String,
+        chats: Vec<String>,
+    ) -> Result<String, Problem> {
+        let mut contacts = Vec::new();
+        for chat in &chats {
+            let chat = self.find(chat)?;
+            let conversation = chat.conversation.ok_or(Problem::Storage)?;
+            contacts.push((self.relay_of(chat.queue)?, conversation));
+        }
+        let relay = contacts.first().ok_or(Problem::Storage)?.0.clone();
+        // Before creating anything.
+        if contacts.iter().any(|(other, _)| *other != relay) {
+            return Err(Problem::OtherRelay);
+        }
+        let group = self
+            .messenger
+            .create_group(&relay, &name, &your_name)
+            .map_err(from_messenger)?;
+        for (_, contact) in &contacts {
+            self.messenger
+                .invite_to_group(group, contact)
+                .map_err(from_messenger)?;
+        }
+        Ok(hex(&group.to_bytes()))
+    }
+
+    pub fn group(&self, group: String) -> Result<GroupInfo, Problem> {
+        let queue = self.find(&group)?.queue;
+        let relay = self.relay_of(queue)?;
+        let me = self.with_client(Client::identity)?;
+        let info = self.with_client(|client| client.group(queue))?;
+        let admin = |person: &Person| person.identity == me && person.admin;
+        let you_admin = info.people.iter().any(admin);
+        let mut contacts = Vec::new();
+        for chat in self.with_client(Client::chats)? {
+            let Some(conversation) = &chat.conversation else {
+                continue;
+            };
+            let ready = chat.group.is_none() && chat.connected && !chat.closed;
+            if !ready || info.invited.contains(&chat.queue) || self.relay_of(chat.queue)? != relay {
+                continue;
+            }
+            let peer = self.with_client(|client| client.peer(conversation))?;
+            if !info.people.iter().any(|p| p.member && p.identity == peer) {
+                contacts.push(guest(&chat));
+            }
+        }
+        let chats = self.with_client(Client::chats)?;
+        let invited = chats
+            .iter()
+            .filter(|chat| info.invited.contains(&chat.queue));
+        let mut members: Vec<_> = (info.people.iter())
+            .filter(|person| person.member)
+            .map(|person| GroupMember {
+                id: hex(person.identity.as_bytes()),
+                name: shown(person),
+                their_name: Some(person.name.clone())
+                    .filter(|name| !name.is_empty() && *name != shown(person)),
+                known: person.known_as.is_some(),
+                you: person.identity == me,
+                admin: person.admin,
+            })
+            .collect();
+        members.sort_by_key(|member| (!member.you, member.name.to_lowercase()));
+        Ok(GroupInfo {
+            members,
+            invited: invited.map(guest).collect(),
+            contacts,
+            open: info.open,
+            you_admin,
+            you_can_add: you_admin || info.open,
+            changing: info.changing,
+        })
+    }
+
+    pub fn invite_to_group(&self, group: String, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&group)?.queue;
+        let contact = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.messenger
+            .invite_to_group(queue, &contact)
+            .map_err(from_messenger)
+    }
+
+    pub fn cancel_group_invite(&self, group: String, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&group)?.queue;
+        let contact = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.with_client(|client| client.cancel_group_invite(queue, &contact))
+    }
+
+    /// Accepts a [`GroupInvite`]. The other members will see `your_name`. Returns the id
+    /// to use as that of a chat.
+    pub fn join_group(&self, group: String, your_name: String) -> Result<String, Problem> {
+        let group = ConversationId::from_bytes(unhex(&group)?);
+        let queue = self
+            .messenger
+            .join_group(&group, &your_name)
+            .map_err(from_messenger)?;
+        Ok(hex(&queue.to_bytes()))
+    }
+
+    pub fn rename_group(&self, group: String, name: String) -> Result<(), Problem> {
+        self.change_group(&group, &GroupChange::Rename(name))
+    }
+
+    /// Chooses whether everyone can add people, or only administrators.
+    pub fn open_group(&self, group: String, open: bool) -> Result<(), Problem> {
+        self.change_group(&group, &GroupChange::Open(open))
+    }
+
+    pub fn set_group_admin(
+        &self,
+        group: String,
+        member: String,
+        admin: bool,
+    ) -> Result<(), Problem> {
+        let member = Identity::from_bytes(&unhex(&member)?);
+        self.change_group(&group, &GroupChange::Admin(member, admin))
+    }
+
+    pub fn remove_from_group(&self, group: String, member: String) -> Result<(), Problem> {
+        let member = Identity::from_bytes(&unhex(&member)?);
+        self.change_group(&group, &GroupChange::Remove(member))
+    }
+
     /// Looks for messages right now. Call it when the app returns to the screen.
     pub fn refresh(&self) -> Result<(), Problem> {
         self.messenger.refresh().map_err(from_messenger)
@@ -290,6 +511,89 @@ impl Tacita {
     /// that in the background it uses the battery sparingly.
     pub fn set_idle(&self, idle: bool) -> Result<(), Problem> {
         self.messenger.set_idle(idle).map_err(from_messenger)
+    }
+
+    fn change_group(&self, group: &str, change: &GroupChange) -> Result<(), Problem> {
+        let queue = self.find(group)?.queue;
+        self.messenger
+            .change_group(queue, change)
+            .map_err(from_messenger)
+    }
+
+    fn relay_of(&self, queue: QueueId) -> Result<RelayAddress, Problem> {
+        let mut mailboxes = self.with_client(Client::mailboxes)?.into_iter();
+        let mailbox = mailboxes.find(|mailbox| mailbox.address().queue() == queue);
+        Ok(mailbox.ok_or(Problem::Storage)?.address().relay().clone())
+    }
+
+    /// Everyone who is or was in a group. Nobody, for a chat between two people.
+    fn people(&self, chat: &client::Chat) -> Result<Vec<Person>, Problem> {
+        if chat.group.is_none() {
+            return Ok(Vec::new());
+        }
+        let group: Group = self.with_client(|client| client.group(chat.queue))?;
+        Ok(group.people)
+    }
+
+    fn summary(&self, chat: client::Chat) -> Result<ChatSummary, Problem> {
+        let last = match chat.last.clone() {
+            Some(last) => self.message(last, &self.people(&chat)?)?,
+            None => None,
+        };
+        Ok(ChatSummary {
+            id: hex(&chat.queue.to_bytes()),
+            state: match (&chat.conversation, chat.connected) {
+                _ if chat.closed => ChatState::Closed,
+                (None, _) if chat.group.is_none() => ChatState::Invited,
+                (_, false) => ChatState::Connecting,
+                (_, true) => ChatState::Ready,
+            },
+            group: chat.group.is_some(),
+            name: chat.group.unwrap_or(chat.name),
+            their_name: chat.peer_name,
+            your_name: chat.own_name,
+            unread: chat.unread,
+            last,
+        })
+    }
+
+    /// `None` for content that is never shown.
+    fn message(
+        &self,
+        message: client::Message,
+        people: &[Person],
+    ) -> Result<Option<ChatMessage>, Problem> {
+        let time = message.time.duration_since(SystemTime::UNIX_EPOCH);
+        let name = |identity: &Identity| {
+            let person = people.iter().find(|person| person.identity == *identity);
+            person.map_or_else(|| short_code(identity), shown)
+        };
+        let mut shown = ChatMessage {
+            text: String::new(),
+            author: message.sender.as_ref().map(&name),
+            event: None,
+            invite: None,
+            outgoing: message.outgoing,
+            waiting: message.waiting,
+            time: i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX),
+        };
+        match message.content {
+            Content::Text(text) => shown.text = text,
+            Content::GroupInvite(group, name) => {
+                shown.invite = Some(GroupInvite {
+                    open: !message.outgoing
+                        && self.with_client(|client| client.can_join(&group))?,
+                    group: hex(group.as_bytes()),
+                    name: clean_name(&name),
+                });
+            }
+            Content::Note(note) => {
+                let me = self.with_client(Client::identity)?;
+                shown.event = Some(event(&note, &me, name));
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(shown))
     }
 
     fn introduce_on(&self, queue: QueueId, name: &str) -> Result<(), Problem> {
@@ -313,35 +617,50 @@ impl Tacita {
     }
 }
 
-fn summary(chat: client::Chat) -> ChatSummary {
-    ChatSummary {
-        id: hex(&chat.queue.to_bytes()),
-        name: chat.name,
-        their_name: chat.peer_name,
-        your_name: chat.own_name,
-        state: match (&chat.conversation, chat.connected) {
-            _ if chat.closed => ChatState::Closed,
-            (None, _) => ChatState::Invited,
-            (Some(_), false) => ChatState::Connecting,
-            (Some(_), true) => ChatState::Ready,
+fn event(note: &Note, me: &Identity, name: impl Fn(&Identity) -> String) -> GroupEvent {
+    use GroupEventKind::*;
+    let (kind, about) = match note {
+        Note::Created => (Created, None),
+        Note::Added(who) => (Added, Some(who)),
+        Note::Removed(who) => (Removed, Some(who)),
+        Note::Left => (Left, None),
+        Note::Renamed(_) => (Renamed, None),
+        Note::Admin(who, true) => (Appointed, Some(who)),
+        Note::Admin(who, false) => (Dismissed, Some(who)),
+        Note::Open(true) => (Opened, None),
+        Note::Open(false) => (Restricted, None),
+    };
+    GroupEvent {
+        kind,
+        about_you: about == Some(me),
+        person: about.filter(|who| *who != me).map(name),
+        name: match note {
+            Note::Renamed(name) => name.clone(),
+            _ => String::new(),
         },
-        unread: chat.unread,
-        last: chat.last.and_then(message),
     }
 }
 
-/// `None` for content that this version of the app cannot show.
-fn message(message: client::Message) -> Option<ChatMessage> {
-    let Content::Text(text) = message.content else {
-        return None;
-    };
-    let time = message.time.duration_since(SystemTime::UNIX_EPOCH);
-    Some(ChatMessage {
-        text,
-        outgoing: message.outgoing,
-        waiting: message.waiting,
-        time: i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX),
-    })
+/// What this device's owner knows someone as, or how they introduce themselves.
+fn shown(person: &Person) -> String {
+    let names = [person.known_as.as_ref(), Some(&person.name)];
+    let name = names.into_iter().flatten().find(|name| !name.is_empty());
+    name.cloned()
+        .unwrap_or_else(|| short_code(&person.identity))
+}
+
+/// To tell apart people without a name.
+fn short_code(identity: &Identity) -> String {
+    code(identity).chars().take(9).collect()
+}
+
+fn guest(chat: &client::Chat) -> GroupGuest {
+    let names = [&chat.name, &chat.peer_name];
+    let name = names.into_iter().find(|name| !name.is_empty());
+    GroupGuest {
+        chat: hex(&chat.queue.to_bytes()),
+        name: name.cloned().unwrap_or_default(),
+    }
 }
 
 /// Chat apps may break a long text into lines.
@@ -359,10 +678,20 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn unhex(text: &str) -> Result<Vec<u8>, Problem> {
+    let byte = |pair: &[u8]| {
+        let pair = std::str::from_utf8(pair).ok()?;
+        u8::from_str_radix(pair, 16).ok()
+    };
+    let bytes: Option<Vec<u8>> = text.as_bytes().chunks(2).map(byte).collect();
+    bytes.ok_or(Problem::Storage)
+}
+
 fn from_messenger(error: messenger::Error) -> Problem {
     match error {
         messenger::Error::Core(error) => from_core(error),
         messenger::Error::Relay(relay::Error::WrongKey) => Problem::WrongRelay,
+        messenger::Error::Relay(relay::Error::TooOld) => Problem::OldRelay,
         messenger::Error::Relay(error) if error.is_refusal() => Problem::RelayBusy,
         messenger::Error::Relay(_) => Problem::RelayUnreachable,
         messenger::Error::Closed => Problem::Storage,
@@ -377,6 +706,10 @@ fn from_core(error: tacita_core::Error) -> Problem {
         }
         Error::OtherRelay => Problem::OtherRelay,
         Error::Closed => Problem::ChatClosed,
+        Error::NotAllowed => Problem::NotAdmin,
+        Error::AlreadyMember => Problem::AlreadyInGroup,
+        Error::GroupFull => Problem::GroupFull,
+        Error::LastAdmin => Problem::LastAdmin,
         Error::TooLong => Problem::MessageTooLong,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,

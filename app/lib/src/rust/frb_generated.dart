@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -869844415;
+  int get rustContentHash => 1288007753;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -85,6 +85,12 @@ abstract class RustLibApi extends BaseApi {
     required String invite,
   });
 
+  Future<void> crateApiTacitaCancelGroupInvite({
+    required Tacita that,
+    required String group,
+    required String chat,
+  });
+
   Future<List<ChatSummary>> crateApiTacitaChats({required Tacita that});
 
   Future<SafetyCodes?> crateApiTacitaCodes({
@@ -92,9 +98,21 @@ abstract class RustLibApi extends BaseApi {
     required String chat,
   });
 
+  Future<String> crateApiTacitaCreateGroup({
+    required Tacita that,
+    required String name,
+    required String yourName,
+    required List<String> chats,
+  });
+
   Future<void> crateApiTacitaDeleteChat({
     required Tacita that,
     required String chat,
+  });
+
+  Future<GroupInfo> crateApiTacitaGroup({
+    required Tacita that,
+    required String group,
   });
 
   Future<void> crateApiTacitaIntroduce({
@@ -125,6 +143,18 @@ abstract class RustLibApi extends BaseApi {
     required String chat,
   });
 
+  Future<void> crateApiTacitaInviteToGroup({
+    required Tacita that,
+    required String group,
+    required String chat,
+  });
+
+  Future<String> crateApiTacitaJoinGroup({
+    required Tacita that,
+    required String group,
+    required String yourName,
+  });
+
   Future<String?> crateApiTacitaLastName({required Tacita that});
 
   Future<String?> crateApiTacitaLastRelay({required Tacita that});
@@ -145,11 +175,29 @@ abstract class RustLibApi extends BaseApi {
     required List<int> key,
   });
 
+  Future<void> crateApiTacitaOpenGroup({
+    required Tacita that,
+    required String group,
+    required bool open,
+  });
+
   Future<void> crateApiTacitaRefresh({required Tacita that});
+
+  Future<void> crateApiTacitaRemoveFromGroup({
+    required Tacita that,
+    required String group,
+    required String member,
+  });
 
   Future<void> crateApiTacitaRename({
     required Tacita that,
     required String chat,
+    required String name,
+  });
+
+  Future<void> crateApiTacitaRenameGroup({
+    required Tacita that,
+    required String group,
     required String name,
   });
 
@@ -165,6 +213,13 @@ abstract class RustLibApi extends BaseApi {
     required Tacita that,
     required String chat,
     required String text,
+  });
+
+  Future<void> crateApiTacitaSetGroupAdmin({
+    required Tacita that,
+    required String group,
+    required String member,
+    required bool admin,
   });
 
   Future<void> crateApiTacitaSetIdle({
@@ -229,6 +284,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaCancelGroupInvite({
+    required Tacita that,
+    required String group,
+    required String chat,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_String(chat, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaCancelGroupInviteConstMeta,
+        argValues: [that, group, chat],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaCancelGroupInviteConstMeta =>
+      const TaskConstMeta(
+        debugName: "Tacita_cancel_group_invite",
+        argNames: ["that", "group", "chat"],
+      );
+
+  @override
   Future<List<ChatSummary>> crateApiTacitaChats({required Tacita that}) {
     return handler.executeNormal(
       NormalTask(
@@ -241,7 +336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -276,7 +371,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -297,6 +392,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<String> crateApiTacitaCreateGroup({
+    required Tacita that,
+    required String name,
+    required String yourName,
+    required List<String> chats,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          sse_encode_String(yourName, serializer);
+          sse_encode_list_String(chats, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaCreateGroupConstMeta,
+        argValues: [that, name, yourName, chats],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaCreateGroupConstMeta => const TaskConstMeta(
+    debugName: "Tacita_create_group",
+    argNames: ["that", "name", "yourName", "chats"],
+  );
+
+  @override
   Future<void> crateApiTacitaDeleteChat({
     required Tacita that,
     required String chat,
@@ -313,7 +449,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 6,
             port: port_,
           );
         },
@@ -331,6 +467,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiTacitaDeleteChatConstMeta => const TaskConstMeta(
     debugName: "Tacita_delete_chat",
     argNames: ["that", "chat"],
+  );
+
+  @override
+  Future<GroupInfo> crateApiTacitaGroup({
+    required Tacita that,
+    required String group,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_group_info,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaGroupConstMeta,
+        argValues: [that, group],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaGroupConstMeta => const TaskConstMeta(
+    debugName: "Tacita_group",
+    argNames: ["that", "group"],
   );
 
   @override
@@ -352,7 +525,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 8,
             port: port_,
           );
         },
@@ -393,7 +566,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 9,
             port: port_,
           );
         },
@@ -430,7 +603,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 10,
             port: port_,
           );
         },
@@ -467,7 +640,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 11,
             port: port_,
           );
         },
@@ -504,7 +677,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 12,
             port: port_,
           );
         },
@@ -525,6 +698,85 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaInviteToGroup({
+    required Tacita that,
+    required String group,
+    required String chat,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_String(chat, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaInviteToGroupConstMeta,
+        argValues: [that, group, chat],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaInviteToGroupConstMeta =>
+      const TaskConstMeta(
+        debugName: "Tacita_invite_to_group",
+        argNames: ["that", "group", "chat"],
+      );
+
+  @override
+  Future<String> crateApiTacitaJoinGroup({
+    required Tacita that,
+    required String group,
+    required String yourName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_String(yourName, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaJoinGroupConstMeta,
+        argValues: [that, group, yourName],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaJoinGroupConstMeta => const TaskConstMeta(
+    debugName: "Tacita_join_group",
+    argNames: ["that", "group", "yourName"],
+  );
+
+  @override
   Future<String?> crateApiTacitaLastName({required Tacita that}) {
     return handler.executeNormal(
       NormalTask(
@@ -537,7 +789,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 15,
             port: port_,
           );
         },
@@ -568,7 +820,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 16,
             port: port_,
           );
         },
@@ -603,7 +855,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 17,
             port: port_,
           );
         },
@@ -642,7 +894,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 18,
             port: port_,
           );
         },
@@ -676,7 +928,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 19,
             port: port_,
           );
         },
@@ -696,6 +948,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Tacita_open", argNames: ["path", "key"]);
 
   @override
+  Future<void> crateApiTacitaOpenGroup({
+    required Tacita that,
+    required String group,
+    required bool open,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_bool(open, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaOpenGroupConstMeta,
+        argValues: [that, group, open],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaOpenGroupConstMeta => const TaskConstMeta(
+    debugName: "Tacita_open_group",
+    argNames: ["that", "group", "open"],
+  );
+
+  @override
   Future<void> crateApiTacitaRefresh({required Tacita that}) {
     return handler.executeNormal(
       NormalTask(
@@ -708,7 +999,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 21,
             port: port_,
           );
         },
@@ -725,6 +1016,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiTacitaRefreshConstMeta =>
       const TaskConstMeta(debugName: "Tacita_refresh", argNames: ["that"]);
+
+  @override
+  Future<void> crateApiTacitaRemoveFromGroup({
+    required Tacita that,
+    required String group,
+    required String member,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_String(member, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaRemoveFromGroupConstMeta,
+        argValues: [that, group, member],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaRemoveFromGroupConstMeta =>
+      const TaskConstMeta(
+        debugName: "Tacita_remove_from_group",
+        argNames: ["that", "group", "member"],
+      );
 
   @override
   Future<void> crateApiTacitaRename({
@@ -745,7 +1076,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 23,
             port: port_,
           );
         },
@@ -763,6 +1094,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiTacitaRenameConstMeta => const TaskConstMeta(
     debugName: "Tacita_rename",
     argNames: ["that", "chat", "name"],
+  );
+
+  @override
+  Future<void> crateApiTacitaRenameGroup({
+    required Tacita that,
+    required String group,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaRenameGroupConstMeta,
+        argValues: [that, group, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaRenameGroupConstMeta => const TaskConstMeta(
+    debugName: "Tacita_rename_group",
+    argNames: ["that", "group", "name"],
   );
 
   @override
@@ -788,7 +1158,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 25,
             port: port_,
           );
         },
@@ -827,7 +1197,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 26,
             port: port_,
           );
         },
@@ -848,6 +1218,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaSetGroupAdmin({
+    required Tacita that,
+    required String group,
+    required String member,
+    required bool admin,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(group, serializer);
+          sse_encode_String(member, serializer);
+          sse_encode_bool(admin, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaSetGroupAdminConstMeta,
+        argValues: [that, group, member, admin],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaSetGroupAdminConstMeta =>
+      const TaskConstMeta(
+        debugName: "Tacita_set_group_admin",
+        argNames: ["that", "group", "member", "admin"],
+      );
+
+  @override
   Future<void> crateApiTacitaSetIdle({
     required Tacita that,
     required bool idle,
@@ -864,7 +1276,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 28,
             port: port_,
           );
         },
@@ -900,7 +1312,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 20,
+              funcId: 29,
               port: port_,
             );
           },
@@ -994,6 +1406,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  GroupEvent dco_decode_box_autoadd_group_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_group_event(raw);
+  }
+
+  @protected
+  GroupInvite dco_decode_box_autoadd_group_invite(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_group_invite(raw);
+  }
+
+  @protected
   QrCode dco_decode_box_autoadd_qr_code(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_qr_code(raw);
@@ -1009,13 +1433,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessage dco_decode_chat_message(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ChatMessage(
       text: dco_decode_String(arr[0]),
-      outgoing: dco_decode_bool(arr[1]),
-      waiting: dco_decode_bool(arr[2]),
-      time: dco_decode_i_64(arr[3]),
+      author: dco_decode_opt_String(arr[1]),
+      event: dco_decode_opt_box_autoadd_group_event(arr[2]),
+      invite: dco_decode_opt_box_autoadd_group_invite(arr[3]),
+      outgoing: dco_decode_bool(arr[4]),
+      waiting: dco_decode_bool(arr[5]),
+      time: dco_decode_i_64(arr[6]),
     );
   }
 
@@ -1029,16 +1456,95 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary dco_decode_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ChatSummary(
       id: dco_decode_String(arr[0]),
+      group: dco_decode_bool(arr[1]),
+      name: dco_decode_String(arr[2]),
+      theirName: dco_decode_String(arr[3]),
+      yourName: dco_decode_String(arr[4]),
+      state: dco_decode_chat_state(arr[5]),
+      unread: dco_decode_u_32(arr[6]),
+      last: dco_decode_opt_box_autoadd_chat_message(arr[7]),
+    );
+  }
+
+  @protected
+  GroupEvent dco_decode_group_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return GroupEvent(
+      kind: dco_decode_group_event_kind(arr[0]),
+      person: dco_decode_opt_String(arr[1]),
+      aboutYou: dco_decode_bool(arr[2]),
+      name: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  GroupEventKind dco_decode_group_event_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return GroupEventKind.values[raw as int];
+  }
+
+  @protected
+  GroupGuest dco_decode_group_guest(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return GroupGuest(
+      chat: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
-      theirName: dco_decode_String(arr[2]),
-      yourName: dco_decode_String(arr[3]),
-      state: dco_decode_chat_state(arr[4]),
-      unread: dco_decode_u_32(arr[5]),
-      last: dco_decode_opt_box_autoadd_chat_message(arr[6]),
+    );
+  }
+
+  @protected
+  GroupInfo dco_decode_group_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return GroupInfo(
+      members: dco_decode_list_group_member(arr[0]),
+      invited: dco_decode_list_group_guest(arr[1]),
+      contacts: dco_decode_list_group_guest(arr[2]),
+      open: dco_decode_bool(arr[3]),
+      youAdmin: dco_decode_bool(arr[4]),
+      youCanAdd: dco_decode_bool(arr[5]),
+      changing: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
+  GroupInvite dco_decode_group_invite(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return GroupInvite(
+      group: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      open: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  GroupMember dco_decode_group_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return GroupMember(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      theirName: dco_decode_opt_String(arr[2]),
+      known: dco_decode_bool(arr[3]),
+      you: dco_decode_bool(arr[4]),
+      admin: dco_decode_bool(arr[5]),
     );
   }
 
@@ -1055,6 +1561,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
   List<ChatMessage> dco_decode_list_chat_message(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_chat_message).toList();
@@ -1064,6 +1576,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<ChatSummary> dco_decode_list_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_chat_summary).toList();
+  }
+
+  @protected
+  List<GroupGuest> dco_decode_list_group_guest(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_group_guest).toList();
+  }
+
+  @protected
+  List<GroupMember> dco_decode_list_group_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_group_member).toList();
   }
 
   @protected
@@ -1088,6 +1612,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessage? dco_decode_opt_box_autoadd_chat_message(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_chat_message(raw);
+  }
+
+  @protected
+  GroupEvent? dco_decode_opt_box_autoadd_group_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_group_event(raw);
+  }
+
+  @protected
+  GroupInvite? dco_decode_opt_box_autoadd_group_invite(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_group_invite(raw);
   }
 
   @protected
@@ -1237,6 +1773,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  GroupEvent sse_decode_box_autoadd_group_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_group_event(deserializer));
+  }
+
+  @protected
+  GroupInvite sse_decode_box_autoadd_group_invite(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_group_invite(deserializer));
+  }
+
+  @protected
   QrCode sse_decode_box_autoadd_qr_code(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_qr_code(deserializer));
@@ -1254,11 +1804,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessage sse_decode_chat_message(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_text = sse_decode_String(deserializer);
+    var var_author = sse_decode_opt_String(deserializer);
+    var var_event = sse_decode_opt_box_autoadd_group_event(deserializer);
+    var var_invite = sse_decode_opt_box_autoadd_group_invite(deserializer);
     var var_outgoing = sse_decode_bool(deserializer);
     var var_waiting = sse_decode_bool(deserializer);
     var var_time = sse_decode_i_64(deserializer);
     return ChatMessage(
       text: var_text,
+      author: var_author,
+      event: var_event,
+      invite: var_invite,
       outgoing: var_outgoing,
       waiting: var_waiting,
       time: var_time,
@@ -1276,6 +1832,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary sse_decode_chat_summary(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
+    var var_group = sse_decode_bool(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_theirName = sse_decode_String(deserializer);
     var var_yourName = sse_decode_String(deserializer);
@@ -1284,12 +1841,92 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_last = sse_decode_opt_box_autoadd_chat_message(deserializer);
     return ChatSummary(
       id: var_id,
+      group: var_group,
       name: var_name,
       theirName: var_theirName,
       yourName: var_yourName,
       state: var_state,
       unread: var_unread,
       last: var_last,
+    );
+  }
+
+  @protected
+  GroupEvent sse_decode_group_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_group_event_kind(deserializer);
+    var var_person = sse_decode_opt_String(deserializer);
+    var var_aboutYou = sse_decode_bool(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    return GroupEvent(
+      kind: var_kind,
+      person: var_person,
+      aboutYou: var_aboutYou,
+      name: var_name,
+    );
+  }
+
+  @protected
+  GroupEventKind sse_decode_group_event_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return GroupEventKind.values[inner];
+  }
+
+  @protected
+  GroupGuest sse_decode_group_guest(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_chat = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    return GroupGuest(chat: var_chat, name: var_name);
+  }
+
+  @protected
+  GroupInfo sse_decode_group_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_members = sse_decode_list_group_member(deserializer);
+    var var_invited = sse_decode_list_group_guest(deserializer);
+    var var_contacts = sse_decode_list_group_guest(deserializer);
+    var var_open = sse_decode_bool(deserializer);
+    var var_youAdmin = sse_decode_bool(deserializer);
+    var var_youCanAdd = sse_decode_bool(deserializer);
+    var var_changing = sse_decode_bool(deserializer);
+    return GroupInfo(
+      members: var_members,
+      invited: var_invited,
+      contacts: var_contacts,
+      open: var_open,
+      youAdmin: var_youAdmin,
+      youCanAdd: var_youCanAdd,
+      changing: var_changing,
+    );
+  }
+
+  @protected
+  GroupInvite sse_decode_group_invite(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_group = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_open = sse_decode_bool(deserializer);
+    return GroupInvite(group: var_group, name: var_name, open: var_open);
+  }
+
+  @protected
+  GroupMember sse_decode_group_member(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_theirName = sse_decode_opt_String(deserializer);
+    var var_known = sse_decode_bool(deserializer);
+    var var_you = sse_decode_bool(deserializer);
+    var var_admin = sse_decode_bool(deserializer);
+    return GroupMember(
+      id: var_id,
+      name: var_name,
+      theirName: var_theirName,
+      known: var_known,
+      you: var_you,
+      admin: var_admin,
     );
   }
 
@@ -1303,6 +1940,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -1325,6 +1974,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ChatSummary>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_chat_summary(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<GroupGuest> sse_decode_list_group_guest(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <GroupGuest>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_group_guest(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<GroupMember> sse_decode_list_group_member(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <GroupMember>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_group_member(deserializer));
     }
     return ans_;
   }
@@ -1362,6 +2035,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_chat_message(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  GroupEvent? sse_decode_opt_box_autoadd_group_event(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_group_event(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  GroupInvite? sse_decode_opt_box_autoadd_group_invite(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_group_invite(deserializer));
     } else {
       return null;
     }
@@ -1531,6 +2230,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_group_event(
+    GroupEvent self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_group_event(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_group_invite(
+    GroupInvite self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_group_invite(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_qr_code(QrCode self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_qr_code(self, serializer);
@@ -1549,6 +2266,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_chat_message(ChatMessage self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.text, serializer);
+    sse_encode_opt_String(self.author, serializer);
+    sse_encode_opt_box_autoadd_group_event(self.event, serializer);
+    sse_encode_opt_box_autoadd_group_invite(self.invite, serializer);
     sse_encode_bool(self.outgoing, serializer);
     sse_encode_bool(self.waiting, serializer);
     sse_encode_i_64(self.time, serializer);
@@ -1564,12 +2284,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_chat_summary(ChatSummary self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
+    sse_encode_bool(self.group, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.theirName, serializer);
     sse_encode_String(self.yourName, serializer);
     sse_encode_chat_state(self.state, serializer);
     sse_encode_u_32(self.unread, serializer);
     sse_encode_opt_box_autoadd_chat_message(self.last, serializer);
+  }
+
+  @protected
+  void sse_encode_group_event(GroupEvent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_group_event_kind(self.kind, serializer);
+    sse_encode_opt_String(self.person, serializer);
+    sse_encode_bool(self.aboutYou, serializer);
+    sse_encode_String(self.name, serializer);
+  }
+
+  @protected
+  void sse_encode_group_event_kind(
+    GroupEventKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_group_guest(GroupGuest self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.chat, serializer);
+    sse_encode_String(self.name, serializer);
+  }
+
+  @protected
+  void sse_encode_group_info(GroupInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_group_member(self.members, serializer);
+    sse_encode_list_group_guest(self.invited, serializer);
+    sse_encode_list_group_guest(self.contacts, serializer);
+    sse_encode_bool(self.open, serializer);
+    sse_encode_bool(self.youAdmin, serializer);
+    sse_encode_bool(self.youCanAdd, serializer);
+    sse_encode_bool(self.changing, serializer);
+  }
+
+  @protected
+  void sse_encode_group_invite(GroupInvite self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.group, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.open, serializer);
+  }
+
+  @protected
+  void sse_encode_group_member(GroupMember self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.theirName, serializer);
+    sse_encode_bool(self.known, serializer);
+    sse_encode_bool(self.you, serializer);
+    sse_encode_bool(self.admin, serializer);
   }
 
   @protected
@@ -1582,6 +2359,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
   }
 
   @protected
@@ -1605,6 +2391,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_chat_summary(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_group_guest(
+    List<GroupGuest> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_group_guest(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_group_member(
+    List<GroupMember> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_group_member(item, serializer);
     }
   }
 
@@ -1650,6 +2460,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_chat_message(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_group_event(
+    GroupEvent? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_group_event(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_group_invite(
+    GroupInvite? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_group_invite(self, serializer);
     }
   }
 
@@ -1752,6 +2588,15 @@ class TacitaImpl extends RustOpaque implements Tacita {
         invite: invite,
       );
 
+  Future<void> cancelGroupInvite({
+    required String group,
+    required String chat,
+  }) => RustLib.instance.api.crateApiTacitaCancelGroupInvite(
+    that: this,
+    group: group,
+    chat: chat,
+  );
+
   /// The most recent first.
   Future<List<ChatSummary>> chats() =>
       RustLib.instance.api.crateApiTacitaChats(that: this);
@@ -1760,10 +2605,26 @@ class TacitaImpl extends RustOpaque implements Tacita {
   Future<SafetyCodes?> codes({required String chat}) =>
       RustLib.instance.api.crateApiTacitaCodes(that: this, chat: chat);
 
+  /// Creates a group and invites the people in `chats`, at least one. It uses the relay
+  /// of the first. Returns the group's id, to use as that of a chat.
+  Future<String> createGroup({
+    required String name,
+    required String yourName,
+    required List<String> chats,
+  }) => RustLib.instance.api.crateApiTacitaCreateGroup(
+    that: this,
+    name: name,
+    yourName: yourName,
+    chats: chats,
+  );
+
   /// Deletes a chat, or an invite, with its messages. The relay and the other person
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat}) =>
       RustLib.instance.api.crateApiTacitaDeleteChat(that: this, chat: chat);
+
+  Future<GroupInfo> group({required String group}) =>
+      RustLib.instance.api.crateApiTacitaGroup(that: this, group: group);
 
   /// Changes what the other person sees.
   Future<void> introduce({required String chat, required String yourName}) =>
@@ -1798,6 +2659,22 @@ class TacitaImpl extends RustOpaque implements Tacita {
   Future<String?> inviteText({required String chat}) =>
       RustLib.instance.api.crateApiTacitaInviteText(that: this, chat: chat);
 
+  Future<void> inviteToGroup({required String group, required String chat}) =>
+      RustLib.instance.api.crateApiTacitaInviteToGroup(
+        that: this,
+        group: group,
+        chat: chat,
+      );
+
+  /// Accepts a [`GroupInvite`]. The other members will see `your_name`. Returns the id
+  /// to use as that of a chat.
+  Future<String> joinGroup({required String group, required String yourName}) =>
+      RustLib.instance.api.crateApiTacitaJoinGroup(
+        that: this,
+        group: group,
+        yourName: yourName,
+      );
+
   /// The name used last to introduce oneself, to propose it again.
   Future<String?> lastName() =>
       RustLib.instance.api.crateApiTacitaLastName(that: this);
@@ -1820,15 +2697,37 @@ class TacitaImpl extends RustOpaque implements Tacita {
     limit: limit,
   );
 
+  /// Chooses whether everyone can add people, or only administrators.
+  Future<void> openGroup({required String group, required bool open}) => RustLib
+      .instance
+      .api
+      .crateApiTacitaOpenGroup(that: this, group: group, open: open);
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh() =>
       RustLib.instance.api.crateApiTacitaRefresh(that: this);
+
+  Future<void> removeFromGroup({
+    required String group,
+    required String member,
+  }) => RustLib.instance.api.crateApiTacitaRemoveFromGroup(
+    that: this,
+    group: group,
+    member: member,
+  );
 
   /// Changes what this device's owner calls the other person.
   Future<void> rename({required String chat, required String name}) => RustLib
       .instance
       .api
       .crateApiTacitaRename(that: this, chat: chat, name: name);
+
+  Future<void> renameGroup({required String group, required String name}) =>
+      RustLib.instance.api.crateApiTacitaRenameGroup(
+        that: this,
+        group: group,
+        name: name,
+      );
 
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
   /// brightness byte per pixel, in rows that start every `stride` bytes.
@@ -1849,6 +2748,17 @@ class TacitaImpl extends RustOpaque implements Tacita {
       .instance
       .api
       .crateApiTacitaSend(that: this, chat: chat, text: text);
+
+  Future<void> setGroupAdmin({
+    required String group,
+    required String member,
+    required bool admin,
+  }) => RustLib.instance.api.crateApiTacitaSetGroupAdmin(
+    that: this,
+    group: group,
+    member: member,
+    admin: admin,
+  );
 
   /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
   /// that in the background it uses the battery sparingly.

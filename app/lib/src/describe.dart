@@ -1,0 +1,46 @@
+import '../l10n/strings.dart';
+import 'rust/api.dart';
+
+/// What to write for a message in the list of chats.
+String describePreview(ChatMessage message, Strings strings) {
+  if (message.event case final event?) {
+    return describeEvent(event, message.author, strings);
+  }
+  if (message.invite case final invite?) {
+    return describeInvite(invite, strings, sent: message.outgoing);
+  }
+  if (message.outgoing) return strings.previewYou(message.text);
+  final author = message.author;
+  return author == null
+      ? message.text
+      : strings.previewFrom(author, message.text);
+}
+
+String describeInvite(
+  GroupInvite invite,
+  Strings strings, {
+  required bool sent,
+}) => sent
+    ? strings.groupInviteSent(invite.name)
+    : strings.groupInvite(invite.name);
+
+/// [author] is null if it was this device's owner.
+String describeEvent(GroupEvent event, String? author, Strings strings) {
+  final who = event.aboutYou
+      ? 'toYou'
+      : author == null
+      ? 'you'
+      : 'other';
+  final (actor, person) = (author ?? '', event.person ?? '');
+  return switch (event.kind) {
+    GroupEventKind.created => strings.eventCreated,
+    GroupEventKind.added => strings.eventAdded(who, actor, person),
+    GroupEventKind.removed => strings.eventRemoved(who, actor, person),
+    GroupEventKind.left => strings.eventLeft(actor),
+    GroupEventKind.renamed => strings.eventRenamed(who, actor, event.name),
+    GroupEventKind.appointed => strings.eventAppointed(who, actor, person),
+    GroupEventKind.dismissed => strings.eventDismissed(who, person),
+    GroupEventKind.opened => strings.eventOpened,
+    GroupEventKind.restricted => strings.eventRestricted,
+  };
+}

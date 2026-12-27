@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
@@ -15,6 +16,7 @@ import '../system.dart';
 import '../theme.dart';
 import 'chats.dart';
 import 'details.dart';
+import 'group.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({required this.id, super.key});
@@ -38,7 +40,11 @@ class ChatScreen extends StatelessWidget {
             icon: const Icon(Icons.info_outline),
             onPressed: () => unawaited(
               Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => DetailsScreen(id: id)),
+                MaterialPageRoute<void>(
+                  builder: (_) => (chat?.group ?? false)
+                      ? GroupScreen(id: id)
+                      : DetailsScreen(id: id),
+                ),
               ),
             ),
           ),
@@ -53,11 +59,17 @@ class ChatScreen extends StatelessWidget {
               child: switch (chat?.state) {
                 null => const SizedBox.shrink(),
                 ChatState.invited => _InvitePanel(id: id),
+                ChatState.connecting when chat!.group => const _WaitingGroup(),
                 ChatState.connecting => Center(
                   child: Text(strings.stateConnecting),
                 ),
                 ChatState.ready => _Conversation(id: id),
-                ChatState.closed => _Conversation(id: id, closed: true),
+                ChatState.closed => _Conversation(
+                  id: id,
+                  closed: chat!.group
+                      ? strings.removedNotice
+                      : strings.closedNotice,
+                ),
               },
             ),
           ],
@@ -157,12 +169,12 @@ class _InvitePanelState extends State<_InvitePanel> {
 }
 
 class _Conversation extends StatefulWidget {
-  const _Conversation({required this.id, this.closed = false});
+  const _Conversation({required this.id, this.closed});
 
   final String id;
 
-  /// The other person has deleted the chat, so this copy can only be read.
-  final bool closed;
+  /// Why this copy can only be read, if so.
+  final String? closed;
 
   @override
   State<_Conversation> createState() => _ConversationState();
@@ -275,7 +287,7 @@ class _ConversationState extends State<_Conversation> {
         Expanded(
           child: switch (messages) {
             null => const SizedBox.shrink(),
-            [] when widget.closed => const SizedBox.shrink(),
+            [] when widget.closed != null => const SizedBox.shrink(),
             [] => _Ready(id: widget.id),
             _ => ListView.builder(
               controller: _scroll,
@@ -294,7 +306,18 @@ class _ConversationState extends State<_Conversation> {
                 return Column(
                   children: [
                     if (newDay) _Day(_time(message)),
-                    _Bubble(message),
+                    if (message.event case final event?)
+                      _Event(describeEvent(event, message.author, strings))
+                    else if (message.invite case final invite?)
+                      _GroupInvite(message, invite)
+                    else
+                      _Bubble(
+                        message,
+                        // Not on every message in a row from the same person.
+                        author: newDay || !_sameAuthor(messages, index)
+                            ? message.author
+                            : null,
+                      ),
                   ],
                 );
               },
@@ -302,13 +325,13 @@ class _ConversationState extends State<_Conversation> {
           },
         ),
         const Divider(),
-        if (widget.closed)
+        if (widget.closed case final reason?)
           Padding(
             padding: const EdgeInsets.all(24),
             child: Semantics(
               liveRegion: true,
               child: Text(
-                strings.closedNotice,
+                reason,
                 style: TextStyle(color: Palette.of(context).muted),
               ),
             ),
@@ -324,7 +347,7 @@ class _ConversationState extends State<_Conversation> {
               ),
             ),
           ),
-        if (!widget.closed)
+        if (widget.closed == null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
             child: Row(
@@ -368,6 +391,15 @@ class _ConversationState extends State<_Conversation> {
       ],
     );
   }
+}
+
+/// Whether the message before this one is from the same person.
+bool _sameAuthor(List<ChatMessage> messages, int index) {
+  if (index + 1 >= messages.length) return false;
+  final before = messages[index + 1];
+  return before.event == null &&
+      before.outgoing == messages[index].outgoing &&
+      before.author == messages[index].author;
 }
 
 DateTime _time(ChatMessage message) =>
@@ -431,10 +463,103 @@ class _Day extends StatelessWidget {
   );
 }
 
-class _Bubble extends StatelessWidget {
-  const _Bubble(this.message);
+/// The invite has been accepted, but only a member can open the door.
+class _WaitingGroup extends StatelessWidget {
+  const _WaitingGroup();
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Text(
+              strings.stateWaitingGroup,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              strings.waitingGroupBody,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Palette.of(context).muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Something that happened in a group.
+class _Event extends StatelessWidget {
+  const _Event(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+    ),
+  );
+}
+
+class _GroupInvite extends StatelessWidget {
+  const _GroupInvite(this.message, this.invite);
 
   final ChatMessage message;
+  final GroupInvite invite;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Align(
+      alignment: message.outgoing
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        constraints: BoxConstraints(
+          maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
+        ),
+        decoration: BoxDecoration(
+          border: Border.all(color: Theme.of(context).dividerColor),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              describeInvite(invite, strings, sent: message.outgoing),
+              style: const TextStyle(fontSize: 16, height: 1.35),
+            ),
+            if (invite.open) ...[
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => unawaited(joinGroup(context, invite)),
+                child: Text(strings.join),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble(this.message, {this.author});
+
+  final ChatMessage message;
+
+  /// Shown above the text, if any.
+  final String? author;
 
   @override
   Widget build(BuildContext context) {
@@ -459,9 +584,29 @@ class _Bubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            SelectableText(
-              message.text,
-              style: const TextStyle(fontSize: 16, height: 1.35),
+            // As wide as what is widest, with the name on the opposite side.
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (author case final author?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                SelectableText(
+                  message.text,
+                  style: const TextStyle(fontSize: 16, height: 1.35),
+                ),
+              ],
             ),
             const SizedBox(height: 2),
             Row(
