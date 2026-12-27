@@ -15,6 +15,9 @@ cmake_policy(SET CMP0063 NEW)
 
 # Load bundled libraries from the lib/ directory relative to the binary.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
+# Otherwise the plugins would also look for libraries in the folders of whoever built
+# them.
+set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
 
 # Root filesystem for cross-building.
 if(FLUTTER_TARGET_PLATFORM_SYSROOT)
@@ -32,6 +35,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     STRING "Flutter build mode" FORCE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
     "Debug" "Profile" "Release")
+endif()
+
+# Tests and development must not touch the messages of the installed app, nor find it
+# already running: the id decides the folder, the key and the single copy.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  string(APPEND APPLICATION_ID ".debug")
 endif()
 
 # Compilation settings that should be applied to most targets.

@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
 import '../qr_view.dart';
 import '../rust/api.dart';
+import '../system.dart';
 import '../theme.dart';
 import 'chats.dart';
 import 'details.dart';
@@ -21,9 +24,13 @@ class ChatScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chat = ModelScope.of(context).chat(id);
+    final split = SplitScope.of(context);
     final strings = Strings.of(context);
     return Scaffold(
       appBar: AppBar(
+        // Beside the list there is nothing to go back to.
+        automaticallyImplyLeading: !split,
+        titleSpacing: split ? 24 : null,
         title: Text(chatName(chat, strings)),
         actions: [
           IconButton(
@@ -41,7 +48,7 @@ class ChatScreen extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
-            const ConnectionBanner(),
+            if (!split) const ConnectionBanner(),
             Expanded(
               child: switch (chat?.state) {
                 null => const SizedBox.shrink(),
@@ -107,8 +114,7 @@ class _InvitePanelState extends State<_InvitePanel> {
         if (data == null) return const SizedBox.shrink();
         final system = ModelScope.of(context).system;
         final (invite, code) = data;
-        return ListView(
-          padding: const EdgeInsets.all(24),
+        return PageList(
           children: [
             Text(
               strings.inviteTitle,
@@ -132,7 +138,7 @@ class _InvitePanelState extends State<_InvitePanel> {
               ),
               const SizedBox(height: 24),
             ],
-            if (system != null) ...[
+            if (system != null && system.canShare) ...[
               FilledButton(
                 onPressed: () => unawaited(system.share(invite)),
                 child: Text(strings.share),
@@ -190,7 +196,7 @@ class _ConversationState extends State<_Conversation> {
     super.didChangeDependencies();
     final model = ModelScope.of(context);
     // Also runs when a screen above this one is closed.
-    _visible = model.onScreen && (ModalRoute.isCurrentOf(context) ?? true);
+    _visible = model.attended && (ModalRoute.isCurrentOf(context) ?? true);
     unawaited(_load(model));
   }
 
@@ -224,6 +230,20 @@ class _ConversationState extends State<_Conversation> {
     if (_scroll.position.extentAfter > 600) return;
     _limit += _page;
     unawaited(_load(ModelScope.of(context)));
+  }
+
+  /// On a computer Enter sends, and with Shift it starts a new line.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final enter =
+        event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (!isDesktop || !enter || HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    // While choosing a character, as in Chinese, Enter confirms it.
+    if (_text.value.isComposingRangeValid) return KeyEventResult.ignored;
+    if (event is KeyDownEvent) unawaited(_send());
+    return KeyEventResult.handled;
   }
 
   Future<void> _send() async {
@@ -311,20 +331,28 @@ class _ConversationState extends State<_Conversation> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: TextField(
-                    controller: _text,
-                    // Keeps what is written here out of the keyboard's memory.
-                    enableIMEPersonalizedLearning: false,
-                    textCapitalization: TextCapitalization.sentences,
-                    keyboardType: TextInputType.multiline,
-                    minLines: 1,
-                    maxLines: 6,
-                    decoration: InputDecoration(
-                      hintText: strings.messageHint,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Focus(
+                    canRequestFocus: false,
+                    onKeyEvent: _onKey,
+                    child: TextField(
+                      controller: _text,
+                      // On a phone this would open the keyboard over the messages.
+                      autofocus: isDesktop,
+                      // Keeps what is written here out of the keyboard's memory.
+                      enableIMEPersonalizedLearning: false,
+                      textCapitalization: TextCapitalization.sentences,
+                      keyboardType: TextInputType.multiline,
+                      minLines: 1,
+                      maxLines: 6,
+                      decoration: InputDecoration(
+                        hintText: strings.messageHint,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -422,7 +450,7 @@ class _Bubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * 0.8,
+          maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
         ),
         decoration: BoxDecoration(
           color: message.outgoing ? palette.sent : palette.received,

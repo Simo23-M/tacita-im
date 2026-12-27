@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tacita/src/system.dart';
 
-/// Answers as `Bridge.kt` does.
+/// Answers as `Bridge.kt` and `system.cc` do.
 class FakeSystem {
   static const _name = 'im.tacita.app/system';
 
@@ -13,6 +13,9 @@ class FakeSystem {
 
   /// Unread messages in the notification of each chat.
   final shown = <String, int>{};
+
+  /// Title and body of the latest notification, where Dart chooses them.
+  (String, String)? text;
 
   /// How many times the phone has rung.
   int alerts = 0;
@@ -26,7 +29,7 @@ class FakeSystem {
     return System();
   }
 
-  /// Calls Dart from Android's side.
+  /// Calls Dart from the system's side.
   Future<void> call(WidgetTester tester, String method) async {
     final message = const StandardMethodCodec().encodeMethodCall(
       MethodCall(method),
@@ -55,6 +58,12 @@ class FakeSystem {
       case 'notify':
         shown[call.arguments['chat'] as String] =
             call.arguments['unread'] as int;
+        if (call.arguments case {
+          'title': final String title,
+          'body': final String body,
+        }) {
+          text = (title, body);
+        }
         if (call.arguments['alert'] as bool) alerts++;
         return null;
       case 'cancel':

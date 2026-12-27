@@ -13,11 +13,17 @@ enum ConnectionStatus { online, offline, wrongRelay }
 /// It also runs without a screen, to receive messages in the background.
 class AppModel extends ChangeNotifier {
   AppModel(this.tacita, this.system) {
-    _onScreen = WidgetsBinding.instance.lifecycleState.isVisible;
+    final now = WidgetsBinding.instance.lifecycleState;
+    _onScreen = now.isVisible;
+    _attended = now.isAttended;
     // Not `onShow` and `onHide`: a window that opens after the app has started in
     // the background goes from detached to resumed, without calling them.
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
+        final back = state.isAttended && !_attended;
+        _attended = state.isAttended;
+        // Chats that are open are now being read.
+        if (back) notifyListeners();
         if (state.isVisible != _onScreen) {
           unawaited(_setOnScreen(state.isVisible));
         }
@@ -55,6 +61,7 @@ class AppModel extends ChangeNotifier {
   bool storageFailing = false;
 
   late bool _onScreen;
+  late bool _attended;
   bool _reading = false;
   bool _readAgain = false;
   bool _disposed = false;
@@ -62,8 +69,8 @@ class AppModel extends ChangeNotifier {
   /// How many unread messages of each chat the person already knows about.
   final _known = <String, int>{};
 
-  /// Whether someone can see the app right now.
-  bool get onScreen => _onScreen;
+  /// Whether someone is looking at the app, so that what it shows has been read.
+  bool get attended => _attended;
 
   ChatSummary? chat(String id) =>
       chats?.where((chat) => chat.id == id).firstOrNull;
@@ -163,9 +170,10 @@ class AppModel extends ChangeNotifier {
       if (chat.unread == 0) {
         // At the start there may be one left from the last time.
         if (known != 0) await system.cancel(chat.id);
-      } else if (!_onScreen && chat.unread > (known ?? 0)) {
+      } else if (!_attended && chat.unread > (known ?? 0)) {
         final status = background ?? await system.status();
-        if (!status.on) continue;
+        // On a computer the switch is about running without a window.
+        if (!status.on && !isDesktop) continue;
         await system.notify(
           chat: chat.id,
           name: chat.name,
@@ -181,8 +189,6 @@ class AppModel extends ChangeNotifier {
     _onScreen = onScreen;
     await _quietly(tacita.setIdle(idle: !onScreen));
     if (!onScreen || _disposed) return;
-    // Chats that are open are now being read.
-    notifyListeners();
     await _quietly(tacita.refresh());
   }
 
@@ -209,6 +215,11 @@ extension on AppLifecycleState? {
   /// Without a window the state is missing or detached.
   bool get isVisible =>
       this == AppLifecycleState.resumed || this == AppLifecycleState.inactive;
+
+  /// On a computer a window can be visible, or covered, while its owner is busy with
+  /// another one.
+  bool get isAttended =>
+      isDesktop ? this == AppLifecycleState.resumed : isVisible;
 }
 
 /// Gives the model to the screens below and rebuilds them when it changes.

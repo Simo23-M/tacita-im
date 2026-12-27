@@ -2,6 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../l10n/strings.dart';
+
+/// A window among others and a real keyboard, instead of a phone.
+bool get isDesktop => defaultTargetPlatform == TargetPlatform.linux;
 
 /// Receiving messages while the app is not on the screen.
 class BackgroundStatus {
@@ -20,7 +26,8 @@ class BackgroundStatus {
   final bool battery;
 }
 
-/// What only the phone's system can do. Android's side is `Bridge.kt`.
+/// What only the system can do. The other side is `Bridge.kt` on Android and
+/// `system.cc` on Linux.
 class System {
   System() {
     _channel.setMethodCallHandler((call) async {
@@ -34,13 +41,18 @@ class System {
   }
 
   /// Missing where that side has not been written yet.
-  static System? find() =>
-      defaultTargetPlatform == TargetPlatform.android ? System() : null;
+  static System? find() => switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.linux => System(),
+    _ => null,
+  };
 
   static const _channel = MethodChannel('im.tacita.app/system');
   final _events = StreamController<SystemEvent>.broadcast();
 
   Stream<SystemEvent> get events => _events.stream;
+
+  /// Passing text to another app is something that phones do.
+  bool get canShare => !isDesktop;
 
   Future<void> share(String text) => _channel.invokeMethod('share', text);
 
@@ -69,7 +81,21 @@ class System {
     'name': name,
     'unread': unread,
     'alert': alert,
+    // Android has its own texts, because it also uses them without Dart.
+    if (isDesktop) ..._texts(name, unread),
   });
+
+  Map<String, String> _texts(String name, int unread) {
+    final locale = basicLocaleListResolution(
+      PlatformDispatcher.instance.locales,
+      Strings.supportedLocales,
+    );
+    final strings = lookupStrings(locale);
+    return {
+      'title': name.isEmpty ? strings.appName : name,
+      'body': strings.newMessages(unread),
+    };
+  }
 
   Future<void> cancel(String chat) => _channel.invokeMethod('cancel', chat);
 

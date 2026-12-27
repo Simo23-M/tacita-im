@@ -1,7 +1,6 @@
 # The app
 
-Flutter screens on top of the Rust core. Android is the first target; it also runs on
-Linux, which is handy while developing.
+Flutter screens on top of the Rust core, for Android and Linux.
 
 > Experimental: nothing has been audited.
 
@@ -9,8 +8,11 @@ Linux, which is handy while developing.
 |---|---|
 | `lib/src/screens` | The screens |
 | `lib/src/model.dart` | What the screens show, read again at every change |
-| `lib/src/system.dart` | What Dart asks Android: notifications, sharing |
+| `lib/src/system.dart` | What Dart asks the system: notifications, running in the background |
 | `android/app/src/main/kotlin` | Android's side of it, and the background service ([ADR 0015](../docs/adr/0015-notifications.md)) |
+| `linux/runner` | The Linux side, with the window ([ADR 0019](../docs/adr/0019-linux-app.md)) |
+| `linux/package` | The package for Debian and Ubuntu |
+| `lib/src/layout.dart` | One column or two, depending on the window |
 | `lib/src/open.dart` | The database key, kept by the system |
 | `lib/l10n` | Texts in English and Italian |
 | `rust/src/api.rs` | Everything Dart can call |
@@ -41,6 +43,35 @@ The phone needs a relay it can reach: start one as explained in the
 [command-line guide](../cli/README.md), on the same network. The app and the
 command-line client can talk to each other, and the app can scan the code that the
 other prints.
+
+## Try it on Linux
+
+You need Flutter 3.50, Rust, a JDK (one of Flutter's packages asks for it) and:
+
+```bash
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev make perl
+```
+
+From this folder, to try it while developing. It keeps its messages apart from those of
+the installed app:
+
+```bash
+flutter run -d linux
+```
+
+To build the package and an archive for other distributions:
+
+```bash
+linux/package/build.sh
+```
+
+```bash
+sudo apt install ./build/linux/tacita_0.6.0_amd64.deb
+```
+
+It needs a keyring, such as GNOME Keyring or KWallet: most desktops have one. The
+messages are in `~/.local/share/im.tacita.app`, and removing the package leaves them
+there.
 
 ## Tests
 

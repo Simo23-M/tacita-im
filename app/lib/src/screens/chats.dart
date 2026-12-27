@@ -1,25 +1,49 @@
-import 'dart:async';
-
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../layout.dart';
 import '../model.dart';
 import '../rust/api.dart';
 import '../theme.dart';
-import 'chat.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
 
-/// The first screen: every chat, the most recent first.
+/// The first screen. Behind the others there is the list of chats, or nothing if the
+/// list is already beside them.
 class ChatsScreen extends StatelessWidget {
   const ChatsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => SplitScope.of(context)
+      ? Scaffold(
+          body: Center(
+            child: Text(
+              Strings.of(context).chooseChat,
+              style: TextStyle(color: Palette.of(context).muted),
+            ),
+          ),
+        )
+      : const ChatList();
+}
+
+/// Every chat, the most recent first.
+class ChatList extends StatelessWidget {
+  const ChatList({this.navigator, this.selected, super.key});
+
+  /// Where to open screens, if not in the navigator that holds this list.
+  final GlobalKey<NavigatorState>? navigator;
+
+  /// The chat that is open beside this list.
+  final String? selected;
 
   @override
   Widget build(BuildContext context) {
     final model = ModelScope.of(context);
     final strings = Strings.of(context);
     final chats = model.chats;
+    NavigatorState navigate() =>
+        navigator?.currentState ?? Navigator.of(context);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 24,
@@ -33,13 +57,13 @@ class ChatsScreen extends StatelessWidget {
                     ? Icons.notifications_none
                     : Icons.notifications_off_outlined,
               ),
-              onPressed: () => _open(context, const NotificationsScreen()),
+              onPressed: () => navigate().open(const NotificationsScreen()),
             ),
           if (chats != null && chats.isNotEmpty)
             IconButton(
               tooltip: strings.newChat,
               icon: const Icon(Icons.add),
-              onPressed: () => _open(context, const NewChatScreen()),
+              onPressed: () => navigate().open(const NewChatScreen()),
             ),
           const SizedBox(width: 8),
         ],
@@ -54,7 +78,12 @@ class ChatsScreen extends StatelessWidget {
                 [] => const _Empty(),
                 _ => ListView(
                   children: [
-                    for (final chat in chats) _ChatRow(chat),
+                    for (final chat in chats)
+                      _ChatRow(
+                        chat,
+                        selected: chat.id == selected,
+                        onTap: () => navigate().openChat(chat.id),
+                      ),
                     Padding(
                       padding: const EdgeInsets.all(24),
                       child: _Warning(strings),
@@ -70,44 +99,42 @@ class ChatsScreen extends StatelessWidget {
   }
 }
 
-void _open(BuildContext context, Widget screen) => unawaited(
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen)),
-);
-
 class _Empty extends StatelessWidget {
   const _Empty();
 
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Spacer(),
-                Text(
-                  strings.emptyTitle,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  strings.emptyBody,
-                  style: TextStyle(color: Palette.of(context).muted),
-                ),
-                const SizedBox(height: 32),
-                const NewChatOptions(),
-                const Spacer(),
-                _Warning(strings),
-              ],
+    return LayoutBuilder(
+      builder: (context, constraints) => CustomScrollView(
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: pageMargins(constraints),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Spacer(),
+                  Text(
+                    strings.emptyTitle,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    strings.emptyBody,
+                    style: TextStyle(color: Palette.of(context).muted),
+                  ),
+                  const SizedBox(height: 32),
+                  const NewChatOptions(),
+                  const Spacer(),
+                  _Warning(strings),
+                ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -127,9 +154,11 @@ class _Warning extends StatelessWidget {
 }
 
 class _ChatRow extends StatelessWidget {
-  const _ChatRow(this.chat);
+  const _ChatRow(this.chat, {required this.selected, required this.onTap});
 
   final ChatSummary chat;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +175,9 @@ class _ChatRow extends StatelessWidget {
       ChatState.ready => last!.text,
     };
     return ListTile(
+      selected: selected,
+      selectedTileColor: Palette.of(context).received,
+      selectedColor: Theme.of(context).colorScheme.onSurface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
       title: Text(
         chatName(chat, strings),
@@ -175,7 +207,7 @@ class _ChatRow extends StatelessWidget {
                 if (unread) _Unread(chat.unread),
               ],
             ),
-      onTap: () => _open(context, ChatScreen(id: chat.id)),
+      onTap: onTap,
     );
   }
 }

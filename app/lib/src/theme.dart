@@ -58,6 +58,19 @@ final darkTheme = _theme(
   ),
 );
 
+class _NoTransition extends PageTransitionsBuilder {
+  const _NoTransition();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
+}
+
 ThemeData _theme({
   required Brightness brightness,
   required Color paper,
@@ -97,6 +110,13 @@ ThemeData _theme({
         fontSize: 20,
         fontWeight: FontWeight.w600,
       ),
+    ),
+    // A window changes at once: sliding whole screens is for phones.
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+        TargetPlatform.linux: _NoTransition(),
+      },
     ),
     dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
     dialogTheme: DialogThemeData(

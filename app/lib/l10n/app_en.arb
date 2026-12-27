@@ -21,7 +21,7 @@
     }
   },
   "bannerOffline": "Offline. Your messages will leave as soon as the relay answers.",
-  "bannerStorage": "This phone cannot save messages. Free some space.",
+  "bannerStorage": "This device cannot save messages. Free some space.",
   "nameLabel": "Name",
   "nameHelp": "Only you see it.",
   "relayLabel": "Relay address",
@@ -46,7 +46,7 @@
   "readyBody": "Before writing, compare the codes in person or on a call.",
   "compareCodes": "Compare codes",
   "codesTitle": "Safety codes",
-  "codesBody": "Your code must match “Theirs” on the other phone, and the other way round. If they differ, someone is between you: do not write here.",
+  "codesBody": "Your code must match “Theirs” on the other device, and the other way round. If they differ, someone is between you: do not write here.",
   "codesLater": "They appear when the other person has joined.",
   "codeYours": "Yours",
   "codeTheirs": "Theirs",
@@ -61,7 +61,7 @@
   "problemTooLong": "The message is too long. Split it.",
   "problemLocked": "The phone does not give back the key that opens your messages. Restart it and try again. If it does not help, the messages cannot be recovered: delete the app's data in the system settings to start over.",
   "problemNewer": "Your messages were saved by a newer version of Tacita. Update the app.",
-  "problemStorage": "The phone could not save or read the data. Check the free space and try again.",
+  "problemStorage": "This device could not save or read the data. Check the free space and try again.",
   "problemUnexpected": "Something unexpected went wrong. Try again.",
   "scan": "Scan a QR code",
   "scanHint": "Point the camera at the other person's invite.",
@@ -88,9 +88,20 @@
   "closedNotice": "The other person deleted this chat. You can still read it, but messages no longer arrive. To talk again, use a new invite.",
   "deleteChat": "Delete chat",
   "deleteInvite": "Delete invite",
-  "deleteChatBody": "Its messages and keys disappear from this phone and cannot be recovered. The other person keeps their copy, sees that you deleted the chat and can no longer write to you here.",
+  "deleteChatBody": "Its messages and keys disappear from this device and cannot be recovered. The other person keeps their copy, sees that you deleted the chat and can no longer write to you here.",
   "deleteInviteBody": "Nobody will be able to use it any more.",
-  "deleteClosedBody": "Its messages disappear from this phone and cannot be recovered.",
+  "deleteClosedBody": "Its messages disappear from this device and cannot be recovered.",
   "cancel": "Cancel",
-  "delete": "Delete"
+  "delete": "Delete",
+  "problemLockedDesktop": "The key that opens your messages is in the system's keyring, which does not give it back. Unlock it, or install one such as GNOME Keyring or KWallet, and try again. If the key is lost, the messages cannot be recovered: delete the folder ~/.local/share/im.tacita.app to start over.",
+  "backgroundBodyDesktop": "Closing the window hides Tacita, which stays connected to your relay and also starts with your session. To quit it, press Ctrl+Q. Notifications say who wrote, never what.",
+  "chooseChat": "Choose a chat",
+  "newMessages": "{count, plural, one{New message} other{{count} new messages}}",
+  "@newMessages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

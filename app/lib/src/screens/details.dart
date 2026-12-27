@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
 import '../rust/api.dart';
@@ -107,8 +108,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(strings.details)),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
+        child: PageList(
           children: [
             Text(strings.nameLabel, style: heading),
             const SizedBox(height: 8),

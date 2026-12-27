@@ -111,7 +111,7 @@ the ordering log is reachable.
 core/      Rust: protocol, storage, sync
 server/    Rust: delivery, attachments, directory
 cli/       Rust: command-line client for development
-app/       Flutter (not started)
+app/       Flutter: Android and Linux
 docs/      Design documents and decisions
 spikes/    Throwaway experiments, never shipped
 ```

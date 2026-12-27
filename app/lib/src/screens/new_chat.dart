@@ -4,10 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
+import '../system.dart';
 import '../theme.dart';
-import 'chat.dart';
 import 'scan.dart';
 
 class NewChatScreen extends StatelessWidget {
@@ -16,9 +17,7 @@ class NewChatScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(Strings.of(context).newChat)),
-    body: const SafeArea(
-      child: Padding(padding: EdgeInsets.all(24), child: NewChatOptions()),
-    ),
+    body: const SafeArea(child: PageList(children: [NewChatOptions()])),
   );
 }
 
@@ -73,13 +72,7 @@ mixin _Submitting<T extends StatefulWidget> on State<T> {
 
   /// Leaves the list of chats behind the new one.
   void showChat(String id) {
-    if (!mounted) return;
-    unawaited(
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => ChatScreen(id: id)),
-        (route) => route.isFirst,
-      ),
-    );
+    if (mounted) Navigator.of(context).openChat(id);
   }
 
   Widget get problemText => problem == null
@@ -147,8 +140,7 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
     return Scaffold(
       appBar: AppBar(title: Text(strings.createInvite)),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
+        child: PageList(
           children: [
             _NameField(_name),
             const SizedBox(height: 24),
@@ -228,8 +220,7 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
     return Scaffold(
       appBar: AppBar(title: Text(strings.haveInvite)),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
+        child: PageList(
           children: [
             _NameField(_name),
             const SizedBox(height: 24),
@@ -296,6 +287,7 @@ class _NameField extends StatelessWidget {
         _Label(strings.nameLabel),
         TextField(
           controller: controller,
+          autofocus: isDesktop,
           maxLength: 60,
           enableIMEPersonalizedLearning: false,
           textCapitalization: TextCapitalization.words,

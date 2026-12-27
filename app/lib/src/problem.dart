@@ -1,5 +1,6 @@
 import '../l10n/strings.dart';
 import 'rust/api.dart';
+import 'system.dart';
 
 /// Explains what went wrong. Takes any error, because a bug must also end up as a
 /// sentence on the screen and not as a frozen button.
@@ -12,6 +13,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.wrongRelay => strings.problemWrongRelay,
   Problem.messageTooLong => strings.problemTooLong,
   Problem.chatClosed => strings.closedNotice,
+  Problem.locked when isDesktop => strings.problemLockedDesktop,
   Problem.locked => strings.problemLocked,
   Problem.newerDatabase => strings.problemNewer,
   Problem.storage => strings.problemStorage,

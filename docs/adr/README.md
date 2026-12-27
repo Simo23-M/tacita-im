@@ -23,3 +23,4 @@ add a new record that supersedes the old one.
 | [0016](0016-deleting-chats.md) | Deleting chats | Accepted for development |
 | [0017](0017-relay-limits.md) | Limits for each client of a relay | Accepted for development |
 | [0018](0018-renewing-keys.md) | Renewing keys | Accepted for development |
+| [0019](0019-linux-app.md) | The Linux app | Accepted for development |

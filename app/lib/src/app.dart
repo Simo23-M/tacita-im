@@ -4,10 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
+import 'layout.dart';
 import 'model.dart';
 import 'problem.dart';
 import 'rust/api.dart';
-import 'screens/chat.dart';
 import 'screens/chats.dart';
 import 'system.dart';
 import 'theme.dart';
@@ -24,9 +24,10 @@ class TacitaApp extends StatefulWidget {
 
 class _TacitaAppState extends State<TacitaApp> {
   AppModel? _model;
-  StreamSubscription<SystemEvent>? _opened;
+  StreamSubscription<SystemEvent>? _events;
   Object? _error;
   final _navigator = GlobalKey<NavigatorState>();
+  final _opened = OpenedChat();
 
   @override
   void initState() {
@@ -41,7 +42,7 @@ class _TacitaAppState extends State<TacitaApp> {
       if (!mounted) return;
       final model = AppModel(tacita, widget.system);
       setState(() => _model = model);
-      _opened = widget.system?.events.listen((event) {
+      _events = widget.system?.events.listen((event) {
         if (event == SystemEvent.opened) unawaited(_openChat(model));
       });
       await model.reload();
@@ -61,17 +62,12 @@ class _TacitaAppState extends State<TacitaApp> {
     if (_navigator.currentState == null) {
       await WidgetsBinding.instance.endOfFrame;
     }
-    unawaited(
-      _navigator.currentState?.pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => ChatScreen(id: id)),
-        (route) => route.isFirst,
-      ),
-    );
+    _navigator.currentState?.openChat(id);
   }
 
   @override
   void dispose() {
-    unawaited(_opened?.cancel());
+    unawaited(_events?.cancel());
     _model?.dispose();
     super.dispose();
   }
@@ -80,6 +76,7 @@ class _TacitaAppState extends State<TacitaApp> {
   Widget build(BuildContext context) => MaterialApp(
     onGenerateTitle: (context) => Strings.of(context).appName,
     navigatorKey: _navigator,
+    navigatorObservers: [_opened],
     theme: lightTheme,
     darkTheme: darkTheme,
     debugShowCheckedModeBanner: false,
@@ -87,7 +84,10 @@ class _TacitaAppState extends State<TacitaApp> {
     supportedLocales: Strings.supportedLocales,
     // Above the navigator, so that every screen finds the model.
     builder: (context, child) => switch (_model) {
-      final model? => ModelScope(model: model, child: child!),
+      final model? => ModelScope(
+        model: model,
+        child: AppLayout(navigator: _navigator, opened: _opened, child: child!),
+      ),
       null => _Opening(error: _error, onRetry: _open),
     },
     home: const ChatsScreen(),
@@ -108,22 +108,24 @@ class _Opening extends StatelessWidget {
       body: SafeArea(
         child: error == null
             ? const SizedBox.shrink()
-            : Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      explain(error, strings),
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 24),
-                    OutlinedButton(
-                      onPressed: onRetry,
-                      child: Text(strings.retry),
-                    ),
-                  ],
+            : LayoutBuilder(
+                builder: (context, constraints) => Padding(
+                  padding: pageMargins(constraints),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        explain(error, strings),
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      ),
+                      const SizedBox(height: 24),
+                      OutlinedButton(
+                        onPressed: onRetry,
+                        child: Text(strings.retry),
+                      ),
+                    ],
+                  ),
                 ),
               ),
       ),

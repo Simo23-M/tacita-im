@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../layout.dart';
 import '../model.dart';
 import '../system.dart';
 import '../theme.dart';
@@ -22,18 +23,22 @@ class NotificationsScreen extends StatelessWidget {
       body: SafeArea(
         child: status == null
             ? const SizedBox.shrink()
-            : ListView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
+            : PageList(
                 children: [
                   SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    contentPadding: EdgeInsets.zero,
                     title: Text(strings.backgroundTitle),
                     value: status.on,
                     onChanged: (on) => unawaited(model.setBackground(on)),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                    child: Text(strings.backgroundBody, style: muted),
+                    padding: const EdgeInsets.only(top: 8, bottom: 24),
+                    child: Text(
+                      isDesktop
+                          ? strings.backgroundBodyDesktop
+                          : strings.backgroundBody,
+                      style: muted,
+                    ),
                   ),
                   if (!status.allowed &&
                       (status.on || model.notificationsRefused))
@@ -68,7 +73,7 @@ class _Obstacle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+    padding: const EdgeInsets.only(bottom: 24),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
