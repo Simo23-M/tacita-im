@@ -483,6 +483,20 @@ fn contacts_are_recognised() {
 }
 
 #[test]
+fn a_verified_contact_is_so_in_groups_too() {
+    let (mut world, group) = group_of(3);
+    let chat = world.chat(0, 1);
+    world.clients[0].set_verified(&chat, true).unwrap();
+    let mut verified = |person| {
+        let people = world.group(person, &group).people.into_iter();
+        let people = people.filter(|person| person.verified);
+        people.map(|person| person.name).collect::<Vec<_>>()
+    };
+    assert_eq!(verified(0), ["Bruno"]);
+    assert!(verified(1).is_empty());
+}
+
+#[test]
 fn a_device_that_dies_after_filling_a_slot_does_not_block_the_group() {
     let (mut world, group) = group_of(3);
     let bruno = world.me(1);

@@ -2,9 +2,12 @@
 //!
 //! Each action is one database transaction. This is where the rule "save together
 //! what belongs together" is applied, so apps should use [`Client`] and not the
-//! modules below it. The actions about groups are in [`groups`].
+//! modules below it. The actions about groups are in [`groups`], those about companies
+//! in [`company`], and those about knowing and blocking people in `trust.rs`.
 
+pub mod company;
 pub mod groups;
+mod trust;
 
 use std::time::{Duration, SystemTime};
 
@@ -14,11 +17,13 @@ use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, clean_name};
 use crate::delivery::{Envelope, EnvelopeId, Inbox, Outbox};
 use crate::device::{ConversationId, Device, Identity};
+use crate::domain::{self, Verify};
 use crate::invite::Invite;
 use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
 use crate::{Error, Result};
 
+use company::Company;
 use groups::Membership;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
@@ -36,6 +41,8 @@ pub enum Event {
     Closed(ConversationId),
     /// The other side has said how it wants to be called.
     Named(ConversationId),
+    /// The other side has proved which domain it speaks for.
+    Company(ConversationId),
     /// The members or the rules of a group have changed.
     Group(ConversationId),
     /// The envelope was invalid, or from a newer version of Tacita.
@@ -70,14 +77,24 @@ pub struct Chat {
     /// How the other side introduces itself, or empty. Nobody has checked it: only the
     /// identities prove who it is.
     pub peer_name: String,
+    /// Whether this device's owner has compared the codes with the other person.
+    pub verified: bool,
+    /// Set if the other side is a company.
+    pub company: Option<Company>,
+    /// How many messages this device, if it is a company's, may still send before the
+    /// other side writes.
+    pub left: Option<u32>,
     /// The name of the group, if this is one.
     pub group: Option<String>,
     /// Missing until someone uses the invite.
     pub conversation: Option<ConversationId>,
     /// Whether [`Client::send`] works already.
     pub connected: bool,
-    /// Whether the other side has deleted it.
+    /// Whether it can only be read, because the other side has deleted it or this one has
+    /// blocked it.
     pub closed: bool,
+    /// Whether it was this device's owner who closed it.
+    pub blocked: bool,
     /// Messages received and not yet marked with [`Client::mark_read`].
     pub unread: u32,
     pub last: Option<Message>,
@@ -85,16 +102,23 @@ pub struct Chat {
 
 pub struct Client {
     store: Store,
+    verify: Verify,
 }
 
 impl Client {
     /// Creates the device's identity if the database is new.
-    pub fn open(mut store: Store) -> Result<Self> {
+    pub fn open(store: Store) -> Result<Self> {
+        Self::trusting(store, domain::verify)
+    }
+
+    /// Like [`Client::open`], but with another way to verify domains. Only for tests, which
+    /// cannot sign for a real one.
+    pub fn trusting(mut store: Store, verify: Verify) -> Result<Self> {
         store.transaction(|db| {
             let device = Device::open(db)?;
             note_peers(db, &device)
         })?;
-        Ok(Self { store })
+        Ok(Self { store, verify })
     }
 
     pub fn identity(&mut self) -> Result<Identity> {
@@ -170,6 +194,7 @@ impl Client {
             // Sent encrypted, so the relay cannot read it.
             let reply_to = Content::ReplyAddress(mailbox.destination()?);
             enqueue(db, &conversation, &reply_to)?;
+            company::prove(db, &conversation)?;
             Ok(conversation)
         })
     }
@@ -193,15 +218,19 @@ impl Client {
                               coalesce(closed, 0),
                               (SELECT count(*) FROM messages WHERE number > seen
                                AND conversation = conversations.id AND NOT outgoing AND NOT note),
-                              own_name, coalesce(peer_name, ''), groups.name
+                              own_name, coalesce(peer_name, ''), groups.name,
+                              peer_identity IN (SELECT identity FROM verified),
+                              company, believed > ?1, blocked
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
                        LEFT JOIN groups ON groups.mailbox = queue
                        ORDER BY mailboxes.rowid";
             db.sql
                 .prepare(sql)?
-                .query_map([], |row| {
+                .query_map([now()], |row| {
                     let id: Option<Vec<u8>> = row.get(2)?;
-                    Ok(Chat {
+                    let domain: Option<String> = row.get(10)?;
+                    let believed: Option<bool> = row.get(11)?;
+                    let chat = Chat {
                         queue: QueueId::from_bytes(row.get(0)?),
                         name: row.get(1)?,
                         conversation: id.map(ConversationId::from_bytes),
@@ -211,13 +240,23 @@ impl Client {
                         own_name: row.get(6)?,
                         peer_name: row.get(7)?,
                         group: row.get(8)?,
+                        verified: row.get::<_, Option<bool>>(9)?.unwrap_or_default(),
+                        company: None,
+                        left: None,
+                        blocked: row.get(12)?,
                         last: None,
-                    })
+                    };
+                    Ok((chat, domain, believed.unwrap_or_default()))
                 })?
-                .map(|chat| {
-                    let mut chat = chat?;
+                .map(|row| {
+                    let (mut chat, domain, proven) = row?;
+                    if let Some(domain) = domain {
+                        let domain = domain.parse().map_err(|_| Error::Damaged)?;
+                        chat.company = Some(Company { domain, proven });
+                    }
                     if let Some(conversation) = &chat.conversation {
                         chat.last = read_history(db, conversation, 1)?.pop();
+                        chat.left = company::left_to_us(db, conversation)?;
                     }
                     Ok(chat)
                 })
@@ -316,14 +355,9 @@ impl Client {
         })
     }
 
-    /// Whether the chat that receives here still exists.
+    /// Whether a chat still receives here: it exists and is not blocked.
     pub fn receives_on(&mut self, queue: QueueId) -> Result<bool> {
-        self.store.transaction(|db| {
-            let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE queue = ?1)";
-            Ok(db
-                .sql
-                .query_row(sql, [queue.to_bytes()], |row| row.get(0))?)
-        })
+        self.store.transaction(|db| receives_on(db, queue))
     }
 
     /// Queues of deleted chats. Once the relay has deleted one, or does not know it,
@@ -358,7 +392,13 @@ impl Client {
             let group = Membership::find(db, conversation)?;
             let envelopes = match &group {
                 Some(group) => group.broadcast(db, &Device::open(db)?, &content)?,
-                None => vec![enqueue(db, conversation, &content)?],
+                None => {
+                    if company::left_to_us(db, conversation)? == Some(0) {
+                        return Err(Error::MustWait);
+                    }
+                    company::prove(db, conversation)?;
+                    vec![enqueue(db, conversation, &content)?]
+                }
             };
             let message = record(db, conversation, Author::Me, &content)?;
             let sql = "UPDATE outbox SET message = ?2 WHERE id = ?1";
@@ -411,16 +451,21 @@ impl Client {
         id: EnvelopeId,
         payload: &[u8],
     ) -> Result<Option<Event>> {
+        let verify = self.verify;
         let result = self.store.transaction(|db| {
             let inbox = Inbox::new(db);
             if inbox.is_duplicate(id)? {
                 return Ok(None);
             }
-            let Some(mailbox) = Mailbox::load(db, queue)? else {
-                // The chat was deleted while this was on its way.
+            let mailbox = match receives_on(db, queue)? {
+                true => Mailbox::load(db, queue)?,
+                false => None,
+            };
+            let Some(mailbox) = mailbox else {
+                // The chat was deleted or blocked while this was on its way.
                 return Ok(None);
             };
-            let event = process(db, &mailbox, &mailbox.open(payload)?)?;
+            let event = process(db, verify, &mailbox, &mailbox.open(payload)?)?;
             inbox.mark_processed(id)?;
             Ok(event)
         });
@@ -431,7 +476,19 @@ impl Client {
     }
 }
 
-fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option<Event>> {
+fn receives_on(db: &Transaction, queue: QueueId) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE queue = ?1 AND NOT blocked)";
+    Ok(db
+        .sql
+        .query_row(sql, [queue.to_bytes()], |row| row.get(0))?)
+}
+
+fn process(
+    db: &Transaction,
+    verify: Verify,
+    mailbox: &Mailbox,
+    message: &[u8],
+) -> Result<Option<Event>> {
     let device = Device::open(db)?;
     if let Some(event) = groups::receive(db, &device, mailbox, message)? {
         return Ok(event);
@@ -476,6 +533,7 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
                 "UPDATE conversations SET peer = ?2 WHERE id = ?1",
                 params![conversation.as_bytes(), peer.to_string()],
             )?;
+            company::prove(db, &conversation)?;
             let sql = "SELECT own_name != '' FROM mailboxes WHERE queue = ?1";
             if db.sql.query_row(sql, [queue], |row| row.get(0))? {
                 send_name(db, &conversation)?;
@@ -493,6 +551,18 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
                 params![conversation.as_bytes(), clean_name(&name)],
             )?;
             Event::Named(conversation)
+        }
+        // Also from modified apps: the others do not send these.
+        Content::Text(_) | Content::GroupInvite(..) if !company::may_write(db, &conversation)? => {
+            Event::Refused(Error::MustWait)
+        }
+        Content::GroupInvite(..) | Content::GroupJoin(..)
+            if company::is_theirs(db, &conversation)? || company::is_ours(db)? =>
+        {
+            Event::Refused(Error::NoCompanies)
+        }
+        Content::Company(domain, proof) => {
+            company::proved(db, verify, &conversation, &domain, &proof)?
         }
         Content::GroupInvite(ref group, ref name) => {
             groups::offered(db, &conversation, group, name)?;
@@ -577,24 +647,33 @@ fn delete_conversation(
     let sql = "DELETE FROM outbox WHERE message IN
                (SELECT number FROM messages WHERE conversation = ?1)";
     db.sql.execute(sql, [id])?;
-    if !groups::leave(db, device, queue)? {
-        match destination(db, conversation) {
-            Ok(peer) => {
-                enqueue(db, conversation, &Content::Closed)?;
-                Outbox::new(db).orphan(peer.address())?;
-            }
-            // There is nobody to tell, or they were first.
-            Err(Error::NotConnected | Error::Closed) => {}
-            Err(error) => return Err(error),
+    let peer = match groups::leave(db, device, queue)? {
+        true => None,
+        false => {
+            farewell(db, conversation)?;
+            Some(device.peer(conversation)?)
         }
-        groups::forget_contact(db, conversation)?;
-    }
+    };
     device.delete_conversation(conversation)?;
     db.sql
         .execute("DELETE FROM messages WHERE conversation = ?1", [id])?;
     db.sql
         .execute("DELETE FROM conversations WHERE id = ?1", [id])?;
-    Ok(())
+    peer.map_or(Ok(()), |peer| trust::forget(db, &peer))
+}
+
+/// The last thing sent in a chat between two people.
+fn farewell(db: &Transaction, conversation: &ConversationId) -> Result<()> {
+    match destination(db, conversation) {
+        Ok(peer) => {
+            enqueue(db, conversation, &Content::Closed)?;
+            Outbox::new(db).orphan(peer.address())?;
+        }
+        // There is nobody to tell, or they were first.
+        Err(Error::NotConnected | Error::Closed) => {}
+        Err(error) => return Err(error),
+    }
+    groups::forget_contact(db, conversation)
 }
 
 /// Tells the other side what this device's owner is called in this conversation.

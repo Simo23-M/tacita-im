@@ -5,6 +5,7 @@
 //! reuse a number.
 
 use crate::device::{ConversationId, Identity};
+use crate::domain::Domain;
 use crate::mailbox::Destination;
 use crate::{Error, Result};
 
@@ -14,6 +15,7 @@ const CLOSED: u8 = 2;
 const NAME: u8 = 3;
 const GROUP_INVITE: u8 = 4;
 const GROUP_JOIN: u8 = 5;
+const COMPANY: u8 = 6;
 /// Kept in the history of this device. Refused if it arrives from outside.
 const NOTE: u8 = 128;
 
@@ -34,6 +36,9 @@ pub enum Content {
     GroupInvite(ConversationId, String),
     /// The sender accepts, with a key package made for that group.
     GroupJoin(ConversationId, Vec<u8>),
+    /// The sender speaks for this domain, with a proof for [`crate::domain`]. From then on
+    /// the chat has the limits of ADR 0023.
+    Company(Domain, Vec<u8>),
     /// Something that happened in a group. Never sent: each device writes its own.
     Note(Note),
 }
@@ -61,6 +66,9 @@ impl Content {
             Self::Name(name) => (NAME, name.clone().into_bytes()),
             Self::GroupInvite(group, name) => (GROUP_INVITE, about_group(group, name.as_bytes())),
             Self::GroupJoin(group, key_package) => (GROUP_JOIN, about_group(group, key_package)),
+            Self::Company(domain, proof) => {
+                (COMPANY, prefixed(domain.to_string().as_bytes(), proof))
+            }
             Self::Note(note) => (NOTE, note.encode()),
         };
         [&[kind], data.as_slice()].concat()
@@ -82,6 +90,10 @@ impl Content {
             GROUP_JOIN => {
                 let (group, key_package) = read_group(data)?;
                 Ok(Self::GroupJoin(group, key_package.to_vec()))
+            }
+            COMPANY => {
+                let (domain, proof) = read_prefixed(data)?;
+                Ok(Self::Company(read_text(domain)?.parse()?, proof.to_vec()))
             }
             NOTE => Ok(Self::Note(Note::decode(data)?)),
             _ => Err(Error::Unsupported),
@@ -132,19 +144,24 @@ impl Note {
     }
 }
 
-/// The group's id, preceded by its length in one byte, and then `data`.
 fn about_group(group: &ConversationId, data: &[u8]) -> Vec<u8> {
-    let id = group.as_bytes();
-    let length = u8::try_from(id.len()).expect("OpenMLS makes ids of 16 bytes");
-    [&[length], id, data].concat()
+    prefixed(group.as_bytes(), data)
 }
 
 fn read_group(data: &[u8]) -> Result<(ConversationId, &[u8])> {
-    let (&length, rest) = data.split_first().ok_or(Error::Malformed)?;
-    let (id, rest) = rest
-        .split_at_checked(length.into())
-        .ok_or(Error::Malformed)?;
+    let (id, rest) = read_prefixed(data)?;
     Ok((ConversationId::from_bytes(id.to_vec()), rest))
+}
+
+/// `first`, preceded by its length in one byte, and then `rest`.
+fn prefixed(first: &[u8], rest: &[u8]) -> Vec<u8> {
+    let length = u8::try_from(first.len()).expect("ids and domains are shorter");
+    [&[length], first, rest].concat()
+}
+
+fn read_prefixed(data: &[u8]) -> Result<(&[u8], &[u8])> {
+    let (&length, rest) = data.split_first().ok_or(Error::Malformed)?;
+    rest.split_at_checked(length.into()).ok_or(Error::Malformed)
 }
 
 /// A name that is safe to show in one line: short, and without the invisible characters
@@ -187,6 +204,10 @@ mod tests {
         let group = ConversationId::from_bytes(vec![7; 16]);
         check(Content::GroupInvite(group.clone(), "Gita 🏔".into()));
         check(Content::GroupJoin(group, vec![0, 255]));
+        check(Content::Company(
+            "shop.example".parse().unwrap(),
+            vec![0, 255],
+        ));
         let who = Identity::from_bytes(&[3; 32]);
         for note in [
             Note::Created,
@@ -227,6 +248,8 @@ mod tests {
         assert_eq!(error(&[200, 1, 2]), Some(Error::Unsupported));
         assert_eq!(error(&[GROUP_INVITE]), Some(Error::Malformed));
         assert_eq!(error(&[GROUP_JOIN, 5, 1, 2]), Some(Error::Malformed));
+        assert_eq!(error(&[COMPANY, 9, b'a']), Some(Error::Malformed));
+        assert_eq!(error(&[COMPANY, 1, b'a']), Some(Error::InvalidDomain));
         assert_eq!(error(&[NOTE]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE, 99]), Some(Error::Unsupported));
     }

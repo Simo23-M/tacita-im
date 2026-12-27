@@ -27,3 +27,4 @@ add a new record that supersedes the old one.
 | [0020](0020-names.md) | Names | Accepted for development |
 | [0021](0021-inviting-contacts.md) | Inviting from the phone's contacts | Accepted for development |
 | [0022](0022-groups.md) | Groups | Accepted for development |
+| [0023](0023-badges.md) | Badges, companies and blocking | Accepted for development |

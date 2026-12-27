@@ -57,6 +57,17 @@ pub enum Error {
     #[error("the message is too long")]
     TooLong,
 
+    #[error("the domain is not valid")]
+    InvalidDomain,
+
+    /// Companies write only to those who write to them (ADR 0023).
+    #[error("a company must wait for the other side to write")]
+    MustWait,
+
+    /// A group would let a company reach people who never chose it.
+    #[error("companies cannot be in groups")]
+    NoCompanies,
+
     #[error("the passphrase must not be empty")]
     EmptyPassphrase,
 

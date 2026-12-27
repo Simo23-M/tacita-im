@@ -17,6 +17,7 @@ pub mod client;
 pub mod content;
 pub mod delivery;
 pub mod device;
+pub mod domain;
 mod error;
 mod hex;
 pub mod invite;

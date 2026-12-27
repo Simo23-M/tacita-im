@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension as _, Row, params};
 
-use super::{Author, Client, Event, destination, enqueue, ensure_same_relay, now, record};
+use super::{Author, Client, Event, company, destination, enqueue, ensure_same_relay, now, record};
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, Note, clean_name};
 use crate::delivery::{EnvelopeId, Outbox};
@@ -35,6 +35,8 @@ pub struct Person {
     /// What the chat with them is called on this device, maybe nothing. `None` for
     /// strangers.
     pub known_as: Option<String>,
+    /// Whether this device's owner has compared the codes with them.
+    pub verified: bool,
     pub member: bool,
     pub admin: bool,
 }
@@ -71,6 +73,9 @@ impl Client {
         own_name: &str,
     ) -> Result<QueueId> {
         self.store.transaction(|db| {
+            if company::is_ours(db)? {
+                return Err(Error::NoCompanies);
+            }
             let device = Device::open(db)?;
             let (mailbox, card) = new_mailbox(db, relay, own_name)?;
             let id = device.create_group(name, &card)?;
@@ -131,6 +136,9 @@ impl Client {
                 return Err(Error::AlreadyMember);
             }
             ensure_same_relay(group.mailbox.address().relay(), &destination(db, contact)?)?;
+            if company::is_theirs(db, contact)? {
+                return Err(Error::NoCompanies);
+            }
             let sql = "INSERT OR IGNORE INTO invited (group_id, conversation) VALUES (?1, ?2)";
             db.sql
                 .execute(sql, params![group.id.as_bytes(), contact.as_bytes()])?;
@@ -169,6 +177,9 @@ impl Client {
     /// device in.
     pub fn join_group(&mut self, id: &ConversationId, own_name: &str) -> Result<QueueId> {
         self.store.transaction(|db| {
+            if company::is_ours(db)? {
+                return Err(Error::NoCompanies);
+            }
             if is_group(db, id)? {
                 return Err(Error::AlreadyMember);
             }
@@ -542,6 +553,7 @@ impl Membership {
             | Content::Name(_)
             | Content::GroupInvite(..)
             | Content::GroupJoin(..)
+            | Content::Company(..)
             | Content::Note(_) => Event::Refused(Error::Rejected),
         }))
     }
@@ -861,15 +873,21 @@ fn people(db: &Transaction, id: &ConversationId, roster: Option<&Roster>) -> Res
                               ELSE mailboxes.name END
                        FROM conversations JOIN mailboxes ON mailbox = queue
                        WHERE peer_identity = identity
-                       ORDER BY closed, conversations.rowid DESC LIMIT 1)
+                       ORDER BY closed, conversations.rowid DESC LIMIT 1),
+                      identity IN (SELECT verified.identity FROM verified)
                FROM people WHERE group_id = ?1";
     db.sql
         .prepare(sql)?
         .query_map([id.as_bytes()], |row| {
-            Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?, row.get(2)?))
+            Ok((
+                row.get::<_, Vec<u8>>(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+            ))
         })?
         .map(|row| {
-            let (identity, name, known_as) = row?;
+            let (identity, name, known_as, verified) = row?;
             let identity = Identity::from_bytes(&identity);
             Ok(Person {
                 member: roster.is_some_and(|roster| roster.member(&identity).is_some()),
@@ -877,6 +895,7 @@ fn people(db: &Transaction, id: &ConversationId, roster: Option<&Roster>) -> Res
                 identity,
                 name,
                 known_as,
+                verified,
             })
         })
         .collect()

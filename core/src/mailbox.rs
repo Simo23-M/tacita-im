@@ -218,10 +218,10 @@ impl Mailbox {
             .transpose()
     }
 
-    /// Every mailbox of this device, oldest first.
+    /// Every mailbox that this device receives on, oldest first.
     pub(crate) fn load_all(db: &Transaction) -> Result<Vec<Self>> {
         let sql = "SELECT queue, relay, read_key, private_key, public_key
-                   FROM mailboxes ORDER BY rowid";
+                   FROM mailboxes WHERE NOT blocked ORDER BY rowid";
         db.sql
             .prepare(sql)?
             .query_map([], |row| Ok(Self::from_row(row)))?
@@ -246,10 +246,25 @@ impl Mailbox {
     /// queue: see [`RetiredQueue`].
     pub(crate) fn retire(self, db: &Transaction) -> Result<()> {
         let queue = self.address.queue().to_bytes();
-        let sql = "INSERT INTO retired (queue, relay, read_key)
-                   SELECT queue, relay, read_key FROM mailboxes WHERE queue = ?1";
-        db.sql.execute(sql, [queue])?;
+        Self::delete_from_relay(db, queue)?;
         let sql = "DELETE FROM mailboxes WHERE queue = ?1";
+        db.sql.execute(sql, [queue])?;
+        Ok(())
+    }
+
+    /// Stops receiving, but keeps the chat. The relay must delete the queue, as in
+    /// [`Mailbox::retire`].
+    pub(crate) fn block(db: &Transaction, queue: QueueId) -> Result<()> {
+        Self::delete_from_relay(db, queue.to_bytes())?;
+        let sql = "UPDATE mailboxes SET blocked = 1 WHERE queue = ?1";
+        db.sql.execute(sql, [queue.to_bytes()])?;
+        Ok(())
+    }
+
+    /// It may be waiting already, if a chat is blocked and then deleted.
+    fn delete_from_relay(db: &Transaction, queue: [u8; 16]) -> Result<()> {
+        let sql = "INSERT OR IGNORE INTO retired (queue, relay, read_key)
+                   SELECT queue, relay, read_key FROM mailboxes WHERE queue = ?1";
         db.sql.execute(sql, [queue])?;
         Ok(())
     }

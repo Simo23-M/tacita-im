@@ -38,7 +38,8 @@ cargo test -p tacita-core
 | A kind of message (photo, receipt) | A variant and a number in `content.rs`, and what to do with it in `process` in `client.rs`. Older clients answer `Unsupported` |
 | Something to remember | A new SQL file, added at the end of `MIGRATIONS` in `store.rs`. Never edit a released one |
 | An action for the app | A method in `client.rs` that does all its work in one transaction |
-| Several devices, groups | `MEMBERS` and the handling of commits in `device.rs`, after deciding on [commit ordering](../docs/architecture.md#commit-ordering) |
+| Another badge | What the device can check by itself in `client/trust.rs` or `client/company.rs`, and a field in `Chat` |
+| Several devices | `MEMBERS` and the handling of commits in `device.rs`, after deciding on [commit ordering](../docs/architecture.md#commit-ordering) |
 | Another ciphersuite | `CIPHERSUITE` in `device.rs`, `KEY_LEN` and `VERSION` in `mailbox.rs`, plus a migration |
 | Another transport (Bluetooth) | Nothing here: a transport carries `Envelope`s |
 
