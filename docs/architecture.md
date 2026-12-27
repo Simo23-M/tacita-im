@@ -91,6 +91,14 @@ once their code has been compared. A company proves its web domain with the DNS
 signatures, which its device sends in the chat, so nobody has to be asked. The core also
 enforces what a company may do ([ADR 0023](adr/0023-badges.md)).
 
+## Reaching someone new
+
+A chat needs a key package from one side. It travels in an *invite*, which works once.
+The relay never sees it, and there is no list of people. Texts written before the
+invite is used wait on the device ([ADR 0026](adr/0026-first-messages.md)). A *public id*
+is an address without a key package. Whoever has it sends a sealed request with an invite
+inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids.md)).
+
 ## A message, end to end
 
 1. The core encrypts the message with MLS, then pads it and seals it for the

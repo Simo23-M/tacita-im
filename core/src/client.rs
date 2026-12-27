@@ -3,12 +3,15 @@
 //! Each action is one database transaction. This is where the rule "save together
 //! what belongs together" is applied, so apps should use [`Client`] and not the
 //! modules below it. The actions about groups are in [`groups`], those about companies
-//! in [`company`], those about photos and recordings in [`files`] and [`stickers`], and
+//! in [`company`], those about photos and recordings in [`files`] and [`stickers`], those
+//! about writing to someone who has not joined yet in `drafts.rs` and [`requests`], and
 //! those about knowing and blocking people in `trust.rs`.
 
 pub mod company;
+mod drafts;
 pub mod files;
 pub mod groups;
+pub mod requests;
 pub mod stickers;
 mod trust;
 
@@ -51,6 +54,8 @@ pub enum Event {
     File(ConversationId),
     /// The members or the rules of a group have changed.
     Group(ConversationId),
+    /// Someone has written to the public id: see [`Client::strangers`].
+    Request,
     /// The envelope was invalid, or from a newer version of Tacita.
     Refused(Error),
 }
@@ -98,7 +103,10 @@ pub struct Chat {
     pub group: Option<String>,
     /// Missing until someone uses the invite.
     pub conversation: Option<ConversationId>,
-    /// Whether [`Client::send`] works already.
+    /// Whether it started with [`Client::request`]. Then until they accept there is no
+    /// invite to give to anyone.
+    pub asked: bool,
+    /// Whether [`Client::send`] works already. [`Client::write`] works before too.
     pub connected: bool,
     /// Whether it can only be read, because the other side has deleted it or this one has
     /// blocked it.
@@ -140,18 +148,7 @@ impl Client {
     pub fn invite(&mut self, relay: &RelayAddress) -> Result<Invite> {
         self.store.transaction(|db| {
             let device = Device::open(db)?;
-            let mailbox = Mailbox::new(relay)?;
-            mailbox.save(db)?;
-            let invite = Invite {
-                destination: mailbox.destination()?,
-                identity: device.identity(),
-                key_package: device.key_package()?,
-            };
-            db.sql.execute(
-                "UPDATE mailboxes SET key_package = ?2 WHERE queue = ?1",
-                params![mailbox.address().queue().to_bytes(), invite.key_package],
-            )?;
-            Ok(invite)
+            create_invite(db, &device, relay)
         })
     }
 
@@ -162,7 +159,8 @@ impl Client {
             let mut invites = Vec::new();
             for mailbox in Mailbox::load_all(db)? {
                 let key_package: Option<Vec<u8>> = db.sql.query_row(
-                    "SELECT CASE WHEN EXISTS (SELECT 1 FROM groups WHERE mailbox = queue)
+                    "SELECT CASE WHEN asked IS NOT NULL
+                                OR EXISTS (SELECT 1 FROM groups WHERE mailbox = queue)
                             THEN NULL ELSE key_package END
                      FROM mailboxes WHERE queue = ?1",
                     [mailbox.address().queue().to_bytes()],
@@ -183,30 +181,8 @@ impl Client {
     /// Accepts an invite, receiving on a new queue on `relay`. Queues what the
     /// other side needs to join.
     pub fn accept(&mut self, invite: &Invite, relay: &RelayAddress) -> Result<ConversationId> {
-        ensure_same_relay(relay, &invite.destination)?;
-        self.store.transaction(|db| {
-            let device = Device::open(db)?;
-            let mailbox = Mailbox::new(relay)?;
-            mailbox.save(db)?;
-            let (conversation, welcome) =
-                device.start_conversation(&invite.identity, &invite.key_package)?;
-            Outbox::new(db).push(&invite.destination, &welcome)?;
-            db.sql.execute(
-                "INSERT INTO conversations (id, mailbox, peer, peer_identity)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    conversation.as_bytes(),
-                    mailbox.address().queue().to_bytes(),
-                    invite.destination.to_string(),
-                    invite.identity.as_bytes(),
-                ],
-            )?;
-            // Sent encrypted, so the relay cannot read it.
-            let reply_to = Content::ReplyAddress(mailbox.destination()?);
-            enqueue(db, &conversation, &reply_to)?;
-            company::prove(db, &conversation)?;
-            Ok(conversation)
-        })
+        self.store
+            .transaction(|db| Ok(accept(db, invite, relay)?.1))
     }
 
     /// Every conversation, oldest first.
@@ -230,9 +206,10 @@ impl Client {
                                AND conversation = conversations.id AND NOT outgoing AND NOT note),
                               own_name, coalesce(peer_name, ''), groups.name,
                               peer_identity IN (SELECT identity FROM verified),
-                              company, believed > ?1, blocked
+                              company, believed > ?1, blocked, asked IS NOT NULL
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
                        LEFT JOIN groups ON groups.mailbox = queue
+                       WHERE queue NOT IN (SELECT mailbox FROM public_id)
                        ORDER BY mailboxes.rowid";
             db.sql
                 .prepare(sql)?
@@ -254,6 +231,7 @@ impl Client {
                         company: None,
                         left: None,
                         blocked: row.get(12)?,
+                        asked: row.get(13)?,
                         last: None,
                     };
                     Ok((chat, domain, believed.unwrap_or_default()))
@@ -267,6 +245,11 @@ impl Client {
                     if let Some(conversation) = &chat.conversation {
                         chat.last = read_history(db, conversation, 1)?.pop();
                         chat.left = company::left_to_us(db, conversation)?;
+                    } else if chat.group.is_none() && company::is_ours(db)? {
+                        chat.left = Some(0);
+                    }
+                    if let Some(draft) = drafts::read(db, chat.queue)?.pop() {
+                        chat.last = Some(draft);
                     }
                     Ok(chat)
                 })
@@ -303,15 +286,9 @@ impl Client {
                     .map(drop)
                     .ok_or(Error::UnknownConversation);
             }
-            let sql = "SELECT id FROM conversations WHERE mailbox = ?1";
-            let conversation: Option<Vec<u8>> = db
-                .sql
-                .query_row(sql, [queue.to_bytes()], |row| row.get(0))
-                .optional()?;
-            let Some(id) = conversation else {
+            let Some(id) = conversation_on(db, queue)? else {
                 return Ok(());
             };
-            let id = ConversationId::from_bytes(id);
             let sent = match Membership::find(db, &id)? {
                 Some(group) => group.introduce(db, &Device::open(db)?, name),
                 None => send_name(db, &id),
@@ -351,13 +328,9 @@ impl Client {
                 // Whoever still has the invite can no longer use it.
                 device.delete_key_package(&key_package)?;
             }
-            let sql = "SELECT id FROM conversations WHERE mailbox = ?1";
-            let conversation: Option<Vec<u8>> = db
-                .sql
-                .query_row(sql, [queue.to_bytes()], |row| row.get(0))
-                .optional()?;
-            if let Some(id) = conversation {
-                delete_conversation(db, &device, queue, &ConversationId::from_bytes(id))?;
+            drafts::forget(db, queue)?;
+            if let Some(id) = conversation_on(db, queue)? {
+                delete_conversation(db, &device, queue, &id)?;
             } else {
                 groups::leave(db, &device, queue)?;
             }
@@ -398,13 +371,8 @@ impl Client {
             return Err(Error::TooLong);
         }
         let content = Content::Text(text.to_owned());
-        self.store.transaction(|db| {
-            if company::left_to_us(db, conversation)? == Some(0) {
-                return Err(Error::MustWait);
-            }
-            let message = record(db, conversation, Author::Me, &content)?;
-            files::send(db, conversation, message, &content)
-        })
+        self.store
+            .transaction(|db| send(db, conversation, &content))
     }
 
     /// The next envelope to give to the relay. Once the relay has it, call
@@ -474,6 +442,70 @@ impl Client {
     }
 }
 
+/// Creates a mailbox and an invite to it.
+fn create_invite(db: &Transaction, device: &Device, relay: &RelayAddress) -> Result<Invite> {
+    let mailbox = Mailbox::new(relay)?;
+    mailbox.save(db)?;
+    let invite = Invite {
+        destination: mailbox.destination()?,
+        identity: device.identity(),
+        key_package: device.key_package()?,
+    };
+    db.sql.execute(
+        "UPDATE mailboxes SET key_package = ?2 WHERE queue = ?1",
+        params![mailbox.address().queue().to_bytes(), invite.key_package],
+    )?;
+    Ok(invite)
+}
+
+fn accept(
+    db: &Transaction,
+    invite: &Invite,
+    relay: &RelayAddress,
+) -> Result<(QueueId, ConversationId)> {
+    ensure_same_relay(relay, &invite.destination)?;
+    let device = Device::open(db)?;
+    let mailbox = Mailbox::new(relay)?;
+    mailbox.save(db)?;
+    let queue = mailbox.address().queue();
+    let (conversation, welcome) =
+        device.start_conversation(&invite.identity, &invite.key_package)?;
+    Outbox::new(db).push(&invite.destination, &welcome)?;
+    db.sql.execute(
+        "INSERT INTO conversations (id, mailbox, peer, peer_identity)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            conversation.as_bytes(),
+            queue.to_bytes(),
+            invite.destination.to_string(),
+            invite.identity.as_bytes(),
+        ],
+    )?;
+    // Sent encrypted, so the relay cannot read it.
+    let reply_to = Content::ReplyAddress(mailbox.destination()?);
+    enqueue(db, &conversation, &reply_to)?;
+    company::prove(db, &conversation)?;
+    Ok((queue, conversation))
+}
+
+/// Saves a new message in the history and queues it for sending.
+fn send(db: &Transaction, conversation: &ConversationId, content: &Content) -> Result<()> {
+    if company::left_to_us(db, conversation)? == Some(0) {
+        return Err(Error::MustWait);
+    }
+    let message = record(db, conversation, Author::Me, content)?;
+    files::send(db, conversation, message, content)
+}
+
+fn conversation_on(db: &Transaction, queue: QueueId) -> Result<Option<ConversationId>> {
+    let sql = "SELECT id FROM conversations WHERE mailbox = ?1";
+    let id = db
+        .sql
+        .query_row(sql, [queue.to_bytes()], |row| row.get(0))
+        .optional()?;
+    Ok(id.map(ConversationId::from_bytes))
+}
+
 fn receives_on(db: &Transaction, queue: QueueId) -> Result<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE queue = ?1 AND NOT blocked)";
     Ok(db
@@ -488,6 +520,9 @@ fn process(
     message: &[u8],
 ) -> Result<Option<Event>> {
     let device = Device::open(db)?;
+    if let Some(event) = requests::receive(db, &device, mailbox, message)? {
+        return Ok(event);
+    }
     if let Some(event) = groups::receive(db, &device, mailbox, message)? {
         return Ok(event);
     }
@@ -503,6 +538,14 @@ fn process(
     let Some((conversation, connected)) = row else {
         let conversation = device.join(message)?;
         let peer = device.peer(&conversation)?;
+        let sql = "SELECT coalesce(asked = ?2, 1) FROM mailboxes WHERE queue = ?1";
+        let expected: bool = db
+            .sql
+            .query_row(sql, params![queue, peer.as_bytes()], |row| row.get(0))?;
+        if !expected {
+            // Whoever answers a request must be who it was for.
+            return Err(Error::Rejected);
+        }
         db.sql.execute(
             "INSERT INTO conversations (id, mailbox, peer_identity) VALUES (?1, ?2, ?3)",
             params![conversation.as_bytes(), queue, peer.as_bytes()],
@@ -536,6 +579,7 @@ fn process(
             if db.sql.query_row(sql, [queue], |row| row.get(0))? {
                 send_name(db, &conversation)?;
             }
+            drafts::leave(db, &conversation)?;
             Event::Connected(conversation)
         }
         Content::Closed => {
@@ -575,6 +619,8 @@ fn process(
         Content::Note(_) => Event::Refused(Error::Rejected),
         Content::Text(_) | Content::Media(_) => {
             keep(db, &conversation, Author::Peer, &content)?;
+            // A company may have been waiting for this.
+            drafts::leave(db, &conversation)?;
             Event::Message(conversation, content)
         }
     };
@@ -724,6 +770,17 @@ fn record(
     author: Author,
     content: &Content,
 ) -> Result<i64> {
+    record_at(db, conversation, author, content, now())
+}
+
+/// The same for a message written or received earlier.
+fn record_at(
+    db: &Transaction,
+    conversation: &ConversationId,
+    author: Author,
+    content: &Content,
+    time: u64,
+) -> Result<i64> {
     let sender = match author {
         Author::Member(identity) => Some(identity.as_bytes()),
         Author::Me | Author::Peer => None,
@@ -736,7 +793,7 @@ fn record(
             matches!(author, Author::Me),
             sender,
             matches!(content, Content::Note(_)),
-            now(),
+            time,
             content.encode()
         ],
     )?;

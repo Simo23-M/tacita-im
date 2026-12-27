@@ -16,7 +16,7 @@ use tacita_core::client::{Client, Event};
 use tacita_core::content::Content;
 use tacita_core::device::ConversationId;
 use tacita_core::domain::Domain;
-use tacita_core::invite::Invite;
+use tacita_core::invite::{Invite, PublicId};
 use tacita_core::mailbox::Mailbox;
 use tacita_core::media::About;
 
@@ -161,6 +161,48 @@ impl Messenger {
         Ok(queue)
     }
 
+    /// Creates a public id, or replaces it. Saves nothing if the relay does not answer. See
+    /// [`Client::publish`].
+    pub fn publish(&self, relay: &RelayAddress) -> Result<PublicId> {
+        Connection::new(relay).check()?;
+        let id = self.with_client(|client| client.publish(relay))?;
+        self.receive_on_new(id.destination.address().queue())?;
+        // The old one, if any, must be deleted.
+        self.0.alarm.ring();
+        Ok(id)
+    }
+
+    /// See [`Client::unpublish`].
+    pub fn unpublish(&self) -> Result<()> {
+        self.with_client(Client::unpublish)?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Writes to someone by their public id, receiving on `relay`. Saves nothing if the
+    /// relay does not answer. See [`Client::request`].
+    pub fn request(
+        &self,
+        id: &PublicId,
+        relay: &RelayAddress,
+        own_name: &str,
+        text: &str,
+    ) -> Result<QueueId> {
+        Connection::new(relay).check()?;
+        let queue = self.with_client(|client| client.request(id, relay, own_name, text))?;
+        self.receive_on_new(queue)?;
+        self.0.alarm.ring();
+        Ok(queue)
+    }
+
+    /// See [`Client::accept_stranger`].
+    pub fn accept_stranger(&self, number: i64) -> Result<QueueId> {
+        let queue = self.with_client(|client| client.accept_stranger(number))?;
+        self.receive_on_new(queue)?;
+        self.0.alarm.ring();
+        Ok(queue)
+    }
+
     /// Chooses how the other side sees this device's owner. See [`Client::introduce`].
     pub fn introduce(&self, queue: QueueId, name: &str) -> Result<()> {
         self.with_client(|client| client.introduce(queue, name))?;
@@ -224,6 +266,13 @@ impl Messenger {
     /// Saves a text, which leaves as soon as the relay can be reached.
     pub fn send(&self, conversation: &ConversationId, text: &str) -> Result<()> {
         self.with_client(|client| client.send(conversation, text))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// The same for a chat that perhaps nobody has joined yet. See [`Client::write`].
+    pub fn write(&self, queue: QueueId, text: &str) -> Result<()> {
+        self.with_client(|client| client.write(queue, text))?;
         self.0.alarm.ring();
         Ok(())
     }

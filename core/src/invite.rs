@@ -5,6 +5,8 @@
 //! little space, so the same text suits both uses.
 //! The key package travels in the invite, so the relay never sees it. It works
 //! once, and therefore so does the invite.
+//!
+//! A [`PublicId`] has the same form without the key package, and works for everyone.
 
 use std::fmt;
 use std::str::FromStr;
@@ -20,6 +22,9 @@ const PREFIX: &str = "TACITA:";
 
 /// First byte of every invite, so that the format can change.
 const VERSION: u8 = 1;
+
+/// The same for public ids, so that one is never taken for an invite.
+const PUBLIC_VERSION: u8 = 2;
 
 /// Far more than an invite needs; limits what a hostile one can cost.
 const MAX_LEN: usize = 16 * 1024;
@@ -37,14 +42,32 @@ pub struct Invite {
 
 impl fmt::Display for Invite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bytes = [
+        write!(f, "{PREFIX}{}", BASE32_NOPAD.encode(&self.to_bytes()))
+    }
+}
+
+impl Invite {
+    /// What the text form encodes.
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+        [
             &[VERSION],
             self.destination.to_bytes().as_slice(),
             self.identity.as_bytes(),
             &self.key_package,
         ]
-        .concat();
-        write!(f, "{PREFIX}{}", BASE32_NOPAD.encode(&bytes))
+        .concat()
+    }
+
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let (destination, identity, key_package) = read(bytes, VERSION)?;
+        if key_package.is_empty() {
+            return Err(Error::Malformed);
+        }
+        Ok(Self {
+            destination,
+            identity,
+            key_package: key_package.to_vec(),
+        })
     }
 }
 
@@ -53,30 +76,109 @@ impl FromStr for Invite {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self> {
-        let text = text.strip_prefix(PREFIX).ok_or(Error::Malformed)?;
-        if text.len() > MAX_LEN {
-            return Err(Error::Malformed);
-        }
-        let bytes = BASE32_NOPAD
-            .decode(text.as_bytes())
-            .map_err(|_| Error::Malformed)?;
-        let (&version, rest) = bytes.split_first().ok_or(Error::Malformed)?;
-        if version != VERSION {
-            return Err(Error::Unsupported);
-        }
-        let (destination, rest) = Destination::read_from(rest)?;
-        let (identity, key_package) = rest
-            .split_at_checked(IDENTITY_LEN)
-            .ok_or(Error::Malformed)?;
-        if key_package.is_empty() {
+        Self::from_bytes(&decode(text)?)
+    }
+}
+
+/// Lets anyone who has it write to this device, as many times and as many people as they
+/// are. Unlike an [`Invite`] it does not expire. See ADR 0027.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PublicId {
+    /// Where to send requests.
+    pub destination: Destination,
+    pub identity: Identity,
+}
+
+impl fmt::Display for PublicId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = [
+            &[PUBLIC_VERSION],
+            self.destination.to_bytes().as_slice(),
+            self.identity.as_bytes(),
+        ]
+        .concat();
+        write!(f, "{PREFIX}{}", BASE32_NOPAD.encode(&bytes))
+    }
+}
+
+/// Accepts only the exact form that `Display` writes.
+impl FromStr for PublicId {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let bytes = decode(text)?;
+        let (destination, identity, rest) = read(&bytes, PUBLIC_VERSION)?;
+        if !rest.is_empty() {
             return Err(Error::Malformed);
         }
         Ok(Self {
             destination,
-            identity: Identity::from_bytes(identity),
-            key_package: key_package.to_vec(),
+            identity,
         })
     }
+}
+
+/// Either of the two ways to reach someone, for whoever has a text and does not know which
+/// one it is.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Code {
+    Invite(Invite),
+    PublicId(PublicId),
+}
+
+impl Code {
+    /// Finds the code in a longer text, such as the message it was sent with. Some programs
+    /// break it into lines, so if possible everything after it is part of it.
+    pub fn find(text: &str) -> Result<Self> {
+        let start = text.find(PREFIX).ok_or(Error::Malformed)?;
+        let words = || text[start..].split_whitespace();
+        let whole = words().collect::<String>().parse();
+        whole.or_else(|error| match words().next().map(str::parse) {
+            Some(Ok(code)) => Ok(code),
+            _ => Err(error),
+        })
+    }
+
+    pub fn destination(&self) -> &Destination {
+        match self {
+            Self::Invite(invite) => &invite.destination,
+            Self::PublicId(id) => &id.destination,
+        }
+    }
+}
+
+impl FromStr for Code {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text.parse() {
+            Err(Error::Unsupported) => text.parse().map(Self::PublicId),
+            invite => invite.map(Self::Invite),
+        }
+    }
+}
+
+fn decode(text: &str) -> Result<Vec<u8>> {
+    let text = text.strip_prefix(PREFIX).ok_or(Error::Malformed)?;
+    if text.len() > MAX_LEN {
+        return Err(Error::Malformed);
+    }
+    BASE32_NOPAD
+        .decode(text.as_bytes())
+        .map_err(|_| Error::Malformed)
+}
+
+/// Reads what invites and public ids have in common, and returns the bytes after it.
+fn read(bytes: &[u8], expected: u8) -> Result<(Destination, Identity, &[u8])> {
+    let (&version, rest) = bytes.split_first().ok_or(Error::Malformed)?;
+    if version != expected {
+        return Err(Error::Unsupported);
+    }
+    let (destination, rest) = Destination::read_from(rest)?;
+    let (identity, rest) = rest
+        .split_at_checked(IDENTITY_LEN)
+        .ok_or(Error::Malformed)?;
+    Ok((destination, Identity::from_bytes(identity), rest))
 }
 
 #[cfg(test)]
@@ -119,7 +221,7 @@ mod tests {
             assert_eq!(cut, Err(Error::Malformed), "{length}");
         }
         let mut newer = bytes;
-        newer[0] = VERSION + 1;
+        newer[0] = PUBLIC_VERSION + 1;
         assert_eq!(text(&newer).parse::<Invite>(), Err(Error::Unsupported));
 
         for bad in [

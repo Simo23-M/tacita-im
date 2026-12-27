@@ -93,6 +93,6 @@ In a chat with a company the button is always in sight.
 - Whoever controls the domain, its DNS or a zone above it can prove it.
 - A record that is removed keeps working until the proofs already sent expire.
 - Older apps ignore the proof and the limits. The relay does not change.
-- An invite works once, so a company needs one for each customer. A public address is a
-  separate decision.
+- An invite works once, so a company would need one for each customer. A
+  [public id](0027-public-ids.md) works for all of them.
 - The code that verifies DNSSEC, `dnssec-prover`, has not been audited for Tacita.

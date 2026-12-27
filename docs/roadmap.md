@@ -22,6 +22,8 @@ There are no dates. A phase ends when its exit criterion is met.
   on two real devices.
 - **Phase 3, in advance:** [groups](adr/0022-groups.md) and [photos](adr/0024-files.md),
   [voices and videos](adr/0025-voices-and-videos.md).
+- **Phase 4, in advance:** [writing before the other person joins](adr/0026-first-messages.md)
+  and [public ids](adr/0027-public-ids.md), without a directory.
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 

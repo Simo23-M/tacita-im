@@ -212,3 +212,58 @@ fn an_invite_to_a_group_from_a_company_is_refused() {
     let result = ann.receive(invite.to.queue(), invite.id, &invite.payload);
     assert!(result == Ok(Some(Event::Refused(Error::NoCompanies))));
 }
+
+#[test]
+fn a_company_waits_for_customers_even_with_a_public_id() {
+    let (mut shop, mut ann) = (company("shop.example"), client());
+    let id = shop.publish(&relay("relay.example")).unwrap();
+    let hers = ann.publish(&relay("relay.example")).unwrap();
+    let first = shop.request(&hers, &relay("relay.example"), "", "Sale!");
+    assert_eq!(first, Err(Error::MustWait));
+    let invite = shop.invite(&relay("relay.example")).unwrap();
+    let queue = invite.destination.address().queue();
+    assert_eq!(shop.write(queue, "Sale!"), Err(Error::MustWait));
+    assert_eq!(shop.chats().unwrap()[0].left, Some(0));
+
+    let queue = ann
+        .request(&id, &relay("relay.example"), "Ann", "Open today?")
+        .unwrap();
+    deliver(&mut ann, &mut shop);
+    let number = shop.strangers().unwrap()[0].number;
+    let answer = shop.accept_stranger(number).unwrap();
+    // Her request counts as a message, on both sides.
+    for _ in 0..MESSAGES_EACH {
+        shop.write(answer, "Yes").unwrap();
+    }
+    assert_eq!(shop.write(answer, "Sale!"), Err(Error::MustWait));
+    let events = deliver(&mut shop, &mut ann);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Refused(_)))
+    );
+    let chats = ann.chats().unwrap();
+    let chat = chats.iter().find(|chat| chat.queue == queue).unwrap();
+    assert_eq!(chat.unread, MESSAGES_EACH);
+    let company = chat.company.as_ref().unwrap();
+    assert_eq!(company.domain.to_string(), "shop.example");
+}
+
+#[test]
+fn what_someone_wrote_before_becoming_a_company_waits_too() {
+    let (mut shop, mut ann) = (client(), client());
+    let invite = shop.invite(&relay("relay.example")).unwrap();
+    let queue = invite.destination.address().queue();
+    shop.write(queue, "Hello").unwrap();
+    become_company(&mut shop, "shop.example");
+    let conversation = ann.accept(&invite, &relay("relay.example")).unwrap();
+    deliver(&mut ann, &mut shop);
+    deliver(&mut shop, &mut ann);
+    assert_eq!(shop.drafts(queue).unwrap().len(), 1);
+    assert_eq!(chat(&mut ann, &conversation).unread, 0);
+    ann.send(&conversation, "Hi").unwrap();
+    deliver(&mut ann, &mut shop);
+    deliver(&mut shop, &mut ann);
+    assert!(shop.drafts(queue).unwrap().is_empty());
+    assert_eq!(chat(&mut ann, &conversation).unread, 1);
+}

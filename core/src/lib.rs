@@ -12,6 +12,7 @@
 //! | [`content`] | What a decrypted message means |
 //! | [`media`] | Files too large for a message, in encrypted parts |
 //! | [`invite`] | Starting a conversation from a link or QR code |
+//! | `request` | What someone without an invite sends to a public id |
 
 pub mod address;
 pub mod client;
@@ -25,6 +26,8 @@ pub mod invite;
 pub mod mailbox;
 pub mod media;
 mod random;
+mod request;
 pub mod store;
 
 pub use error::{Error, Result};
+pub use request::MAX_REQUEST;

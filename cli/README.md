@@ -47,7 +47,8 @@ cargo run -p tacita-cli -- join --relay ADDRESS
 ```
 
 Both screens show two codes: *you* on one must match *them* on the other. Then write
-a message and press Enter. Ctrl+D quits.
+a message and press Enter. Ctrl+D quits. A can write before B is there: the messages leave
+as soon as B joins.
 
 ## Continuing later
 

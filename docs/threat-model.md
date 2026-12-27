@@ -46,13 +46,16 @@ that they do not control, nor write more than a company may after showing one
 the app shows it in full.
 
 **A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
-scale, or write to people who never agreed to be contacted.
+scale, or write to people who never agreed to be contacted. Whoever creates a
+[public id](adr/0027-public-ids.md) agrees, until they remove it: strangers can then send
+one short request each, and at most 100 wait.
 
 **A thief with a locked device.** Must not read local history without unlocking it.
 Where a passphrase protects it, a weak one can be guessed offline.
 
 **A temporary compromise of device keys.** Past messages already deleted from the
-device stay protected (forward secrecy). Security recovers once the device
+device stay protected (forward secrecy), except for the first text sent to a public id
+([ADR 0027](adr/0027-public-ids.md)). Security recovers once the device
 renews its keys, which happens as people write, if the attacker only listened
 (post-compromise security, [ADR 0018](adr/0018-renewing-keys.md)).
 
@@ -76,6 +79,7 @@ These limits must be stated plainly to users.
 | Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
+| Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
 | A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |
 | SMS provider (opt-in) | Phone numbers being verified |

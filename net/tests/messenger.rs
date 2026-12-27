@@ -276,6 +276,97 @@ fn deleting_while_connected_ends_the_wait_at_once() {
 }
 
 #[test]
+fn what_is_written_before_they_join_arrives_by_itself() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    let invite = alice.messenger.invite(&relay).unwrap();
+    let queue = alice.chats()[0].queue;
+    alice.messenger.write(queue, "one").unwrap();
+    alice.messenger.write(queue, "two").unwrap();
+    bob.messenger.accept(&invite, &relay).unwrap();
+    assert_eq!(bob.wait_text(), "one");
+    assert_eq!(bob.wait_text(), "two");
+    // The same call goes on working in the chat.
+    alice.messenger.write(queue, "three").unwrap();
+    assert_eq!(bob.wait_text(), "three");
+}
+
+/// Waits for a request and returns its number.
+fn wait_request(user: &User) -> i64 {
+    user.wait(|update| matches!(update, Update::Received(Event::Request)).then_some(()));
+    let strangers = user.messenger.with_client(Client::strangers).unwrap();
+    strangers.last().unwrap().number
+}
+
+#[test]
+fn a_public_id_is_enough_to_write() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob, carla) = (User::new(), User::new(), User::new());
+    let id = alice.messenger.publish(&relay).unwrap();
+    let ask = |user: &User, name: &str, text: &str| {
+        user.messenger.request(&id, &relay, name, text).unwrap()
+    };
+    let queue = ask(&bob, "Bob", "hello");
+    bob.messenger.write(queue, "are you there?").unwrap();
+    let from_bob = wait_request(&alice);
+    ask(&carla, "Carla", "hi");
+    let from_carla = wait_request(&alice);
+    assert!(alice.chats().is_empty());
+
+    // The answer goes to the right one.
+    let chat = alice.messenger.accept_stranger(from_bob).unwrap();
+    bob.wait_connected();
+    assert_eq!(alice.wait_text(), "are you there?");
+    alice.messenger.write(chat, "yes").unwrap();
+    assert_eq!(bob.wait_text(), "yes");
+    assert!(!carla.chats()[0].connected);
+    alice.messenger.accept_stranger(from_carla).unwrap();
+    carla.wait_connected();
+}
+
+#[test]
+fn a_replaced_public_id_disappears_from_the_relay() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    let gone = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let left = || alice.messenger.with_client(Client::queues_to_delete);
+        while !left().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "the old queue is still there");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    alice.messenger.publish(&relay).unwrap();
+    let id = alice.messenger.publish(&relay).unwrap();
+    gone();
+    let ask = |user: &User| user.messenger.request(&id, &relay, "", "hello");
+    ask(&bob).unwrap();
+    let number = wait_request(&alice);
+    alice.messenger.unpublish().unwrap();
+    gone();
+    // Who had already written can still be answered.
+    alice.messenger.accept_stranger(number).unwrap();
+    bob.wait_connected();
+}
+
+#[test]
+fn without_a_relay_nothing_is_published_or_asked() {
+    let user = User::new();
+    let nowhere = RelayAddress::new(RelayKey::generate().unwrap().public(), "127.0.0.1:1");
+    let nowhere = nowhere.unwrap();
+    assert!(matches!(
+        user.messenger.publish(&nowhere),
+        Err(Error::Relay(_))
+    ));
+    assert_eq!(user.messenger.with_client(Client::public_id).unwrap(), None);
+    let mut other = Client::open(tacita_core::store::Store::in_memory().unwrap()).unwrap();
+    let id = other.publish(&nowhere).unwrap();
+    let asked = user.messenger.request(&id, &nowhere, "", "hello");
+    assert!(matches!(asked, Err(Error::Relay(_))));
+    assert!(user.chats().is_empty());
+}
+
+#[test]
 fn nobody_insists_once_both_sides_are_gone() {
     let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
     let (alice, bob) = (User::new(), User::new());

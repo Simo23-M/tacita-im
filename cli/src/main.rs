@@ -138,14 +138,15 @@ fn main() -> Result<()> {
         match input {
             Input::Closed => break,
             Input::Line(line) if line.trim().is_empty() => {}
-            Input::Line(line) => match conversation(&messenger)? {
-                None => println!("* Not sent: nobody has joined yet"),
-                Some(conversation) => {
-                    if let Err(error) = messenger.send(&conversation, &line) {
-                        println!("* Not sent: {error}");
-                    }
+            Input::Line(line) => {
+                let chat = messenger.with_client(Client::chats)?.pop();
+                let chat = chat.context("the conversation is gone")?;
+                match messenger.write(chat.queue, &line) {
+                    Err(error) => println!("* Not sent: {error}"),
+                    Ok(()) if chat.connected => {}
+                    Ok(()) => println!("* It will be sent when they join"),
                 }
-            },
+            }
             Input::Update(update) => match update {
                 Update::Received(Event::Connected(conversation)) => {
                     announce(&messenger, &conversation)?;

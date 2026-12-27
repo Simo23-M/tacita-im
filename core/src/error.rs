@@ -68,6 +68,13 @@ pub enum Error {
     #[error("a company must wait for the other side to write")]
     MustWait,
 
+    /// Writing to their public id again would only insist.
+    #[error("there is already a chat with this person, or a request to them")]
+    AlreadyTalking,
+
+    #[error("too many requests are waiting for an answer")]
+    TooMany,
+
     /// A group would let a company reach people who never chose it.
     #[error("companies cannot be in groups")]
     NoCompanies,
