@@ -74,7 +74,7 @@ void main() {
     // Nothing is lost if it fails.
     tacita.failure = Problem.oldRelay;
     await tap(tester, create);
-    expect(find.textContaining('does not support groups'), findsOneWidget);
+    expect(find.textContaining('too old'), findsOneWidget);
     tacita.failure = null;
     await tap(tester, create);
     expect(tacita.changes, ['create Trip as Sam with Bob']);

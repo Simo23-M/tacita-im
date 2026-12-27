@@ -143,6 +143,12 @@ ThemeData _theme({
       thumbColor: _whenOff(palette.muted),
       trackOutlineColor: _whenOff(palette.muted),
     ),
+    // Above where one writes, and not over it.
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
+      shape: shape,
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(52),

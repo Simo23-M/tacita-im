@@ -7,14 +7,32 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `event`, `find`, `from_core`, `from_messenger`, `guest`, `hex`, `introduce_on`, `message`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `short_code`, `shown`, `summary`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Animation>>
+abstract class Animation implements RustOpaqueInterface {
+  /// The next moment. After the last it starts again.
+  Future<Frame> advance();
+}
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>>
 abstract class Tacita implements RustOpaqueInterface {
   /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
   /// first. The other person will see `your_name`. Returns the chat's id.
   Future<String> accept({required String yourName, required String invite});
+
+  /// Adds the sticker in a message to those kept.
+  Future<void> addReceivedSticker({required PlatformInt64 message});
+
+  /// Adds a new sticker to those kept.
+  Future<void> addSticker({required Draft draft});
+
+  /// The same moving, or `None` if it does not.
+  Future<Animation?> animation({
+    required PlatformInt64 message,
+    required int side,
+  });
 
   /// Makes this the device of a company, if the domain names it. Asks the DNS.
   Future<void> becomeCompany({required String domain});
@@ -54,6 +72,14 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Deletes a chat, or an invite, with its messages. The relay and the other person
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
+
+  /// Asks for a file that was not fetched alone, or tries again.
+  Future<void> fetchFile({required PlatformInt64 message});
+
+  /// The whole file, to be saved elsewhere.
+  Future<Uint8List> file({required PlatformInt64 message});
+
+  Future<void> forgetSticker({required PlatformInt64 id});
 
   Future<GroupInfo> group({required String group});
 
@@ -108,6 +134,30 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Chooses whether everyone can add people, or only administrators.
   Future<void> openGroup({required String group, required bool open});
 
+  /// The picture in a message, at most `side` pixels long. If it moves, its first moment.
+  Future<Picture> picture({required PlatformInt64 message, required int side});
+
+  /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
+  /// if it moves, an animation, or a sticker.
+  Future<Draft> prepare({required List<int> data, required bool sticker});
+
+  /// The same for a photo that only the system can read. `pixels` has red, green, blue
+  /// and alpha for each, not multiplied.
+  Future<Draft> preparePixels({
+    required int width,
+    required int height,
+    required List<int> pixels,
+  });
+
+  /// Reads a small picture, or one just prepared.
+  Future<Picture> preview({required List<int> data, required int side});
+
+  /// The same moving, or `None` if it does not.
+  Future<Animation?> previewAnimation({
+    required List<int> data,
+    required int side,
+  });
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
 
@@ -129,6 +179,14 @@ abstract class Tacita implements RustOpaqueInterface {
 
   Future<void> send({required String chat, required String text});
 
+  Future<void> sendFile({
+    required String chat,
+    required Draft draft,
+    required String caption,
+  });
+
+  Future<void> sendSticker({required String chat, required PlatformInt64 id});
+
   Future<void> setGroupAdmin({
     required String group,
     required String member,
@@ -141,6 +199,11 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Notes whether this device's owner has compared the codes with the other person.
   Future<void> setVerified({required String chat, required bool verified});
+
+  Future<Uint8List> sticker({required PlatformInt64 id});
+
+  /// The stickers kept on this device, the last used first.
+  Future<List<Sticker>> stickers();
 
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
@@ -161,8 +224,74 @@ enum AppUpdate {
   notSaved,
 }
 
+class ChatFile {
+  /// To pass to the methods about files.
+  final PlatformInt64 message;
+  final FileKind kind;
+  final FileFormat format;
+  final FileState state;
+
+  /// How much of it has been sent or fetched, from 0 to 1.
+  final double progress;
+
+  /// In pixels, or zero.
+  final int width;
+  final int height;
+
+  /// In milliseconds, or zero.
+  final int duration;
+
+  /// In bytes.
+  final PlatformInt64 size;
+
+  /// To show until the file is here. For a picture see [`Tacita::preview`].
+  final Uint8List preview;
+
+  const ChatFile({
+    required this.message,
+    required this.kind,
+    required this.format,
+    required this.state,
+    required this.progress,
+    required this.width,
+    required this.height,
+    required this.duration,
+    required this.size,
+    required this.preview,
+  });
+
+  @override
+  int get hashCode =>
+      message.hashCode ^
+      kind.hashCode ^
+      format.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      duration.hashCode ^
+      size.hashCode ^
+      preview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatFile &&
+          runtimeType == other.runtimeType &&
+          message == other.message &&
+          kind == other.kind &&
+          format == other.format &&
+          state == other.state &&
+          progress == other.progress &&
+          width == other.width &&
+          height == other.height &&
+          duration == other.duration &&
+          size == other.size &&
+          preview == other.preview;
+}
+
 class ChatMessage {
-  /// Empty for events and invites.
+  /// Empty for events and invites. With a file, what the sender wrote below it.
   final String text;
 
   /// In a group, who wrote it. `None` for this device's owner and between two people.
@@ -173,6 +302,7 @@ class ChatMessage {
 
   /// An invite to a group, instead of a message.
   final GroupInvite? invite;
+  final ChatFile? file;
   final bool outgoing;
 
   /// Not yet with the relay.
@@ -186,6 +316,7 @@ class ChatMessage {
     this.author,
     this.event,
     this.invite,
+    this.file,
     required this.outgoing,
     required this.waiting,
     required this.time,
@@ -197,6 +328,7 @@ class ChatMessage {
       author.hashCode ^
       event.hashCode ^
       invite.hashCode ^
+      file.hashCode ^
       outgoing.hashCode ^
       waiting.hashCode ^
       time.hashCode;
@@ -210,6 +342,7 @@ class ChatMessage {
           author == other.author &&
           event == other.event &&
           invite == other.invite &&
+          file == other.file &&
           outgoing == other.outgoing &&
           waiting == other.waiting &&
           time == other.time;
@@ -347,6 +480,97 @@ class DnsRecord {
           runtimeType == other.runtimeType &&
           name == other.name &&
           value == other.value;
+}
+
+/// A file ready to be sent, without anything hidden in it.
+class Draft {
+  final FileKind kind;
+  final FileFormat format;
+  final int width;
+  final int height;
+  final int duration;
+  final Uint8List preview;
+  final Uint8List data;
+
+  const Draft({
+    required this.kind,
+    required this.format,
+    required this.width,
+    required this.height,
+    required this.duration,
+    required this.preview,
+    required this.data,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      format.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      duration.hashCode ^
+      preview.hashCode ^
+      data.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Draft &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          format == other.format &&
+          width == other.width &&
+          height == other.height &&
+          duration == other.duration &&
+          preview == other.preview &&
+          data == other.data;
+}
+
+enum FileFormat { jpeg, png, gif, webp, mp4, m4A, ogg }
+
+enum FileKind {
+  photo,
+
+  /// Moves and repeats, without sound.
+  animation,
+  sticker,
+  video,
+  voice,
+
+  /// A short video, shown as a circle.
+  videoNote,
+}
+
+enum FileState {
+  sending,
+
+  /// It is large, so it waits for [`Tacita::fetch_file`].
+  offered,
+  fetching,
+  here,
+
+  /// No longer on the relay. It can be asked for again.
+  gone,
+}
+
+class Frame {
+  final Picture picture;
+
+  /// How long to show it, in milliseconds.
+  final int duration;
+
+  const Frame({required this.picture, required this.duration});
+
+  @override
+  int get hashCode => picture.hashCode ^ duration.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Frame &&
+          runtimeType == other.runtimeType &&
+          picture == other.picture &&
+          duration == other.duration;
 }
 
 /// Its author is that of the message.
@@ -549,6 +773,31 @@ class GroupMember {
           admin == other.admin;
 }
 
+/// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
+class Picture {
+  final int width;
+  final int height;
+  final Uint8List pixels;
+
+  const Picture({
+    required this.width,
+    required this.height,
+    required this.pixels,
+  });
+
+  @override
+  int get hashCode => width.hashCode ^ height.hashCode ^ pixels.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Picture &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          pixels == other.pixels;
+}
+
 /// What went wrong, in the terms of someone using the app.
 enum Problem {
   invalidRelay,
@@ -564,9 +813,16 @@ enum Problem {
   /// Something else is answering in the relay's place.
   wrongRelay,
 
-  /// It must be updated before it can be used for groups.
+  /// It must be updated before it can be used for groups or files.
   oldRelay,
   messageTooLong,
+  fileTooLarge,
+
+  /// Broken, or of a kind that is not known.
+  badPicture,
+
+  /// Not on this device, or no longer.
+  noFile,
 
   /// The other side has deleted the chat.
   chatClosed,
@@ -654,4 +910,24 @@ class SafetyCodes {
           runtimeType == other.runtimeType &&
           yours == other.yours &&
           theirs == other.theirs;
+}
+
+class Sticker {
+  final PlatformInt64 id;
+  final int width;
+  final int height;
+
+  const Sticker({required this.id, required this.width, required this.height});
+
+  @override
+  int get hashCode => id.hashCode ^ width.hashCode ^ height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Sticker &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          width == other.width &&
+          height == other.height;
 }

@@ -22,11 +22,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_AnimationPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimationPtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_TacitaPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacitaPtr;
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  Animation
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    dynamic raw,
+  );
 
   @protected
   Tacita
@@ -35,8 +45,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Animation
+  dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    dynamic raw,
+  );
+
+  @protected
   Tacita
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+    dynamic raw,
+  );
+
+  @protected
+  Animation
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     dynamic raw,
   );
 
@@ -59,13 +81,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  Animation
+  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    dynamic raw,
+  );
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  ChatFile dco_decode_box_autoadd_chat_file(dynamic raw);
 
   @protected
   ChatMessage dco_decode_box_autoadd_chat_message(dynamic raw);
 
   @protected
   Company dco_decode_box_autoadd_company(dynamic raw);
+
+  @protected
+  Draft dco_decode_box_autoadd_draft(dynamic raw);
 
   @protected
   GroupEvent dco_decode_box_autoadd_group_event(dynamic raw);
@@ -78,6 +112,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw);
+
+  @protected
+  ChatFile dco_decode_chat_file(dynamic raw);
 
   @protected
   ChatMessage dco_decode_chat_message(dynamic raw);
@@ -93,6 +130,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DnsRecord dco_decode_dns_record(dynamic raw);
+
+  @protected
+  Draft dco_decode_draft(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FileFormat dco_decode_file_format(dynamic raw);
+
+  @protected
+  FileKind dco_decode_file_kind(dynamic raw);
+
+  @protected
+  FileState dco_decode_file_state(dynamic raw);
+
+  @protected
+  Frame dco_decode_frame(dynamic raw);
 
   @protected
   GroupEvent dco_decode_group_event(dynamic raw);
@@ -140,10 +195,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<Sticker> dco_decode_list_sticker(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  Animation?
+  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    dynamic raw,
+  );
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  ChatFile? dco_decode_opt_box_autoadd_chat_file(dynamic raw);
 
   @protected
   ChatMessage? dco_decode_opt_box_autoadd_chat_message(dynamic raw);
@@ -164,6 +231,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw);
 
   @protected
+  Picture dco_decode_picture(dynamic raw);
+
+  @protected
   Problem dco_decode_problem(dynamic raw);
 
   @protected
@@ -171,6 +241,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
+
+  @protected
+  Sticker dco_decode_sticker(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -188,14 +261,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  Animation
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Tacita
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
     SseDeserializer deserializer,
   );
 
   @protected
+  Animation
+  sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Tacita
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Animation
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     SseDeserializer deserializer,
   );
 
@@ -220,13 +311,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  Animation
+  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  ChatFile sse_decode_box_autoadd_chat_file(SseDeserializer deserializer);
 
   @protected
   ChatMessage sse_decode_box_autoadd_chat_message(SseDeserializer deserializer);
 
   @protected
   Company sse_decode_box_autoadd_company(SseDeserializer deserializer);
+
+  @protected
+  Draft sse_decode_box_autoadd_draft(SseDeserializer deserializer);
 
   @protected
   GroupEvent sse_decode_box_autoadd_group_event(SseDeserializer deserializer);
@@ -239,6 +342,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(SseDeserializer deserializer);
+
+  @protected
+  ChatFile sse_decode_chat_file(SseDeserializer deserializer);
 
   @protected
   ChatMessage sse_decode_chat_message(SseDeserializer deserializer);
@@ -254,6 +360,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DnsRecord sse_decode_dns_record(SseDeserializer deserializer);
+
+  @protected
+  Draft sse_decode_draft(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FileFormat sse_decode_file_format(SseDeserializer deserializer);
+
+  @protected
+  FileKind sse_decode_file_kind(SseDeserializer deserializer);
+
+  @protected
+  FileState sse_decode_file_state(SseDeserializer deserializer);
+
+  @protected
+  Frame sse_decode_frame(SseDeserializer deserializer);
 
   @protected
   GroupEvent sse_decode_group_event(SseDeserializer deserializer);
@@ -301,10 +425,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<Sticker> sse_decode_list_sticker(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  Animation?
+  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  ChatFile? sse_decode_opt_box_autoadd_chat_file(SseDeserializer deserializer);
 
   @protected
   ChatMessage? sse_decode_opt_box_autoadd_chat_message(
@@ -333,6 +469,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Picture sse_decode_picture(SseDeserializer deserializer);
+
+  @protected
   Problem sse_decode_problem(SseDeserializer deserializer);
 
   @protected
@@ -340,6 +479,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
+
+  @protected
+  Sticker sse_decode_sticker(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -361,6 +503,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    Animation self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
     Tacita self,
     SseSerializer serializer,
@@ -368,8 +517,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    Animation self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
     Tacita self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    Animation self,
     SseSerializer serializer,
   );
 
@@ -396,7 +559,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    Animation self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_chat_file(
+    ChatFile self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_chat_message(
@@ -406,6 +582,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_company(Company self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_draft(Draft self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_group_event(
@@ -429,6 +608,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_chat_file(ChatFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_chat_message(ChatMessage self, SseSerializer serializer);
 
   @protected
@@ -442,6 +624,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_dns_record(DnsRecord self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_draft(Draft self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_format(FileFormat self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_kind(FileKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_state(FileState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_frame(Frame self, SseSerializer serializer);
 
   @protected
   void sse_encode_group_event(GroupEvent self, SseSerializer serializer);
@@ -507,10 +707,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sticker(List<Sticker> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    Animation? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_chat_file(
+    ChatFile? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_chat_message(
@@ -549,6 +765,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_picture(Picture self, SseSerializer serializer);
+
+  @protected
   void sse_encode_problem(Problem self, SseSerializer serializer);
 
   @protected
@@ -556,6 +775,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sticker(Sticker self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
@@ -583,6 +805,40 @@ class RustLibWire implements BaseWire {
   /// The symbols are looked up in [dynamicLibrary].
   RustLibWire(ffi.DynamicLibrary dynamicLibrary)
     : _lookup = dynamicLibrary.lookup;
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimationPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_tacita_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimationPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimationPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_tacita_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimationPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(

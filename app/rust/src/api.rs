@@ -2,18 +2,22 @@
 //! run `flutter_rust_bridge_codegen generate` in `app` after changing it.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use flutter_rust_bridge::frb;
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::files;
 use tacita_core::client::groups::{Group, GroupChange, Person};
+use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{Content, Note, clean_name};
 use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::{Domain, record_value};
 use tacita_core::invite::Invite;
+use tacita_core::media;
 use tacita_core::store::{Secret, Store};
+use tacita_media::Frames;
 use tacita_net::messenger::{self, Messenger, Update};
 use tacita_net::{dns, relay};
 use tacita_qr::Code;
@@ -33,9 +37,14 @@ pub enum Problem {
     RelayBusy,
     /// Something else is answering in the relay's place.
     WrongRelay,
-    /// It must be updated before it can be used for groups.
+    /// It must be updated before it can be used for groups or files.
     OldRelay,
     MessageTooLong,
+    FileTooLarge,
+    /// Broken, or of a kind that is not known.
+    BadPicture,
+    /// Not on this device, or no longer.
+    NoFile,
     /// The other side has deleted the chat.
     ChatClosed,
     /// Only an administrator can do it.
@@ -128,7 +137,7 @@ pub struct DnsRecord {
 }
 
 pub struct ChatMessage {
-    /// Empty for events and invites.
+    /// Empty for events and invites. With a file, what the sender wrote below it.
     pub text: String,
     /// In a group, who wrote it. `None` for this device's owner and between two people.
     pub author: Option<String>,
@@ -136,11 +145,136 @@ pub struct ChatMessage {
     pub event: Option<GroupEvent>,
     /// An invite to a group, instead of a message.
     pub invite: Option<GroupInvite>,
+    pub file: Option<ChatFile>,
     pub outgoing: bool,
     /// Not yet with the relay.
     pub waiting: bool,
     /// Seconds since 1970, by this device's clock.
     pub time: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Photo,
+    /// Moves and repeats, without sound.
+    Animation,
+    Sticker,
+    Video,
+    Voice,
+    /// A short video, shown as a circle.
+    VideoNote,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileState {
+    Sending,
+    /// It is large, so it waits for [`Tacita::fetch_file`].
+    Offered,
+    Fetching,
+    Here,
+    /// No longer on the relay. It can be asked for again.
+    Gone,
+}
+
+pub struct ChatFile {
+    /// To pass to the methods about files.
+    pub message: i64,
+    pub kind: FileKind,
+    pub format: FileFormat,
+    pub state: FileState,
+    /// How much of it has been sent or fetched, from 0 to 1.
+    pub progress: f64,
+    /// In pixels, or zero.
+    pub width: u32,
+    pub height: u32,
+    /// In milliseconds, or zero.
+    pub duration: u32,
+    /// In bytes.
+    pub size: i64,
+    /// To show until the file is here. For a picture see [`Tacita::preview`].
+    pub preview: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileFormat {
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    Mp4,
+    M4a,
+    Ogg,
+}
+
+/// A file ready to be sent, without anything hidden in it.
+pub struct Draft {
+    pub kind: FileKind,
+    pub format: FileFormat,
+    pub width: u32,
+    pub height: u32,
+    pub duration: u32,
+    pub preview: Vec<u8>,
+    pub data: Vec<u8>,
+}
+
+/// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+pub struct Frame {
+    pub picture: Picture,
+    /// How long to show it, in milliseconds.
+    pub duration: u32,
+}
+
+/// A picture that moves, read one moment at a time.
+#[frb(opaque)]
+pub struct Animation {
+    data: Arc<[u8]>,
+    side: u32,
+    /// Only one thread at a time can read them.
+    frames: Mutex<Frames>,
+}
+
+impl Animation {
+    fn new(data: Vec<u8>, side: u32) -> Result<Animation, Problem> {
+        let data: Arc<[u8]> = data.into();
+        let frames = Frames::new(data.clone(), side).map_err(from_media)?;
+        Ok(Animation {
+            data,
+            side,
+            frames: Mutex::new(frames),
+        })
+    }
+
+    /// The next moment. After the last it starts again.
+    pub fn advance(&mut self) -> Result<Frame, Problem> {
+        let frames = self
+            .frames
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let next = match frames.next() {
+            Some(next) => next,
+            None => {
+                *frames = Frames::new(self.data.clone(), self.side).map_err(from_media)?;
+                frames.next().ok_or(Problem::BadPicture)?
+            }
+        };
+        let (picture, duration) = next;
+        Ok(Frame {
+            picture: from_picture(picture),
+            duration: u32::try_from(duration.as_millis()).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+pub struct Sticker {
+    pub id: i64,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +431,130 @@ impl Tacita {
         self.messenger
             .send(&conversation, &text)
             .map_err(from_messenger)
+    }
+
+    /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
+    /// if it moves, an animation, or a sticker.
+    pub fn prepare(&self, data: Vec<u8>, sticker: bool) -> Result<Draft, Problem> {
+        let prepared = match sticker {
+            true => tacita_media::sticker(&data),
+            false => tacita_media::prepare(&data),
+        };
+        let prepared = prepared.map_err(from_media)?;
+        let kind = match (sticker, prepared.animated) {
+            (true, _) => FileKind::Sticker,
+            (false, true) => FileKind::Animation,
+            (false, false) => FileKind::Photo,
+        };
+        Ok(draft(kind, prepared))
+    }
+
+    /// The same for a photo that only the system can read. `pixels` has red, green, blue
+    /// and alpha for each, not multiplied.
+    pub fn prepare_pixels(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    ) -> Result<Draft, Problem> {
+        let prepared = tacita_media::prepare_pixels(width, height, pixels);
+        Ok(draft(FileKind::Photo, prepared.map_err(from_media)?))
+    }
+
+    pub fn send_file(&self, chat: String, draft: Draft, caption: String) -> Result<(), Problem> {
+        if draft.data.len() as u64 > media::MAX_FILE {
+            return Err(Problem::FileTooLarge);
+        }
+        let side = |length: u32| u16::try_from(length).map_err(|_| Problem::BadPicture);
+        let about = media::About {
+            kind: to_kind(draft.kind),
+            format: to_format(draft.format),
+            width: side(draft.width)?,
+            height: side(draft.height)?,
+            duration: draft.duration,
+            preview: draft.preview,
+            caption: caption.trim().to_owned(),
+        };
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.messenger
+            .send_file(&conversation, about, &draft.data)
+            .map_err(from_messenger)
+    }
+
+    /// Asks for a file that was not fetched alone, or tries again.
+    pub fn fetch_file(&self, message: i64) -> Result<(), Problem> {
+        self.messenger.fetch_file(message).map_err(from_messenger)
+    }
+
+    /// The whole file, to be saved elsewhere.
+    pub fn file(&self, message: i64) -> Result<Vec<u8>, Problem> {
+        self.with_client(|client| client.file(message))
+    }
+
+    /// The picture in a message, at most `side` pixels long. If it moves, its first moment.
+    pub fn picture(&self, message: i64, side: u32) -> Result<Picture, Problem> {
+        self.preview(self.file(message)?, side)
+    }
+
+    /// The same moving, or `None` if it does not.
+    pub fn animation(&self, message: i64, side: u32) -> Result<Option<Animation>, Problem> {
+        Ok(Animation::new(self.file(message)?, side).ok())
+    }
+
+    /// Reads a small picture, or one just prepared.
+    pub fn preview(&self, data: Vec<u8>, side: u32) -> Result<Picture, Problem> {
+        let picture = tacita_media::view(&data, side).map_err(from_media)?;
+        Ok(from_picture(picture))
+    }
+
+    /// The same moving, or `None` if it does not.
+    pub fn preview_animation(
+        &self,
+        data: Vec<u8>,
+        side: u32,
+    ) -> Result<Option<Animation>, Problem> {
+        Ok(Animation::new(data, side).ok())
+    }
+
+    /// The stickers kept on this device, the last used first.
+    pub fn stickers(&self) -> Result<Vec<Sticker>, Problem> {
+        let stickers = self.with_client(Client::stickers)?.into_iter();
+        Ok(stickers
+            .map(|sticker| Sticker {
+                id: sticker.id,
+                width: sticker.width.into(),
+                height: sticker.height.into(),
+            })
+            .collect())
+    }
+
+    pub fn sticker(&self, id: i64) -> Result<Vec<u8>, Problem> {
+        self.with_client(|client| client.sticker(id))
+    }
+
+    /// Adds a new sticker to those kept.
+    pub fn add_sticker(&self, draft: Draft) -> Result<(), Problem> {
+        if draft.data.len() > MAX_STICKER {
+            return Err(Problem::FileTooLarge);
+        }
+        self.keep_sticker(&draft)
+    }
+
+    /// Adds the sticker in a message to those kept.
+    pub fn add_received_sticker(&self, message: i64) -> Result<(), Problem> {
+        // Prepared again: whoever sent it may have hidden something in it.
+        self.add_sticker(self.prepare(self.file(message)?, true)?)
+    }
+
+    pub fn send_sticker(&self, chat: String, id: i64) -> Result<(), Problem> {
+        let draft = self.prepare(self.sticker(id)?, true)?;
+        // It becomes the last used.
+        self.keep_sticker(&draft)?;
+        self.send_file(chat, draft, String::new())
+    }
+
+    pub fn forget_sticker(&self, id: i64) -> Result<(), Problem> {
+        self.with_client(|client| client.forget_sticker(id))
     }
 
     /// The relay used last, to propose it again.
@@ -672,12 +930,17 @@ impl Tacita {
             author: message.sender.as_ref().map(&name),
             event: None,
             invite: None,
+            file: None,
             outgoing: message.outgoing,
             waiting: message.waiting,
             time: i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX),
         };
         match message.content {
             Content::Text(text) => shown.text = text,
+            Content::Media(media) => {
+                shown.text.clone_from(&media.about.caption);
+                shown.file = Some(file(message.number, media, message.file));
+            }
             Content::GroupInvite(group, name) => {
                 shown.invite = Some(GroupInvite {
                     open: !message.outgoing
@@ -693,6 +956,13 @@ impl Tacita {
             _ => return Ok(None),
         }
         Ok(Some(shown))
+    }
+
+    fn keep_sticker(&self, draft: &Draft) -> Result<(), Problem> {
+        let side = |length: u32| u16::try_from(length).map_err(|_| Problem::BadPicture);
+        let (width, height) = (side(draft.width)?, side(draft.height)?);
+        let format = to_format(draft.format);
+        self.with_client(|client| client.keep_sticker(format, width, height, &draft.data))
     }
 
     fn introduce_on(&self, queue: QueueId, name: &str) -> Result<(), Problem> {
@@ -713,6 +983,100 @@ impl Tacita {
         chats
             .find(|candidate| hex(&candidate.queue.to_bytes()) == chat)
             .ok_or(Problem::Storage)
+    }
+}
+
+fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> ChatFile {
+    use files::FileState::*;
+    let share = |done: u32, all: u32| f64::from(done) / f64::from(all.max(1));
+    let (state, progress) = match state {
+        Some(Sending(done, all)) => (FileState::Sending, share(done, all)),
+        Some(Fetching(done, all)) => (FileState::Fetching, share(done, all)),
+        Some(Offered) => (FileState::Offered, 0.0),
+        Some(Here) => (FileState::Here, 1.0),
+        Some(Gone) | None => (FileState::Gone, 0.0),
+    };
+    ChatFile {
+        message,
+        state,
+        progress,
+        kind: match media.about.kind {
+            media::Kind::Photo => FileKind::Photo,
+            media::Kind::Animation => FileKind::Animation,
+            media::Kind::Sticker => FileKind::Sticker,
+            media::Kind::Video => FileKind::Video,
+            media::Kind::Voice => FileKind::Voice,
+            media::Kind::VideoNote => FileKind::VideoNote,
+        },
+        format: match media.about.format {
+            media::Format::Jpeg => FileFormat::Jpeg,
+            media::Format::Png => FileFormat::Png,
+            media::Format::Gif => FileFormat::Gif,
+            media::Format::Webp => FileFormat::Webp,
+            media::Format::Mp4 => FileFormat::Mp4,
+            media::Format::M4a => FileFormat::M4a,
+            media::Format::Ogg => FileFormat::Ogg,
+        },
+        width: media.about.width.into(),
+        height: media.about.height.into(),
+        duration: media.about.duration,
+        size: i64::try_from(media.size()).unwrap_or(i64::MAX),
+        preview: media.about.preview,
+    }
+}
+
+fn to_kind(kind: FileKind) -> media::Kind {
+    match kind {
+        FileKind::Photo => media::Kind::Photo,
+        FileKind::Animation => media::Kind::Animation,
+        FileKind::Sticker => media::Kind::Sticker,
+        FileKind::Video => media::Kind::Video,
+        FileKind::Voice => media::Kind::Voice,
+        FileKind::VideoNote => media::Kind::VideoNote,
+    }
+}
+
+fn to_format(format: FileFormat) -> media::Format {
+    match format {
+        FileFormat::Jpeg => media::Format::Jpeg,
+        FileFormat::Png => media::Format::Png,
+        FileFormat::Gif => media::Format::Gif,
+        FileFormat::Webp => media::Format::Webp,
+        FileFormat::Mp4 => media::Format::Mp4,
+        FileFormat::M4a => media::Format::M4a,
+        FileFormat::Ogg => media::Format::Ogg,
+    }
+}
+
+fn draft(kind: FileKind, prepared: tacita_media::Prepared) -> Draft {
+    Draft {
+        kind,
+        format: match prepared.format {
+            tacita_media::Format::Jpeg => FileFormat::Jpeg,
+            tacita_media::Format::Png => FileFormat::Png,
+            tacita_media::Format::Gif => FileFormat::Gif,
+            tacita_media::Format::Webp => FileFormat::Webp,
+        },
+        width: prepared.width,
+        height: prepared.height,
+        duration: 0,
+        preview: prepared.preview,
+        data: prepared.data,
+    }
+}
+
+fn from_picture(picture: tacita_media::Picture) -> Picture {
+    Picture {
+        width: picture.width,
+        height: picture.height,
+        pixels: picture.pixels,
+    }
+}
+
+fn from_media(error: tacita_media::Error) -> Problem {
+    match error {
+        tacita_media::Error::Unreadable => Problem::BadPicture,
+        tacita_media::Error::TooLarge => Problem::FileTooLarge,
     }
 }
 
@@ -833,6 +1197,7 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::MustWait => Problem::MustWait,
         Error::NoCompanies => Problem::NoCompanies,
         Error::TooLong => Problem::MessageTooLong,
+        Error::NoFile => Problem::NoFile,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
         _ => Problem::Storage,

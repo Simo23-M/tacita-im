@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/strings.dart';
+import 'rust/api.dart';
 
 /// A window among others and a real keyboard, instead of a phone.
 bool get isDesktop => defaultTargetPlatform == TargetPlatform.linux;
@@ -56,7 +57,6 @@ class System {
 
   Future<void> share(String text) => _channel.invokeMethod('share', text);
 
-  /// The chat of the notification that was tapped, once for each tap.
   /// Only phones have one list of contacts that every app can ask for.
   bool get hasContacts => !isDesktop;
 
@@ -64,6 +64,37 @@ class System {
   /// list of contacts.
   Future<String?> pickContact() => _channel.invokeMethod('pickContact');
 
+  /// The content of a picture that the person chooses, or null. Never copied to the disk,
+  /// where it would stay without encryption.
+  Future<Uint8List?> pickPicture() => _files('pickPicture');
+
+  /// Writes a file where the person chooses, and tells whether it did. It leaves the
+  /// encrypted database, and other apps may read it.
+  Future<bool> saveFile({
+    required String name,
+    required String type,
+    required Uint8List data,
+  }) async =>
+      await _files<bool>('saveFile', {
+        'name': name,
+        'type': type,
+        'data': data,
+      }) ??
+      false;
+
+  Future<T?> _files<T>(String method, [Object? arguments]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on PlatformException catch (error) {
+      throw switch (error.code) {
+        'too-large' => Problem.fileTooLarge,
+        'unreadable' => Problem.badPicture,
+        _ => Problem.storage,
+      };
+    }
+  }
+
+  /// The chat of the notification that was tapped, once for each tap.
   Future<String?> takeOpened() => _channel.invokeMethod('takeOpened');
 
   Future<BackgroundStatus> status() => _status('status');

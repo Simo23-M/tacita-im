@@ -1,6 +1,7 @@
 // The whole app with the real core and a real relay. See ../README.md.
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -8,10 +9,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/file_view.dart';
 import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/screens/group.dart';
+import 'package:tacita/src/screens/viewer.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
 
 const relay = String.fromEnvironment('RELAY');
@@ -28,6 +31,16 @@ const relay = String.fromEnvironment('RELAY');
     if (inside && code.squares[y * code.size + x] == 1) picture[at] = 0;
   }
   return (picture, width);
+}
+
+/// A picture made by the engine, as large as a small photo.
+Future<Uint8List> _photo() async {
+  final recorder = ui.PictureRecorder();
+  final paint = Paint()..color = const Color(0xFF2060A0);
+  Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 300, 200), paint);
+  final image = await recorder.endRecording().toImage(300, 200);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return data!.buffer.asUint8List();
 }
 
 void main() {
@@ -112,6 +125,41 @@ void main() {
     expect(messages.first.outgoing, isFalse);
     expect((await bob.chats()).single.theirName, 'Alice');
 
+    // A photo goes from one to the other, and the relay keeps nothing of it.
+    final draft = await bob.prepare(data: await _photo(), sticker: false);
+    expect((draft.kind, draft.width), (FileKind.photo, 300));
+    await bob.sendFile(chat: chat, draft: draft, caption: 'il mare');
+    await waitFor(find.text('il mare'));
+    ChatFile arrived() => tester.widget<FileView>(find.byType(FileView)).file;
+    while (arrived().state != FileState.here) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.tap(find.byType(FileView));
+    await waitFor(find.byType(ViewerScreen));
+    final shownPhoto = find.descendant(
+      of: find.byType(ViewerScreen),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RawImage && widget.image?.width == 300,
+      ),
+    );
+    await waitFor(shownPhoto);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    // A sticker that Bob has made.
+    await bob.addSticker(
+      draft: await bob.prepare(data: await _photo(), sticker: true),
+    );
+    final sticker = (await bob.stickers()).single.id;
+    await bob.sendSticker(chat: chat, id: sticker);
+    await waitFor(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is FileView &&
+            widget.file.kind == FileKind.sticker &&
+            widget.file.state == FileState.here,
+      ),
+    );
+
     // Both see the same two codes, the other way round.
     final codes = (await bob.codes(chat: chat))!;
     await tester.tap(find.byIcon(Icons.info_outline));
@@ -168,7 +216,8 @@ void main() {
     // The window is wide, so the list of chats is beside the details.
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.add));
+    // The other one, in the chat, attaches something.
+    await tester.tap(find.byIcon(Icons.add).first);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();

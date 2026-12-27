@@ -15,6 +15,7 @@ class Bridge(private val app: App) {
     private var channel: MethodChannel? = null
     private var opened: String? = null
     private val notices = Notices(app)
+    private val files = Files(app)
 
     fun attach(messenger: BinaryMessenger) {
         channel = MethodChannel(messenger, "im.tacita.app/system").also {
@@ -42,6 +43,13 @@ class Bridge(private val app: App) {
                 show(Intent.createChooser(send, null))
                 result.success(null)
             }
+            "pickPicture" -> files.pick(result)
+            "saveFile" -> files.save(
+                name = call.argument<String>("name")!!,
+                type = call.argument<String>("type")!!,
+                data = call.argument<ByteArray>("data")!!,
+                result = result,
+            )
             "pickContact" -> app.activity?.pickContact(result::success) ?: result.success(null)
             "takeOpened" -> {
                 result.success(opened)

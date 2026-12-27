@@ -1,4 +1,5 @@
 import '../l10n/strings.dart';
+import 'file_view.dart';
 import 'rust/api.dart';
 
 /// What to write for a message in the list of chats.
@@ -9,11 +10,13 @@ String describePreview(ChatMessage message, Strings strings) {
   if (message.invite case final invite?) {
     return describeInvite(invite, strings, sent: message.outgoing);
   }
-  if (message.outgoing) return strings.previewYou(message.text);
+  final text = switch (message) {
+    ChatMessage(:final file?, text: '') => describeFile(file.kind, strings),
+    _ => message.text,
+  };
+  if (message.outgoing) return strings.previewYou(text);
   final author = message.author;
-  return author == null
-      ? message.text
-      : strings.previewFrom(author, message.text);
+  return author == null ? text : strings.previewFrom(author, text);
 }
 
 String describeInvite(

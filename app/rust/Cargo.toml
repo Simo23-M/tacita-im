@@ -13,6 +13,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 # The same version as in pubspec.yaml and in the code generator.
 flutter_rust_bridge = "=2.13.0"
 tacita-core = { path = "../../core" }
+tacita-media = { path = "../../media" }
 tacita-net = { path = "../../net" }
 tacita-qr = { path = "../../qr" }
 

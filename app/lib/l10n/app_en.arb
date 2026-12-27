@@ -207,7 +207,7 @@
       }
     }
   },
-  "problemOldRelay": "This relay does not support groups yet. Whoever runs it must update it.",
+  "problemOldRelay": "This relay is too old for this. Whoever runs it must update it.",
   "problemNotAdmin": "Only an administrator can do this.",
   "problemAlreadyInGroup": "Already in this group. If you were removed, first delete the old copy.",
   "problemGroupFull": "The group is full: 32 people at most.",
@@ -302,9 +302,21 @@
   "compareSame": "The codes match: nobody is between you. If the other device has no camera, turn on “Codes compared” there by hand.",
   "compareDifferent": "The codes differ. Check that you both opened the chat between the two of you. If it is the right one, someone is between you: do not write here.",
   "companyBadge": "Verified company: {domain}",
-  "@companyBadge": {"placeholders": {"domain": {"type": "String"}}},
+  "@companyBadge": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
   "companyOld": "{domain}, to be verified again",
-  "@companyOld": {"placeholders": {"domain": {"type": "String"}}},
+  "@companyOld": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
   "company": "Company",
   "companyProven": "Whoever writes here does control this web domain. The name they give is not verified.",
   "companyNotProven": "Tacita has not been able to verify it for over 30 days. The domain may have changed owner.",
@@ -313,7 +325,13 @@
   "mustWait": "You can write when the other person writes to you. Companies can send 5 messages for each one they receive.",
   "block": "Block",
   "blockTitle": "Block {name}?",
-  "@blockTitle": {"placeholders": {"name": {"type": "String"}}},
+  "@blockTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "blockBody": "They can no longer write to you, and see that the chat is closed. The messages stay here. To talk again you need a new invite.",
   "blockedNotice": "You blocked this chat. You can still read it. To talk again, use a new invite.",
   "stateBlocked": "Blocked",
@@ -327,12 +345,24 @@
   "recordName": "Name",
   "recordValue": "Value",
   "copyRecord": "Copy {what}",
-  "@copyRecord": {"placeholders": {"what": {"type": "String"}}},
+  "@copyRecord": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
   "recordCopied": "Copied",
   "check": "Verify",
   "checking": "Verifying…",
   "companyNow": "You are verified as {domain}",
-  "@companyNow": {"placeholders": {"domain": {"type": "String"}}},
+  "@companyNow": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
   "companyNowBody": "Others see it from your next message on. Tacita verifies it again every week: leave the record in place.",
   "leaveCompany": "Leave company mode",
   "leaveCompanyBody": "New chats will be those of a person. The current ones keep the limits, and the badge disappears within 30 days.",
@@ -340,5 +370,39 @@
   "problemNoRecord": "The record is not there yet, or has another value. If you have just added it, it may take a few hours.",
   "problemNotSigned": "This domain does not use DNSSEC, so nobody can verify it. Turn it on in the domain's settings and try again tomorrow.",
   "problemDns": "Cannot read the DNS from this network. Try later or from another network.",
-  "problemNoCompanies": "Companies cannot be in groups. To use company mode, first leave your groups or use another device."
+  "problemNoCompanies": "Companies cannot be in groups. To use company mode, first leave your groups or use another device.",
+  "attach": "Attach",
+  "sendPicture": "Photo or GIF",
+  "photo": "Photo",
+  "animation": "GIF",
+  "sticker": "Sticker",
+  "video": "Video",
+  "voice": "Voice message",
+  "videoNote": "Video message",
+  "captionHint": "Add a caption",
+  "cleaned": "Without place, date or device",
+  "megabytes": "{value} MB",
+  "@megabytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "fileSending": "Sending",
+  "fileFetching": "Receiving",
+  "fileGone": "No longer on the relay",
+  "fileSaved": "Saved. Outside of Tacita it is not protected.",
+  "keepSticker": "Keep this sticker?",
+  "keep": "Keep",
+  "stickerKept": "Added to your stickers",
+  "addSticker": "New sticker",
+  "noStickers": "No stickers yet. Make one from a picture, or tap one that you receive to keep it.",
+  "stickersHelp": "Hold one to remove it. They stay on this device.",
+  "removeSticker": "Remove this sticker?",
+  "removeStickerBody": "It stays in the messages where you used it.",
+  "removeIt": "Remove",
+  "problemFileTooLarge": "This file is too large.",
+  "problemBadPicture": "This picture cannot be read. It may be damaged or in an unknown format.",
+  "problemNoFile": "This file is not on this device."
 }

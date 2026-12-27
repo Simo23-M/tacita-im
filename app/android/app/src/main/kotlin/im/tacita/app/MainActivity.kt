@@ -15,7 +15,7 @@ import io.flutter.embedding.engine.FlutterEngine
 /** The window. What it shows runs in [App.engine], which outlives it. */
 class MainActivity : FlutterActivity() {
     private var onAnswer: (() -> Unit)? = null
-    private var onContact: ((String?) -> Unit)? = null
+    private var onChoice: ((Uri?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +38,7 @@ class MainActivity : FlutterActivity() {
         if (app.activity == this) app.activity = null
         // Nobody else will answer.
         onAnswer?.invoke()
-        onContact?.invoke(null)
+        onChoice?.invoke(null)
         super.onDestroy()
     }
 
@@ -72,24 +72,30 @@ class MainActivity : FlutterActivity() {
      * shows the list, so Tacita needs no permission and never sees the other contacts.
      */
     fun pickContact(done: (String?) -> Unit) {
-        onContact?.invoke(null)
-        onContact = {
-            onContact = null
+        val pick = Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI)
+        choose(pick) { done(it?.let(::nameOf)) }
+    }
+
+    /**
+     * Opens a screen of another app where the person chooses one thing, then calls [done] with
+     * it, or null. Only one can be open: a new one takes the place of the last.
+     */
+    fun choose(intent: Intent, done: (Uri?) -> Unit) {
+        onChoice?.invoke(null)
+        onChoice = {
+            onChoice = null
             done(it)
         }
-        val pick = Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI)
         try {
-            startActivityForResult(pick, CONTACT)
+            startActivityForResult(intent, CHOICE)
         } catch (_: ActivityNotFoundException) {
-            onContact?.invoke(null)
+            onChoice?.invoke(null)
         }
     }
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        if (code != CONTACT) return
-        val contact = data?.data.takeIf { result == RESULT_OK }
-        onContact?.invoke(contact?.let(::nameOf))
+        if (code == CHOICE) onChoice?.invoke(data?.data.takeIf { result == RESULT_OK })
     }
 
     private fun nameOf(contact: Uri): String? {
@@ -113,6 +119,6 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val NOTIFICATIONS = 1
-        const val CONTACT = 2
+        const val CHOICE = 2
     }
 }

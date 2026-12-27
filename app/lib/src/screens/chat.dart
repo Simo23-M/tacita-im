@@ -8,7 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/strings.dart';
 import '../badge.dart';
 import '../describe.dart';
+import '../file_view.dart';
 import '../layout.dart';
+import '../media_image.dart';
 import '../model.dart';
 import '../problem.dart';
 import '../qr_view.dart';
@@ -18,6 +20,8 @@ import '../theme.dart';
 import 'chats.dart';
 import 'details.dart';
 import 'group.dart';
+import 'send_file.dart';
+import 'stickers.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({required this.id, super.key});
@@ -329,6 +333,49 @@ class _ConversationState extends State<_Conversation> {
     }
   }
 
+  /// Makes a picture ready, then shows it before sending. Null if none was chosen.
+  Future<void> _sendPicture(Future<Uint8List?> Function() choose) async {
+    if (_sending) return;
+    final tacita = ModelScope.read(context).tacita;
+    final navigator = Navigator.of(context);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    try {
+      final data = await choose();
+      if (data == null) return;
+      final draft = await prepare(tacita, data);
+      if (!mounted) return;
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => SendFileScreen(chat: widget.id, draft: draft),
+          ),
+        ),
+      );
+    } catch (error) {
+      _problem = error;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _sendSticker() async {
+    final model = ModelScope.read(context);
+    final sticker = await chooseSticker(context);
+    if (sticker == null || !mounted) return;
+    await attempt(
+      context,
+      () => model.tacita.sendSticker(chat: widget.id, id: sticker),
+    );
+    await model.reload();
+  }
+
+  /// What some keyboards offer beside the letters.
+  Future<void> _insert(KeyboardInsertedContent content) =>
+      _sendPicture(() async => content.data);
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
@@ -400,10 +447,19 @@ class _ConversationState extends State<_Conversation> {
           ),
         if (widget.closed == null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+            padding: const EdgeInsets.all(8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                _Attach(
+                  onPicture: switch (ModelScope.of(context).system) {
+                    final system? when !_sending => () => unawaited(
+                      _sendPicture(system.pickPicture),
+                    ),
+                    _ => null,
+                  },
+                  onSticker: _sending ? null : () => unawaited(_sendSticker()),
+                ),
                 Expanded(
                   child: Focus(
                     canRequestFocus: false,
@@ -414,6 +470,17 @@ class _ConversationState extends State<_Conversation> {
                       autofocus: isDesktop,
                       // Keeps what is written here out of the keyboard's memory.
                       enableIMEPersonalizedLearning: false,
+                      contentInsertionConfiguration:
+                          ContentInsertionConfiguration(
+                            allowedMimeTypes: const [
+                              'image/gif',
+                              'image/webp',
+                              'image/png',
+                              'image/jpeg',
+                            ],
+                            onContentInserted: (content) =>
+                                unawaited(_insert(content)),
+                          ),
                       textCapitalization: TextCapitalization.sentences,
                       keyboardType: TextInputType.multiline,
                       minLines: 1,
@@ -440,6 +507,38 @@ class _ConversationState extends State<_Conversation> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// What can be sent besides text.
+class _Attach extends StatelessWidget {
+  const _Attach({required this.onPicture, required this.onSticker});
+
+  final VoidCallback? onPicture;
+  final VoidCallback? onSticker;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return MenuAnchor(
+      menuChildren: [
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.image_outlined),
+          onPressed: onPicture,
+          child: Text(strings.sendPicture),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.emoji_emotions_outlined),
+          onPressed: onSticker,
+          child: Text(strings.sticker),
+        ),
+      ],
+      builder: (context, menu, _) => IconButton(
+        tooltip: strings.attach,
+        icon: const Icon(Icons.add),
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      ),
     );
   }
 }
@@ -619,18 +718,33 @@ class _Bubble extends StatelessWidget {
     final strings = Strings.of(context);
     final locale = Localizations.localeOf(context).toString();
     final time = DateFormat.Hm(locale).format(_time(message));
+    final file = message.file;
+    final sticker = file?.kind == FileKind.sticker;
     return Align(
       alignment: message.outgoing
           ? AlignmentDirectional.centerEnd
           : AlignmentDirectional.centerStart,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+        padding: file == null
+            ? const EdgeInsets.fromLTRB(14, 9, 14, 8)
+            : EdgeInsets.all(sticker ? 0 : 4),
         constraints: BoxConstraints(
-          maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
+          maxWidth: file == null || sticker
+              ? min(MediaQuery.sizeOf(context).width * 0.8, 560)
+              // A caption is not wider than its picture.
+              : FileView.sizeOf(
+                      file,
+                      MediaQuery.sizeOf(context).width * 0.8,
+                    ).width +
+                    8,
         ),
         decoration: BoxDecoration(
-          color: message.outgoing ? palette.sent : palette.received,
+          color: sticker
+              ? null
+              : message.outgoing
+              ? palette.sent
+              : palette.received,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
@@ -654,30 +768,46 @@ class _Bubble extends StatelessWidget {
                       ),
                     ),
                   ),
-                SelectableText(
-                  message.text,
-                  style: const TextStyle(fontSize: 16, height: 1.35),
-                ),
+                if (file != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(sticker ? 0 : 12),
+                    child: FileView(file, outgoing: message.outgoing),
+                  ),
+                if (message.text.isNotEmpty)
+                  Padding(
+                    padding: file == null
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                    child: SelectableText(
+                      message.text,
+                      style: const TextStyle(fontSize: 16, height: 1.35),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  time,
-                  style: TextStyle(color: palette.muted, fontSize: 12),
-                ),
-                if (message.waiting) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.schedule,
-                    size: 13,
-                    color: palette.muted,
-                    semanticLabel: strings.waiting,
+            Padding(
+              padding: file == null
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.fromLTRB(10, 0, 10, 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    time,
+                    style: TextStyle(color: palette.muted, fontSize: 12),
                   ),
+                  if (message.waiting) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.schedule,
+                      size: 13,
+                      color: palette.muted,
+                      semanticLabel: strings.waiting,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ],
         ),

@@ -4,6 +4,8 @@
 
 #include <utility>
 
+#include "files.h"
+
 namespace {
 
 constexpr char kChannel[] = "im.tacita.app/system";
@@ -106,9 +108,16 @@ void System::SetStaysRunning(bool on) {
 }
 
 void System::OnCall(FlMethodChannel* channel, FlMethodCall* call,
-                    gpointer self) {
-  g_autoptr(FlMethodResponse) response = static_cast<System*>(self)->Handle(
-      fl_method_call_get_name(call), fl_method_call_get_args(call));
+                    gpointer pointer) {
+  System* self = static_cast<System*>(pointer);
+  const std::string method = fl_method_call_get_name(call);
+  // These answer later. There may be no window, but then nobody can ask.
+  GtkWindow* window =
+      gtk_application_get_active_window(GTK_APPLICATION(self->application_));
+  if (method == "pickPicture") return PickPicture(window, call);
+  if (method == "saveFile") return SaveFile(window, call);
+  g_autoptr(FlMethodResponse) response =
+      self->Handle(method, fl_method_call_get_args(call));
   g_autoptr(GError) error = nullptr;
   if (!fl_method_call_respond(call, response, &error)) {
     g_warning("cannot answer: %s", error->message);

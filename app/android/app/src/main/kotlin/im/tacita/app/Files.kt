@@ -1,0 +1,97 @@
+package im.tacita.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.Executors
+
+/**
+ * Files that the person chooses, read and written without copies elsewhere: a copy would stay on
+ * the phone without encryption. Android shows the lists, so Tacita needs no permission and sees
+ * only what is chosen.
+ */
+class Files(private val app: App) {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Answers with the content of a picture, or null. */
+    fun pick(result: MethodChannel.Result) {
+        val pick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES)
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        choose(pick.setType("image/*"), result) { chosen ->
+            if (chosen == null) return@choose result.success(null)
+            work(result, "unreadable") { read(chosen) }
+        }
+    }
+
+    /** Writes [data] where the person chooses, and answers whether it was done. */
+    fun save(name: String, type: String, data: ByteArray, result: MethodChannel.Result) {
+        val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(type)
+            .putExtra(Intent.EXTRA_TITLE, name)
+        choose(create, result) { chosen ->
+            if (chosen == null) return@choose result.success(false)
+            work(result, "unwritable") {
+                val output = app.contentResolver.openOutputStream(chosen, "wt")
+                (output ?: throw IOException()).use { it.write(data) }
+                true
+            }
+        }
+    }
+
+    private fun choose(intent: Intent, result: MethodChannel.Result, done: (Uri?) -> Unit) {
+        val activity = app.activity ?: return result.success(null)
+        activity.choose(intent, done)
+    }
+
+    /** Runs [job] away from the screen, which would freeze, and answers with what it gives. */
+    private fun work(result: MethodChannel.Result, failure: String, job: () -> Any) {
+        worker.execute {
+            val (value, problem) = try {
+                job() to null
+            } catch (_: TooLarge) {
+                null to "too-large"
+            } catch (_: IOException) {
+                null to failure
+            } catch (_: SecurityException) {
+                // The app that showed the list gave no access to the choice.
+                null to failure
+            }
+            main.post {
+                if (problem == null) result.success(value) else result.error(problem, null, null)
+            }
+        }
+    }
+
+    private fun read(chosen: Uri): ByteArray {
+        val input = app.contentResolver.openInputStream(chosen) ?: throw IOException()
+        return input.use {
+            val data = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val length = it.read(buffer)
+                if (length < 0) break
+                if (data.size() + length > LARGEST) throw TooLarge()
+                data.write(buffer, 0, length)
+            }
+            data.toByteArray()
+        }
+    }
+
+    private class TooLarge : Exception()
+
+    private companion object {
+        /** Larger ones cannot be sent. A photo is made smaller first. */
+        const val LARGEST = 40 * 1024 * 1024
+    }
+}

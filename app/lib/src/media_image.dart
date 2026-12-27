@@ -1,0 +1,183 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+// Flutter's own `Animation` is another thing.
+import 'package:flutter/widgets.dart' hide Animation;
+
+import 'rust/api.dart';
+
+/// A picture read by Rust, never by the system's decoders: it may come from anyone.
+///
+/// Flutter keeps the latest ones in memory and stops those that move while they are not on
+/// the screen, as it does with any other.
+@immutable
+class MediaImage extends ImageProvider<MediaImage> {
+  const MediaImage._(this._key, this._still, this._moving);
+
+  /// The file of a message, once it is here.
+  MediaImage.file(Tacita tacita, int message, {required int side})
+    : this._(
+        (tacita, 'file', message, side),
+        (() => tacita.picture(message: message, side: side)),
+        (() => tacita.animation(message: message, side: side)),
+      );
+
+  /// What to show until then.
+  MediaImage.preview(Tacita tacita, ChatFile file)
+    : this._(
+        (tacita, 'preview', file.message, _previewSide),
+        (() => tacita.preview(data: file.preview, side: _previewSide)),
+        null,
+      );
+
+  MediaImage.sticker(Tacita tacita, int id, {required int side})
+    : this._(
+        (tacita, 'sticker', id, side),
+        (() async => tacita.preview(
+          data: await tacita.sticker(id: id),
+          side: side,
+        )),
+        (() async => tacita.previewAnimation(
+          data: await tacita.sticker(id: id),
+          side: side,
+        )),
+      );
+
+  /// What is about to be sent.
+  MediaImage.draft(Tacita tacita, Draft draft, {required int side})
+    : this._(
+        (tacita, 'draft', identityHashCode(draft), side),
+        (() => tacita.preview(data: draft.data, side: side)),
+        (() => tacita.previewAnimation(data: draft.data, side: side)),
+      );
+
+  static const _previewSide = 160;
+
+  /// Two with the same key are the same picture.
+  final Object _key;
+  final Future<Picture> Function() _still;
+  final Future<Animation?> Function()? _moving;
+
+  @override
+  Future<MediaImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(MediaImage key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _open(), scale: 1);
+
+  Future<ui.Codec> _open() async {
+    final animation = await _moving?.call();
+    return animation == null ? _Still(await _still()) : _Moving(animation);
+  }
+
+  @override
+  bool operator ==(Object other) => other is MediaImage && other._key == _key;
+
+  @override
+  int get hashCode => _key.hashCode;
+}
+
+class _Still implements ui.Codec {
+  _Still(this._picture);
+
+  final Picture _picture;
+
+  @override
+  int get frameCount => 1;
+
+  @override
+  int get repetitionCount => 0;
+
+  @override
+  Future<ui.FrameInfo> getNextFrame() => _draw(_picture, Duration.zero);
+
+  @override
+  void dispose() {}
+}
+
+class _Moving implements ui.Codec {
+  _Moving(this._animation);
+
+  final Animation _animation;
+
+  /// Not known before reading them all: what matters is that they are more than one.
+  @override
+  int get frameCount => 2;
+
+  /// Without end.
+  @override
+  int get repetitionCount => -1;
+
+  @override
+  Future<ui.FrameInfo> getNextFrame() async {
+    final frame = await _animation.advance();
+    return _draw(frame.picture, Duration(milliseconds: frame.duration));
+  }
+
+  @override
+  void dispose() => _animation.dispose();
+}
+
+class _Frame implements ui.FrameInfo {
+  _Frame(this.image, this.duration);
+
+  @override
+  final ui.Image image;
+
+  @override
+  final Duration duration;
+}
+
+Future<ui.FrameInfo> _draw(Picture picture, Duration duration) {
+  final done = Completer<ui.FrameInfo>();
+  ui.decodeImageFromPixels(
+    picture.pixels,
+    picture.width,
+    picture.height,
+    ui.PixelFormat.rgba8888,
+    (image) => done.complete(_Frame(image, duration)),
+  );
+  return done.future;
+}
+
+/// Makes a picture that this person has chosen ready to be sent. If Rust does not know
+/// its format, as with the photos of some phones, asks the system.
+Future<Draft> prepare(
+  Tacita tacita,
+  Uint8List data, {
+  bool sticker = false,
+}) async {
+  try {
+    return await tacita.prepare(data: data, sticker: sticker);
+  } on Problem catch (problem) {
+    if (problem != Problem.badPicture) rethrow;
+    final (width, height, pixels) = await _decode(data) ?? (throw problem);
+    return tacita.preparePixels(width: width, height: height, pixels: pixels);
+  }
+}
+
+Future<(int, int, Uint8List)?> _decode(Uint8List data) async {
+  const side = 2048;
+  try {
+    final codec = await ui.instantiateImageCodecWithSize(
+      await ui.ImmutableBuffer.fromUint8List(data),
+      getTargetSize: (width, height) => width > height
+          ? ui.TargetImageSize(width: width < side ? width : side)
+          : ui.TargetImageSize(height: height < side ? height : side),
+    );
+    final image = (await codec.getNextFrame()).image;
+    codec.dispose();
+    final pixels = await image.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    );
+    final size = (image.width, image.height);
+    image.dispose();
+    if (pixels == null) return null;
+    return (size.$1, size.$2, pixels.buffer.asUint8List());
+  } catch (_) {
+    // Whatever the engine complains about, this is not a picture for us.
+    return null;
+  }
+}

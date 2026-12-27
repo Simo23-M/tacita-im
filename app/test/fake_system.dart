@@ -14,6 +14,14 @@ class FakeSystem {
   /// The contact that will be chosen.
   String? contact;
 
+  /// The picture that will be chosen, or the problem met.
+  Uint8List? picture;
+  String? failure;
+
+  /// Whether the person chooses where to put a file, or changes their mind.
+  bool saves = true;
+  final saved = <String, Uint8List>{};
+
   /// Unread messages in the notification of each chat.
   final shown = <String, int>{};
 
@@ -49,6 +57,15 @@ class FakeSystem {
     switch (call.method) {
       case 'pickContact':
         return contact;
+      case 'pickPicture':
+        if (failure case final code?) throw PlatformException(code: code);
+        return picture;
+      case 'saveFile':
+        if (saves) {
+          saved[call.arguments['name'] as String] =
+              call.arguments['data'] as Uint8List;
+        }
+        return saves;
       case 'takeOpened':
         final chat = opened;
         opened = null;

@@ -124,6 +124,127 @@ class FakeTacita implements Tacita {
     messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
   }
 
+  /// What was sent, with its caption.
+  final sentFiles = <(Draft, String)>[];
+
+  /// The files asked for, by message.
+  final fetched = <int>[];
+  final stickerList = <Sticker>[];
+
+  Picture get _picture => Picture(
+    width: 2,
+    height: 1,
+    pixels: Uint8List.fromList([255, 0, 0, 255, 0, 0, 255, 255]),
+  );
+
+  /// Nothing cannot be read, and what begins with `m` moves.
+  @override
+  Future<Draft> prepare({
+    required List<int> data,
+    required bool sticker,
+  }) async {
+    _answer(null);
+    if (data.isEmpty) throw Problem.badPicture;
+    final moves = data.first == 'm'.codeUnitAt(0);
+    return Draft(
+      kind: sticker
+          ? FileKind.sticker
+          : moves
+          ? FileKind.animation
+          : FileKind.photo,
+      format: moves ? FileFormat.gif : FileFormat.jpeg,
+      width: 200,
+      height: 100,
+      duration: 0,
+      preview: Uint8List(1),
+      data: Uint8List.fromList(data),
+    );
+  }
+
+  @override
+  Future<Draft> preparePixels({
+    required int width,
+    required int height,
+    required List<int> pixels,
+  }) => prepare(data: pixels, sticker: false);
+
+  @override
+  Future<void> sendFile({
+    required String chat,
+    required Draft draft,
+    required String caption,
+  }) async {
+    _answer(null);
+    sentFiles.add((draft, caption));
+    final message = fileMessage(
+      draft.kind,
+      state: FileState.sending,
+      caption: caption,
+      outgoing: true,
+    );
+    messageLists[chat]!.insert(0, message);
+  }
+
+  @override
+  Future<void> fetchFile({required int message}) async {
+    _answer(null);
+    fetched.add(message);
+  }
+
+  @override
+  Future<Uint8List> file({required int message}) async =>
+      _answer(Uint8List.fromList([message]));
+
+  @override
+  Future<Picture> picture({required int message, required int side}) async =>
+      _picture;
+
+  @override
+  Future<Animation?> animation({
+    required int message,
+    required int side,
+  }) async => null;
+
+  @override
+  Future<Picture> preview({required List<int> data, required int side}) async =>
+      _picture;
+
+  @override
+  Future<Animation?> previewAnimation({
+    required List<int> data,
+    required int side,
+  }) async => data.first == 'm'.codeUnitAt(0) ? FakeAnimation(_picture) : null;
+
+  @override
+  Future<List<Sticker>> stickers() async => _answer([...stickerList]);
+
+  @override
+  Future<Uint8List> sticker({required int id}) async =>
+      Uint8List.fromList([id]);
+
+  @override
+  Future<void> addSticker({required Draft draft}) async {
+    _answer(null);
+    final id = stickerList.length + 1;
+    stickerList.insert(0, Sticker(id: id, width: 512, height: 512));
+  }
+
+  @override
+  Future<void> addReceivedSticker({required int message}) async =>
+      addSticker(draft: await prepare(data: [message], sticker: true));
+
+  @override
+  Future<void> sendSticker({required String chat, required int id}) async =>
+      sendFile(
+        chat: chat,
+        draft: await prepare(data: [id], sticker: true),
+        caption: '',
+      );
+
+  @override
+  Future<void> forgetSticker({required int id}) async =>
+      stickerList.removeWhere((sticker) => sticker.id == id);
+
   @override
   Future<String?> lastRelay() async => goodRelay;
 
@@ -346,6 +467,49 @@ extension Texts on String {
     time: time,
   );
 }
+
+class FakeAnimation implements Animation {
+  FakeAnimation(this._picture);
+
+  final Picture _picture;
+
+  @override
+  Future<Frame> advance() async => Frame(picture: _picture, duration: 100);
+
+  @override
+  void dispose() {}
+
+  @override
+  bool get isDisposed => false;
+}
+
+ChatMessage fileMessage(
+  FileKind kind, {
+  FileState state = FileState.here,
+  String caption = '',
+  bool outgoing = false,
+  int message = 7,
+  int size = 3 * 1024 * 1024,
+  int width = 200,
+  int height = 100,
+}) => ChatMessage(
+  text: caption,
+  file: ChatFile(
+    message: message,
+    kind: kind,
+    format: FileFormat.jpeg,
+    state: state,
+    progress: 0.5,
+    width: width,
+    height: height,
+    duration: 0,
+    size: size,
+    preview: Uint8List(1),
+  ),
+  outgoing: outgoing,
+  waiting: state == FileState.sending,
+  time: 1767000000,
+);
 
 GroupInfo groupOf({
   List<GroupMember>? members,
