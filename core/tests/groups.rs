@@ -3,11 +3,13 @@
 use std::collections::{HashMap, VecDeque};
 
 use tacita_core::address::{QueueAddress, QueueId, RelayAddress};
+use tacita_core::client::files::{Direction, Outcome, Work};
 use tacita_core::client::groups::{Group, GroupChange, Person, SlotTask};
 use tacita_core::client::{Client, Event};
 use tacita_core::content::{Content, Note};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::device::{ConversationId, Identity};
+use tacita_core::media::{About, Format, Kind};
 use tacita_core::store::Store;
 use tacita_core::{Error, Result};
 
@@ -386,6 +388,10 @@ fn who_is_removed_reads_nothing_more() {
         world.clients[1].send(&group, "still here"),
         Err(Error::Closed)
     );
+    assert_eq!(
+        world.clients[1].send_file(&group, photo(), b"still here"),
+        Err(Error::Closed)
+    );
     assert_eq!(world.members(2, &group), ["Anna*", "Carla"]);
     // Their name remains next to their messages.
     let people = world.group(2, &group).people;
@@ -480,6 +486,58 @@ fn contacts_are_recognised() {
     let (queue, chat) = (world.queue(0, &group), world.chat(0, 1));
     let again = world.clients[0].invite_to_group(queue, &chat);
     assert_eq!(again, Err(Error::AlreadyMember));
+}
+
+fn photo() -> About {
+    About {
+        kind: Kind::Photo,
+        format: Format::Jpeg,
+        width: 640,
+        height: 480,
+        duration: 0,
+        preview: Vec::new(),
+        caption: "Ciao".into(),
+    }
+}
+
+#[test]
+fn a_photo_reaches_everyone_and_nobody_can_erase_it() {
+    let (mut world, group) = group_of(3);
+    world.clients[1]
+        .send_file(&group, photo(), b"photo")
+        .unwrap();
+    let sending = world.clients[1].next_transfer(Direction::Up, &[]).unwrap();
+    let sending = sending.unwrap();
+    let Work::Send(part, _) = &sending.work else {
+        panic!("nothing to send");
+    };
+    world.clients[1]
+        .transferred(&sending, Outcome::Done)
+        .unwrap();
+    world.run();
+    let writer = world.me(1);
+    for reader in [0, 2] {
+        let client = &mut world.clients[reader];
+        let message = client.history(&group, 1).unwrap().pop().unwrap();
+        assert!(message.sender.as_ref() == Some(&writer));
+        let Content::Media(media) = message.content else {
+            panic!("not a photo");
+        };
+        assert_eq!(media.about.caption, "Ciao");
+        let fetching = client.next_transfer(Direction::Down, &[]).unwrap().unwrap();
+        assert!(fetching.part == sending.part && fetching.work == Work::Fetch);
+        client
+            .transferred(&fetching, Outcome::Fetched(part.clone()))
+            .unwrap();
+        assert_eq!(client.file(message.number), Ok(b"photo".to_vec()));
+        // Another member may still need it.
+        assert!(
+            client
+                .next_transfer(Direction::Down, &[])
+                .unwrap()
+                .is_none()
+        );
+    }
 }
 
 #[test]

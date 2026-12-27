@@ -73,7 +73,7 @@ These limits must be stated plainly to users.
 
 | Who | What they can observe |
 |---|---|
-| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes |
+| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
@@ -113,13 +113,15 @@ protocol. We accept it and will not claim otherwise.
    device shows by itself may name the sender, never the content.
 5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
    only, for at most a day ([ADR 0017](adr/0017-relay-limits.md)).
-6. All parsing of remote input happens in memory-safe code and is fuzzed.
-7. No analytics or crash reporting without opt-in.
-8. No feature may expose a device's IP address to a contact. Calls go through a
+6. All parsing of remote input, pictures included, happens in memory-safe code and is
+   fuzzed.
+7. Files leave without what the phone hides in them: place, date, device
+   ([ADR 0024](adr/0024-files.md)).
+8. No analytics or crash reporting without opt-in.
+9. No feature may expose a device's IP address to a contact. Calls go through a
    server, and link previews are never fetched automatically by the recipient.
 
 ## Open questions
 
 - How to admit senders to a queue without identifying them (anonymous tokens?).
-- How long undelivered messages and attachments are kept.
 - Whether to offer sealed backups on the server or only local ones.

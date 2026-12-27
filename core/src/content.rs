@@ -7,6 +7,7 @@
 use crate::device::{ConversationId, Identity};
 use crate::domain::Domain;
 use crate::mailbox::Destination;
+use crate::media::Media;
 use crate::{Error, Result};
 
 const TEXT: u8 = 0;
@@ -16,6 +17,7 @@ const NAME: u8 = 3;
 const GROUP_INVITE: u8 = 4;
 const GROUP_JOIN: u8 = 5;
 const COMPANY: u8 = 6;
+const MEDIA: u8 = 7;
 /// Kept in the history of this device. Refused if it arrives from outside.
 const NOTE: u8 = 128;
 
@@ -39,6 +41,8 @@ pub enum Content {
     /// The sender speaks for this domain, with a proof for [`crate::domain`]. From then on
     /// the chat has the limits of ADR 0023.
     Company(Domain, Vec<u8>),
+    /// A photo, a recording or another file. The file itself travels separately.
+    Media(Media),
     /// Something that happened in a group. Never sent: each device writes its own.
     Note(Note),
 }
@@ -69,6 +73,7 @@ impl Content {
             Self::Company(domain, proof) => {
                 (COMPANY, prefixed(domain.to_string().as_bytes(), proof))
             }
+            Self::Media(media) => (MEDIA, media.encode()),
             Self::Note(note) => (NOTE, note.encode()),
         };
         [&[kind], data.as_slice()].concat()
@@ -95,6 +100,7 @@ impl Content {
                 let (domain, proof) = read_prefixed(data)?;
                 Ok(Self::Company(read_text(domain)?.parse()?, proof.to_vec()))
             }
+            MEDIA => Media::decode(data).map(Self::Media),
             NOTE => Ok(Self::Note(Note::decode(data)?)),
             _ => Err(Error::Unsupported),
         }
@@ -208,6 +214,8 @@ mod tests {
             "shop.example".parse().unwrap(),
             vec![0, 255],
         ));
+        let (media, _) = Media::new(crate::media::photo(), 5, false).unwrap();
+        check(Content::Media(media));
         let who = Identity::from_bytes(&[3; 32]);
         for note in [
             Note::Created,
@@ -250,6 +258,7 @@ mod tests {
         assert_eq!(error(&[GROUP_JOIN, 5, 1, 2]), Some(Error::Malformed));
         assert_eq!(error(&[COMPANY, 9, b'a']), Some(Error::Malformed));
         assert_eq!(error(&[COMPANY, 1, b'a']), Some(Error::InvalidDomain));
+        assert_eq!(error(&[MEDIA, 0]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE, 99]), Some(Error::Unsupported));
     }

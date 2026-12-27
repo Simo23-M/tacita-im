@@ -57,6 +57,10 @@ pub enum Error {
     #[error("the message is too long")]
     TooLong,
 
+    /// There is none, or it has not arrived.
+    #[error("the file is not on this device")]
+    NoFile,
+
     #[error("the domain is not valid")]
     InvalidDomain,
 

@@ -27,8 +27,9 @@ never sees keys and never parses network input.
 envelope once the recipient confirms it, or when it expires. Has no accounts and
 does not link MLS.
 
-**Attachment store.** Holds blobs encrypted on the device with a random key; the
-key travels inside the MLS message. Blobs expire.
+**Attachment store.** Part of the relay, with its own database. Holds files in parts
+encrypted on the device; the key travels inside the MLS message. Parts are erased once
+collected, or expire ([ADR 0024](adr/0024-files.md)).
 
 **Directory.** A separate service with a separate database, used only by people
 who choose a username or phone number.
@@ -116,6 +117,9 @@ or to the rules wait until the relay is reachable.
 
 ```text
 core/      Rust: protocol, storage, sync
+media/     Rust: prepares and reads pictures
+net/       Rust: connections to relays
+qr/        Rust: draws and reads QR codes
 server/    Rust: delivery, attachments, directory
 cli/       Rust: command-line client for development
 app/       Flutter: Android and Linux

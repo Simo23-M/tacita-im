@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension as _, Row, params};
 
-use super::{Author, Client, Event, company, destination, enqueue, ensure_same_relay, now, record};
+use super::{
+    Author, Client, Event, company, destination, enqueue, ensure_same_relay, keep, now, record,
+};
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, Note, clean_name};
 use crate::delivery::{EnvelopeId, Outbox};
@@ -395,6 +397,11 @@ impl Membership {
         others.iter().map(|to| outbox.push(to, &message)).collect()
     }
 
+    /// Fails if this device can no longer write here.
+    pub fn check_active(&self, db: &Transaction, device: &Device) -> Result<()> {
+        self.active_roster(db, device).map(drop)
+    }
+
     /// Changes this member's keys if they are old.
     pub fn renew_if_due(&self, db: &Transaction, device: &Device) -> Result<()> {
         let sql = "SELECT renewed FROM groups WHERE id = ?1";
@@ -541,8 +548,8 @@ impl Membership {
             Err(error) => return Ok(Some(Event::Refused(error))),
         };
         Ok(Some(match content {
-            Content::Text(_) => {
-                record(db, &self.id, Author::Member(&author), &content)?;
+            Content::Text(_) | Content::Media(_) => {
+                keep(db, &self.id, Author::Member(&author), &content)?;
                 Event::Message(self.id.clone(), content)
             }
             Content::Closed => {

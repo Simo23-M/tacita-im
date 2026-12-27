@@ -10,6 +10,7 @@
 //! | [`delivery`] | Resending and recognising repeats |
 //! | [`device`] | Encrypted conversations (the only module that uses MLS) |
 //! | [`content`] | What a decrypted message means |
+//! | [`media`] | Files too large for a message, in encrypted parts |
 //! | [`invite`] | Starting a conversation from a link or QR code |
 
 pub mod address;
@@ -22,6 +23,7 @@ mod error;
 mod hex;
 pub mod invite;
 pub mod mailbox;
+pub mod media;
 mod random;
 pub mod store;
 

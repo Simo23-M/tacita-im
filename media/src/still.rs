@@ -1,0 +1,234 @@
+//! Pictures that do not move, and the first moment of those that do.
+
+use std::io::Cursor;
+
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::webp::WebPEncoder;
+use image::imageops::FilterType;
+use image::metadata::Orientation;
+use image::{
+    DynamicImage, ImageDecoder as _, ImageEncoder as _, ImageFormat, ImageReader, Limits, Rgb,
+    RgbImage, RgbaImage,
+};
+use zune_core::bytestream::ZCursor;
+use zune_core::colorspace::ColorSpace;
+use zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
+
+use crate::{
+    Error, Format, MAX_OWN, MAX_PREVIEW, MAX_THEIRS, PHOTO_SIDE, PREVIEW_SIDE, Picture, Prepared,
+    Result, STICKER_SIDE, animation, fit, webp,
+};
+
+/// Makes a picture chosen by this device's owner ready to be sent. One that moves stays
+/// as it is, without what is hidden in it. Any other becomes a JPEG that is not too large.
+pub fn prepare(data: &[u8]) -> Result<Prepared> {
+    if let Some(prepared) = prepare_animation(data)? {
+        return Ok(prepared);
+    }
+    photo(&read(data, MAX_OWN)?)
+}
+
+/// The same from pixels, for the formats that only the system can read. Red, green, blue
+/// and alpha for each pixel, not multiplied.
+pub fn prepare_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepared> {
+    let image = RgbaImage::from_raw(width, height, pixels).ok_or(Error::Unreadable)?;
+    photo(&DynamicImage::from(image))
+}
+
+/// Makes a sticker, which can be transparent and can move.
+pub fn sticker(data: &[u8]) -> Result<Prepared> {
+    if let Some(prepared) = prepare_animation(data)? {
+        return Ok(prepared);
+    }
+    let image = shrink(read(data, MAX_OWN)?, STICKER_SIDE).into_rgba8();
+    let mut data = Vec::new();
+    let (width, height) = image.dimensions();
+    let kind = image::ExtendedColorType::Rgba8;
+    WebPEncoder::new_lossless(&mut data)
+        .write_image(&image, width, height, kind)
+        .map_err(|_| Error::Unreadable)?;
+    Ok(Prepared {
+        format: Format::Webp,
+        animated: false,
+        width,
+        height,
+        data,
+        preview: preview(&DynamicImage::from(image))?,
+    })
+}
+
+/// Reads a picture, at most `side` pixels long. Of one that moves, the first moment.
+pub fn view(data: &[u8], side: u32) -> Result<Picture> {
+    let image = shrink(read(data, MAX_THEIRS)?, side);
+    Ok(to_picture(image.into_rgba8()))
+}
+
+fn prepare_animation(data: &[u8]) -> Result<Option<Prepared>> {
+    let (format, clean) = match format(data)? {
+        Format::Gif => (Format::Gif, animation::clean_gif(data)?),
+        Format::Webp => (Format::Webp, webp::clean(data)?),
+        Format::Jpeg | Format::Png => (Format::Jpeg, None),
+    };
+    let Some(data) = clean else {
+        return Ok(None);
+    };
+    // The same limits as whoever receives it.
+    let first = read(&data, MAX_THEIRS)?;
+    animation::check((first.width(), first.height()))?;
+    Ok(Some(Prepared {
+        format,
+        animated: true,
+        width: first.width(),
+        height: first.height(),
+        preview: preview(&first)?,
+        data,
+    }))
+}
+
+fn photo(image: &DynamicImage) -> Result<Prepared> {
+    let image = on_white(shrink(image.clone(), PHOTO_SIDE));
+    Ok(Prepared {
+        format: Format::Jpeg,
+        animated: false,
+        width: image.width(),
+        height: image.height(),
+        data: jpeg(&image, 82)?,
+        preview: preview(&DynamicImage::from(image))?,
+    })
+}
+
+fn preview(image: &DynamicImage) -> Result<Vec<u8>> {
+    let (width, height) = fit(image.width(), image.height(), PREVIEW_SIDE);
+    let small = on_white(image.thumbnail_exact(width, height));
+    // Almost always the first is enough.
+    for quality in [50, 25, 10] {
+        let data = jpeg(&small, quality)?;
+        if data.len() <= MAX_PREVIEW {
+            return Ok(data);
+        }
+    }
+    Ok(Vec::new())
+}
+
+fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    JpegEncoder::new_with_quality(&mut data, quality)
+        .encode_image(image)
+        .map_err(|_| Error::Unreadable)?;
+    Ok(data)
+}
+
+/// JPEG has no transparency.
+fn on_white(image: DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.into_rgb8();
+    }
+    let image = image.into_rgba8();
+    RgbImage::from_fn(image.width(), image.height(), |x, y| {
+        let [red, green, blue, alpha] = image.get_pixel(x, y).0;
+        Rgb([red, green, blue].map(|colour| over(colour, alpha) + (255 - alpha)))
+    })
+}
+
+/// A colour as strong as its alpha.
+fn over(colour: u8, alpha: u8) -> u8 {
+    let product = u16::from(colour) * u16::from(alpha);
+    // At most 255, because both are.
+    ((product + 127) / 255) as u8
+}
+
+fn shrink(image: DynamicImage, side: u32) -> DynamicImage {
+    let (width, height) = fit(image.width(), image.height(), side);
+    if (width, height) == (image.width(), image.height()) {
+        return image;
+    }
+    // Averages a photo far larger than needed, then draws it well.
+    let near = (width * 2, height * 2);
+    let image = if image.width() > near.0 && image.height() > near.1 {
+        image.thumbnail_exact(near.0, near.1)
+    } else {
+        image
+    };
+    image.resize_exact(width, height, FilterType::CatmullRom)
+}
+
+pub(crate) fn to_picture(mut image: RgbaImage) -> Picture {
+    for pixel in image.pixels_mut() {
+        let [red, green, blue, alpha] = pixel.0;
+        if alpha < 255 {
+            let [red, green, blue] = [red, green, blue].map(|colour| over(colour, alpha));
+            pixel.0 = [red, green, blue, alpha];
+        }
+    }
+    Picture {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.into_raw(),
+    }
+}
+
+/// Whatever the name of the file or the sender say.
+pub(crate) fn format(data: &[u8]) -> Result<Format> {
+    match image::guess_format(data) {
+        Ok(ImageFormat::Jpeg) => Ok(Format::Jpeg),
+        Ok(ImageFormat::Png) => Ok(Format::Png),
+        Ok(ImageFormat::Gif) => Ok(Format::Gif),
+        Ok(ImageFormat::WebP) => Ok(Format::Webp),
+        _ => Err(Error::Unreadable),
+    }
+}
+
+/// Reads a picture the right way up, unless it has more than `max` pixels.
+fn read(data: &[u8], max: u64) -> Result<DynamicImage> {
+    if format(data)? == Format::Jpeg {
+        return read_jpeg(data, max);
+    }
+    let reader = ImageReader::new(Cursor::new(data)).with_guessed_format();
+    let mut reader = reader.map_err(|_| Error::Unreadable)?;
+    let mut limits = Limits::default();
+    // A picture, and as much again to work on it.
+    limits.max_alloc = Some(max * 4 * 2);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|_| Error::Unreadable)?;
+    let (width, height) = decoder.dimensions();
+    check(width, height, max)?;
+    let turned = decoder.orientation().map_err(|_| Error::Unreadable)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|_| Error::Unreadable)?;
+    image.apply_orientation(turned);
+    Ok(image)
+}
+
+/// Its decoder is the only one with unsafe code, for speed. Asking for it directly allows
+/// turning that code off.
+fn read_jpeg(data: &[u8], max: u64) -> Result<DynamicImage> {
+    let side = usize::from(u16::MAX);
+    let options = DecoderOptions::default()
+        .set_use_unsafe(false)
+        .set_strict_mode(false)
+        .set_max_width(side)
+        .set_max_height(side)
+        .jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().map_err(|_| Error::Unreadable)?;
+    let (width, height) = decoder.dimensions().ok_or(Error::Unreadable)?;
+    let length = |side: usize| u32::try_from(side).map_err(|_| Error::Unreadable);
+    let (width, height) = (length(width)?, length(height)?);
+    check(width, height, max)?;
+    let turned = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif));
+    let pixels = decoder.decode().map_err(|_| Error::Unreadable)?;
+    let image = RgbImage::from_raw(width, height, pixels).ok_or(Error::Unreadable)?;
+    let mut image = DynamicImage::from(image);
+    image.apply_orientation(turned.unwrap_or(Orientation::NoTransforms));
+    Ok(image)
+}
+
+fn check(width: u32, height: u32, max: u64) -> Result<()> {
+    match u64::from(width) * u64::from(height) {
+        0 => Err(Error::Unreadable),
+        pixels if pixels > max => Err(Error::TooLarge),
+        _ => Ok(()),
+    }
+}

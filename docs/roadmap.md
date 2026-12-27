@@ -20,6 +20,7 @@ There are no dates. A phase ends when its exit criterion is met.
   [command-line client](../cli/README.md) and an [app](../app/README.md) for
   Android and [Linux](adr/0019-linux-app.md) work together in tests. Missing: trying them
   on two real devices.
+- **Phase 3, in advance:** [groups](adr/0022-groups.md) and [photos](adr/0024-files.md).
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 

@@ -197,6 +197,7 @@ fn count(db: &Transaction, conversation: &ConversationId) -> Result<(u32, u32)> 
 mod tests {
     use super::*;
     use crate::address::RelayAddress;
+    use crate::client::files::{Direction, Outcome};
     use crate::domain::{Answer, record_value};
     use crate::store::Store;
 
@@ -256,6 +257,13 @@ mod tests {
         );
         let refused = |event: &Event| matches!(event, Event::Refused(Error::MustWait));
         shop.send(&conversation, "Sale!").unwrap();
+        let events = deliver(&mut shop, &mut ann);
+        assert!(events.len() == 1 && refused(&events[0]));
+        // A picture is a message like the others.
+        let photo = crate::media::photo();
+        shop.send_file(&conversation, photo, b"Sale!").unwrap();
+        let sending = shop.next_transfer(Direction::Up, &[]).unwrap().unwrap();
+        shop.transferred(&sending, Outcome::Done).unwrap();
         let events = deliver(&mut shop, &mut ann);
         assert!(events.len() == 1 && refused(&events[0]));
         assert!(ann.history(&conversation, 9).unwrap().is_empty());

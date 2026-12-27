@@ -27,6 +27,10 @@ keep it alive. A client that finds its queue missing creates it again.
 **Limits.** 1024 envelopes for each queue and 4 GiB for the whole database. Beyond
 them the relay refuses, and the sender keeps the message and tries again.
 
+**Files are elsewhere,** in a database with its own space and the same rules
+([ADR 0024](0024-files.md)). For each part: id, a SHA-256 of the key that erases it, day,
+sealed payload.
+
 ## Alternatives
 
 - **Encrypting the relay's database:** the key would sit on the same machine.

@@ -1,0 +1,19 @@
+[package]
+name = "tacita-media"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+gif = "0.14"
+# Its decoders are written in Rust: they read what strangers send.
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+thiserror = "2"
+# The same that `image` uses for JPEG, with more options.
+zune-core = "0.5.6"
+zune-jpeg = "0.5.19"
+
+[lints.rust]
+unsafe_code = "forbid"

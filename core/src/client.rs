@@ -3,10 +3,13 @@
 //! Each action is one database transaction. This is where the rule "save together
 //! what belongs together" is applied, so apps should use [`Client`] and not the
 //! modules below it. The actions about groups are in [`groups`], those about companies
-//! in [`company`], and those about knowing and blocking people in `trust.rs`.
+//! in [`company`], those about photos and recordings in [`files`] and [`stickers`], and
+//! those about knowing and blocking people in `trust.rs`.
 
 pub mod company;
+pub mod files;
 pub mod groups;
+pub mod stickers;
 mod trust;
 
 use std::time::{Duration, SystemTime};
@@ -24,6 +27,7 @@ use crate::store::{Store, Transaction};
 use crate::{Error, Result};
 
 use company::Company;
+use files::FileState;
 use groups::Membership;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
@@ -43,6 +47,8 @@ pub enum Event {
     Named(ConversationId),
     /// The other side has proved which domain it speaks for.
     Company(ConversationId),
+    /// The file of a message has made progress.
+    File(ConversationId),
     /// The members or the rules of a group have changed.
     Group(ConversationId),
     /// The envelope was invalid, or from a newer version of Tacita.
@@ -52,6 +58,8 @@ pub enum Event {
 /// A message in the history.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message {
+    /// Identifies it on this device.
+    pub number: i64,
     /// Written on this device, not received.
     pub outgoing: bool,
     /// In a group, which member it is from. `None` if it is from this device, or in a
@@ -62,6 +70,8 @@ pub struct Message {
     /// By this device's clock.
     pub time: SystemTime,
     pub content: Content,
+    /// Set if `content` has a file.
+    pub file: Option<FileState>,
 }
 
 /// One entry in the list of chats. It starts as an invite that nobody has used, or as a
@@ -389,23 +399,11 @@ impl Client {
         }
         let content = Content::Text(text.to_owned());
         self.store.transaction(|db| {
-            let group = Membership::find(db, conversation)?;
-            let envelopes = match &group {
-                Some(group) => group.broadcast(db, &Device::open(db)?, &content)?,
-                None => {
-                    if company::left_to_us(db, conversation)? == Some(0) {
-                        return Err(Error::MustWait);
-                    }
-                    company::prove(db, conversation)?;
-                    vec![enqueue(db, conversation, &content)?]
-                }
-            };
-            let message = record(db, conversation, Author::Me, &content)?;
-            let sql = "UPDATE outbox SET message = ?2 WHERE id = ?1";
-            for envelope in envelopes {
-                db.sql.execute(sql, params![envelope.to_bytes(), message])?;
+            if company::left_to_us(db, conversation)? == Some(0) {
+                return Err(Error::MustWait);
             }
-            group.map_or(Ok(()), |group| group.renew_if_due(db, &Device::open(db)?))
+            let message = record(db, conversation, Author::Me, &content)?;
+            files::send(db, conversation, message, &content)
         })
     }
 
@@ -553,7 +551,9 @@ fn process(
             Event::Named(conversation)
         }
         // Also from modified apps: the others do not send these.
-        Content::Text(_) | Content::GroupInvite(..) if !company::may_write(db, &conversation)? => {
+        Content::Text(_) | Content::Media(_) | Content::GroupInvite(..)
+            if !company::may_write(db, &conversation)? =>
+        {
             Event::Refused(Error::MustWait)
         }
         Content::GroupInvite(..) | Content::GroupJoin(..)
@@ -573,8 +573,8 @@ fn process(
             groups::accepted(db, &device, &conversation, &group, key_package)?
         }
         Content::Note(_) => Event::Refused(Error::Rejected),
-        Content::Text(_) => {
-            record(db, &conversation, Author::Peer, &content)?;
+        Content::Text(_) | Content::Media(_) => {
+            keep(db, &conversation, Author::Peer, &content)?;
             Event::Message(conversation, content)
         }
     };
@@ -588,9 +588,11 @@ fn read_history(
 ) -> Result<Vec<Message>> {
     let sql = "SELECT outgoing, time, content,
                       NOT delivered
-                      AND EXISTS (SELECT 1 FROM outbox WHERE message = messages.number),
-                      sender
-               FROM messages WHERE conversation = ?1 ORDER BY number DESC LIMIT ?2";
+                      AND (EXISTS (SELECT 1 FROM outbox WHERE message = messages.number)
+                           OR coalesce(state = 0, 0)),
+                      sender, number, state, done, size
+               FROM messages LEFT JOIN files ON files.message = number
+               WHERE conversation = ?1 ORDER BY number DESC LIMIT ?2";
     let mut messages = db
         .sql
         .prepare(sql)?
@@ -601,16 +603,24 @@ fn read_history(
                 row.get::<_, Vec<u8>>(2)?,
                 row.get(3)?,
                 row.get::<_, Option<Vec<u8>>>(4)?,
+                row.get(5)?,
+                match row.get::<_, Option<u8>>(6)? {
+                    Some(state) => Some((state, row.get(7)?, row.get(8)?)),
+                    None => None,
+                },
             ))
         })?
         .map(|row| {
-            let (outgoing, seconds, content, waiting, sender) = row?;
+            let (outgoing, seconds, content, waiting, sender, number, file) = row?;
+            let file = file.map(|(state, done, size)| FileState::read(state, done, size));
             Ok(Message {
+                number,
                 outgoing,
                 sender: sender.map(|identity| Identity::from_bytes(&identity)),
                 waiting,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content: Content::decode(&content).map_err(|_| Error::Damaged)?,
+                file: file.transpose()?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -655,6 +665,7 @@ fn delete_conversation(
         }
     };
     device.delete_conversation(conversation)?;
+    files::forget(db, conversation)?;
     db.sql
         .execute("DELETE FROM messages WHERE conversation = ?1", [id])?;
     db.sql
@@ -730,6 +741,20 @@ fn record(
         ],
     )?;
     Ok(db.sql.last_insert_rowid())
+}
+
+/// Adds an incoming message to the history, and starts fetching its file.
+fn keep(
+    db: &Transaction,
+    conversation: &ConversationId,
+    author: Author,
+    content: &Content,
+) -> Result<()> {
+    let message = record(db, conversation, author, content)?;
+    match content {
+        Content::Media(media) => files::arrived(db, message, media),
+        _ => Ok(()),
+    }
 }
 
 /// Seconds since 1970.
@@ -830,6 +855,8 @@ mod tests {
             bob.sent(envelope.id).unwrap();
         }
         alice.send(&conversation, "eccomi").unwrap();
+        let photo = crate::media::photo();
+        alice.send_file(&conversation, photo, b"photo").unwrap();
         alice.delete_chat(queue).unwrap();
         let notice = alice.next_to_send(&[]).unwrap().unwrap();
         alice.sent(notice.id).unwrap();

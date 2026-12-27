@@ -1,0 +1,387 @@
+//! Files in messages: keeping them, sending them and fetching them. See ADR 0024.
+//!
+//! A file is sent before the message that tells of it, so that whoever reads the message
+//! finds the file. Files are kept in the database, encrypted like everything else.
+
+use rusqlite::{OptionalExtension as _, Row, params};
+
+use super::groups::Membership;
+use super::{Author, Client, Event, company, destination, enqueue, record};
+use crate::address::{QueueId, RelayAddress};
+use crate::content::Content;
+use crate::device::{ConversationId, Device};
+use crate::mailbox::Mailbox;
+use crate::media::{self, About, EraseKey, FileKey, Media, PART, PartId};
+use crate::store::Transaction;
+use crate::{Error, Result};
+
+/// Files up to this size are fetched without asking. In bytes.
+const FETCH_ALONE: u64 = 8 * 1024 * 1024;
+
+/// Where the file of a message is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileState {
+    /// This device is leaving it on the relay: how many parts, out of how many.
+    Sending(u32, u32),
+    /// It is large, so it waits for [`Client::fetch_file`].
+    Offered,
+    /// It is arriving: how many parts, out of how many.
+    Fetching(u32, u32),
+    Here,
+    /// The relay no longer has it, or what it has is not the file.
+    Gone,
+}
+
+const SENDING: u8 = 0;
+const OFFERED: u8 = 1;
+const FETCHING: u8 = 2;
+const HERE: u8 = 3;
+const GONE: u8 = 4;
+
+impl FileState {
+    pub(super) fn read(state: u8, done: u32, size: u64) -> Result<Self> {
+        Ok(match state {
+            SENDING => Self::Sending(done, media::parts(size)),
+            OFFERED => Self::Offered,
+            FETCHING => Self::Fetching(done, media::parts(size)),
+            HERE => Self::Here,
+            GONE => Self::Gone,
+            _ => return Err(Error::Damaged),
+        })
+    }
+}
+
+/// Something to do with a part of a file on the relay.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Transfer {
+    /// The number of the message, as in [`Message::number`](super::Message::number).
+    pub message: i64,
+    pub relay: RelayAddress,
+    pub part: PartId,
+    pub work: Work,
+    number: u32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Work {
+    /// Leave this there, with the key that allows erasing it.
+    Send(Vec<u8>, EraseKey),
+    Fetch,
+    /// It is no longer needed.
+    Erase(EraseKey),
+}
+
+/// Which files to look at: sending and fetching can go on at the same time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Direction {
+    Up,
+    Down,
+}
+
+/// How a [`Transfer`] went.
+pub enum Outcome {
+    /// Sent or erased. What was not there to erase counts too.
+    Done,
+    Fetched(Vec<u8>),
+    /// The relay does not have the part.
+    Missing,
+}
+
+/// A row of `files`.
+struct File {
+    message: i64,
+    size: u64,
+    key: FileKey,
+    erase: Option<EraseKey>,
+    state: u8,
+    done: u32,
+}
+
+const COLUMNS: &str = "files.message, size, key, erase, state, done";
+
+impl File {
+    fn read(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            message: row.get(0)?,
+            size: row.get(1)?,
+            key: FileKey(row.get(2)?),
+            erase: row.get::<_, Option<[u8; 16]>>(3)?.map(EraseKey),
+            state: row.get(4)?,
+            done: row.get(5)?,
+        })
+    }
+
+    fn load(db: &Transaction, message: i64) -> Result<Self> {
+        let sql = format!("SELECT {COLUMNS} FROM files WHERE message = ?1");
+        let file = db.sql.query_row(&sql, [message], Self::read).optional()?;
+        file.ok_or(Error::NoFile)
+    }
+
+    fn set(&self, db: &Transaction, state: u8, done: u32) -> Result<()> {
+        let sql = "UPDATE files SET state = ?2, done = ?3 WHERE message = ?1";
+        db.sql.execute(sql, params![self.message, state, done])?;
+        Ok(())
+    }
+}
+
+impl Client {
+    /// Saves a file in the history of a chat and starts sending it.
+    pub fn send_file(
+        &mut self,
+        conversation: &ConversationId,
+        about: About,
+        data: &[u8],
+    ) -> Result<()> {
+        self.store.transaction(|db| {
+            let group = Membership::find(db, conversation)?;
+            // Now, and not when the file is already on the relay.
+            match &group {
+                Some(group) => group.check_active(db, &Device::open(db)?)?,
+                None => {
+                    destination(db, conversation)?;
+                    if company::left_to_us(db, conversation)? == Some(0) {
+                        return Err(Error::MustWait);
+                    }
+                }
+            }
+            let (media, erase) = Media::new(about, data.len() as u64, group.is_some())?;
+            let (size, key) = (media.size(), media.key);
+            let message = record(db, conversation, Author::Me, &Content::Media(media))?;
+            let sql = "INSERT INTO files (message, size, key, erase, state)
+                       VALUES (?1, ?2, ?3, ?4, ?5)";
+            db.sql
+                .execute(sql, params![message, size, key.0, erase.0, SENDING])?;
+            for (number, part) in (0..).zip(data.chunks(PART)) {
+                add_part(db, message, number, part)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The next thing to do with the relay, or `None`. Passes over the messages in `skip`:
+    /// a file that has to wait must not hold up the others. Tell how it went with
+    /// [`Client::transferred`].
+    pub fn next_transfer(
+        &mut self,
+        direction: Direction,
+        skip: &[i64],
+    ) -> Result<Option<Transfer>> {
+        self.store.transaction(|db| {
+            let which = match direction {
+                // After the other side has closed the chat it is of no use.
+                Direction::Up => "state = 0 AND NOT closed ORDER BY files.message",
+                // What someone waits for comes before what only frees the relay.
+                Direction::Down => {
+                    "state = 2 OR (state = 3 AND erase IS NOT NULL) ORDER BY state, files.message"
+                }
+            };
+            let sql = format!(
+                "SELECT {COLUMNS}, mailbox FROM files JOIN messages ON number = files.message
+                 JOIN conversations ON conversation = conversations.id WHERE {which}"
+            );
+            let mut statement = db.sql.prepare(&sql)?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let file = File::read(row)?;
+                if !skip.contains(&file.message) {
+                    let queue = QueueId::from_bytes(row.get(6)?);
+                    let mailbox = Mailbox::load(db, queue)?.ok_or(Error::Damaged)?;
+                    return transfer(db, &file, mailbox.address().relay()).map(Some);
+                }
+            }
+            Ok(None)
+        })
+    }
+
+    /// Notes how a transfer went. Returns an event if something on the screen changed.
+    ///
+    /// Does nothing if the message has been deleted in the meantime.
+    pub fn transferred(&mut self, transfer: &Transfer, outcome: Outcome) -> Result<Option<Event>> {
+        self.store.transaction(|db| {
+            let file = match File::load(db, transfer.message) {
+                Err(Error::NoFile) => return Ok(None),
+                file => file?,
+            };
+            let conversation = conversation_of(db, file.message)?;
+            let doing = match transfer.work {
+                Work::Send(..) => SENDING,
+                Work::Fetch => FETCHING,
+                Work::Erase(_) => HERE,
+            };
+            if file.state != doing || file.done != transfer.number {
+                return Ok(None);
+            }
+            let done = file.done + 1;
+            let last = done == media::parts(file.size);
+            match (doing, outcome) {
+                (SENDING, Outcome::Done) if last => {
+                    // The parts on the relay are now for the others to erase.
+                    let sql = "UPDATE files SET erase = NULL WHERE message = ?1";
+                    db.sql.execute(sql, [file.message])?;
+                    file.set(db, HERE, done)?;
+                    announce(db, &conversation, file.message)?;
+                }
+                (FETCHING, Outcome::Fetched(sealed)) => {
+                    let len = media::part_len(file.size, file.done);
+                    match file.key.open(file.done, len, &sealed) {
+                        Ok(part) => {
+                            add_part(db, file.message, file.done, &part)?;
+                            // From here on `done` counts the parts erased.
+                            let (state, done) = if last { (HERE, 0) } else { (FETCHING, done) };
+                            file.set(db, state, done)?;
+                        }
+                        Err(Error::Rejected) => give_up(db, &file)?,
+                        Err(error) => return Err(error),
+                    }
+                }
+                (FETCHING, Outcome::Missing) => give_up(db, &file)?,
+                (HERE, _) => {
+                    file.set(db, HERE, done)?;
+                    if last {
+                        let sql = "UPDATE files SET erase = NULL WHERE message = ?1";
+                        db.sql.execute(sql, [file.message])?;
+                    }
+                    return Ok(None);
+                }
+                (SENDING, _) => file.set(db, SENDING, done)?,
+                _ => return Err(Error::Damaged),
+            }
+            Ok(Some(Event::File(conversation)))
+        })
+    }
+
+    /// Asks for a file that was not fetched alone, or tries again one that was not there.
+    pub fn fetch_file(&mut self, message: i64) -> Result<()> {
+        self.store.transaction(|db| {
+            let file = File::load(db, message)?;
+            match file.state {
+                OFFERED | GONE => file.set(db, FETCHING, 0),
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// The file of a message. Fails with [`Error::NoFile`] if it is not here.
+    pub fn file(&mut self, message: i64) -> Result<Vec<u8>> {
+        self.store.transaction(|db| {
+            let file = File::load(db, message)?;
+            if !matches!(file.state, HERE | SENDING) {
+                return Err(Error::NoFile);
+            }
+            let size = usize::try_from(file.size).map_err(|_| Error::Damaged)?;
+            let mut data = Vec::with_capacity(size);
+            let mut statement = db
+                .sql
+                .prepare("SELECT data FROM parts WHERE message = ?1 ORDER BY number")?;
+            let mut rows = statement.query([message])?;
+            while let Some(row) = rows.next()? {
+                data.extend_from_slice(row.get_ref(0)?.as_blob().map_err(|_| Error::Damaged)?);
+            }
+            if data.len() != size {
+                return Err(Error::Damaged);
+            }
+            Ok(data)
+        })
+    }
+}
+
+fn transfer(db: &Transaction, file: &File, relay: &RelayAddress) -> Result<Transfer> {
+    let number = file.done;
+    let (part, work) = match (file.state, file.erase) {
+        (SENDING, Some(erase)) => {
+            let sql = "SELECT data FROM parts WHERE message = ?1 AND number = ?2";
+            let params = params![file.message, number];
+            let data: Vec<u8> = db.sql.query_row(sql, params, |row| row.get(0))?;
+            let (part, sealed) = file.key.seal(number, &data)?;
+            (part, Work::Send(sealed, erase))
+        }
+        (HERE, Some(erase)) => (file.key.part_id(number)?, Work::Erase(erase)),
+        (FETCHING, _) => (file.key.part_id(number)?, Work::Fetch),
+        _ => return Err(Error::Damaged),
+    };
+    Ok(Transfer {
+        message: file.message,
+        relay: relay.clone(),
+        part,
+        work,
+        number,
+    })
+}
+
+/// The file is on the relay: queues the message that tells of it.
+fn announce(db: &Transaction, conversation: &ConversationId, message: i64) -> Result<()> {
+    let sql = "SELECT content FROM messages WHERE number = ?1";
+    let content: Vec<u8> = db.sql.query_row(sql, [message], |row| row.get(0))?;
+    let content = Content::decode(&content).map_err(|_| Error::Damaged)?;
+    let sent = send(db, conversation, message, &content);
+    match sent {
+        // It happened while the file was leaving. The message stays as not sent.
+        Err(Error::Closed) => Ok(()),
+        result => result,
+    }
+}
+
+/// Encrypts a message of the history and queues it.
+pub(super) fn send(
+    db: &Transaction,
+    conversation: &ConversationId,
+    message: i64,
+    content: &Content,
+) -> Result<()> {
+    let group = Membership::find(db, conversation)?;
+    let envelopes = match &group {
+        Some(group) => group.broadcast(db, &Device::open(db)?, content)?,
+        None => {
+            company::prove(db, conversation)?;
+            vec![enqueue(db, conversation, content)?]
+        }
+    };
+    let sql = "UPDATE outbox SET message = ?2 WHERE id = ?1";
+    for envelope in envelopes {
+        db.sql.execute(sql, params![envelope.to_bytes(), message])?;
+    }
+    group.map_or(Ok(()), |group| group.renew_if_due(db, &Device::open(db)?))
+}
+
+/// A message with a file has arrived.
+pub(super) fn arrived(db: &Transaction, message: i64, media: &Media) -> Result<()> {
+    let state = match media.size() {
+        ..=FETCH_ALONE => FETCHING,
+        _ => OFFERED,
+    };
+    let sql = "INSERT INTO files (message, size, key, erase, state) VALUES (?1, ?2, ?3, ?4, ?5)";
+    let erase = media.erase.map(|key| key.0);
+    let params = params![message, media.size(), media.key.0, erase, state];
+    db.sql.execute(sql, params)?;
+    Ok(())
+}
+
+/// Deletes the files of a conversation. Parts still on the relay expire by themselves.
+pub(super) fn forget(db: &Transaction, conversation: &ConversationId) -> Result<()> {
+    for table in ["parts", "files"] {
+        let sql = format!(
+            "DELETE FROM {table} WHERE message IN
+             (SELECT number FROM messages WHERE conversation = ?1)"
+        );
+        db.sql.execute(&sql, [conversation.as_bytes()])?;
+    }
+    Ok(())
+}
+
+fn give_up(db: &Transaction, file: &File) -> Result<()> {
+    let sql = "DELETE FROM parts WHERE message = ?1";
+    db.sql.execute(sql, [file.message])?;
+    file.set(db, GONE, 0)
+}
+
+fn add_part(db: &Transaction, message: i64, number: u32, data: &[u8]) -> Result<()> {
+    let sql = "INSERT INTO parts (message, number, data) VALUES (?1, ?2, ?3)";
+    db.sql.execute(sql, params![message, number, data])?;
+    Ok(())
+}
+
+fn conversation_of(db: &Transaction, message: i64) -> Result<ConversationId> {
+    let sql = "SELECT conversation FROM messages WHERE number = ?1";
+    let id = db.sql.query_row(sql, [message], |row| row.get(0))?;
+    Ok(ConversationId::from_bytes(id))
+}
