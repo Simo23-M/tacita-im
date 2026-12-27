@@ -11,6 +11,8 @@ import '../theme.dart';
 import 'company.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
+import 'public_id.dart';
+import 'requests.dart';
 
 /// The first screen. Behind the others there is the list of chats, or nothing if the
 /// list is already beside them.
@@ -68,15 +70,24 @@ class ChatList extends StatelessWidget {
               icon: const Icon(Icons.add),
               onPressed: () => navigate().open(const NewChatScreen()),
             ),
-          PopupMenuButton<Widget>(
-            tooltip: strings.menu,
-            onSelected: (screen) => navigate().open(screen),
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: const CompanyScreen(),
-                child: Text(strings.companyMode),
-              ),
+          // Not a `PopupMenuButton`, which needs a navigator above it: with enough space
+          // this list is beside the navigator.
+          MenuAnchor(
+            menuChildren: [
+              for (final (label, screen) in [
+                (strings.publicId, const PublicIdScreen()),
+                (strings.companyMode, const CompanyScreen()),
+              ])
+                MenuItemButton(
+                  onPressed: () => navigate().open(screen),
+                  child: Text(label),
+                ),
             ],
+            builder: (_, menu, _) => IconButton(
+              tooltip: strings.menu,
+              icon: const Icon(Icons.more_vert),
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+            ),
           ),
           const SizedBox(width: 8),
         ],
@@ -85,6 +96,11 @@ class ChatList extends StatelessWidget {
         child: Column(
           children: [
             const ConnectionBanner(),
+            if (model.requests.isNotEmpty)
+              _RequestsRow(
+                model.requests,
+                onTap: () => navigate().open(const RequestsScreen()),
+              ),
             Expanded(
               child: switch (chats) {
                 null => const SizedBox.shrink(),
@@ -166,6 +182,40 @@ class _Warning extends StatelessWidget {
   );
 }
 
+/// Above the chats while strangers wait for an answer.
+class _RequestsRow extends StatelessWidget {
+  const _RequestsRow(this.requests, {required this.onTap});
+
+  final List<ContactRequest> requests;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final unseen = requests.where((request) => !request.seen).length;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+      leading: const Icon(Icons.person_add_alt),
+      title: Text(
+        strings.requests,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      ),
+      subtitle: unseen == 0 ? null : Text(strings.newRequests(unseen)),
+      trailing: Text(
+        '${requests.length}',
+        style: TextStyle(
+          color: unseen == 0
+              ? Palette.of(context).muted
+              : Theme.of(context).colorScheme.primary,
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
 class _ChatRow extends StatelessWidget {
   const _ChatRow(this.chat, {required this.selected, required this.onTap});
 
@@ -180,7 +230,11 @@ class _ChatRow extends StatelessWidget {
     final last = chat.last;
     final unread = chat.unread > 0;
     final preview = switch (chat.state) {
+      // What waits to be sent says more than why it waits.
+      ChatState.invited ||
+      ChatState.asked when last != null => describePreview(last, strings),
       ChatState.invited => strings.stateInvited,
+      ChatState.asked => strings.stateAsked,
       ChatState.connecting when chat.group => strings.stateWaitingGroup,
       ChatState.connecting => strings.stateConnecting,
       ChatState.closed when chat.group => strings.stateRemoved,

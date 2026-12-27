@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Animation>>
@@ -18,9 +18,15 @@ abstract class Animation implements RustOpaqueInterface {
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>>
 abstract class Tacita implements RustOpaqueInterface {
-  /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
+  /// Accepts an invite and receives on its relay. Show [`Tacita::read_code`]
   /// first. The other person will see `your_name`. Returns the chat's id.
   Future<String> accept({required String yourName, required String invite});
+
+  /// Starts the chat. The other person will see `your_name`. Returns the chat's id.
+  Future<String> acceptRequest({
+    required PlatformInt64 id,
+    required String yourName,
+  });
 
   /// Adds the sticker in a message to those kept.
   Future<void> addReceivedSticker({required PlatformInt64 message});
@@ -69,9 +75,15 @@ abstract class Tacita implements RustOpaqueInterface {
     required List<String> chats,
   });
 
+  /// Creates the public id. If there is one already, it stops working.
+  Future<void> createPublicId({required String relay});
+
   /// Deletes a chat, or an invite, with its messages. The relay and the other person
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
+
+  /// Nobody can use the public id any more. The requests already here remain.
+  Future<void> deletePublicId();
 
   /// Asks for a file that was not fetched alone, or tries again.
   Future<void> fetchFile({required PlatformInt64 message});
@@ -93,9 +105,6 @@ abstract class Tacita implements RustOpaqueInterface {
     required String yourName,
     required String relay,
   });
-
-  /// The host that will see this device's IP address if the invite is accepted.
-  Future<String> inviteHost({required String invite});
 
   /// The same invite as [`Tacita::invite_text`], for a camera.
   Future<QrCode?> inviteQr({required String chat});
@@ -122,6 +131,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Call it when every message of a chat has been on the screen.
   Future<void> markRead({required String chat});
+
+  /// Call it when the requests have been on the screen.
+  Future<void> markRequestsSeen();
 
   /// The last `limit` messages, the most recent first.
   Future<List<ChatMessage>> messages({
@@ -177,8 +189,21 @@ abstract class Tacita implements RustOpaqueInterface {
     required int side,
   });
 
+  /// The text that lets anyone write to this device, if there is one.
+  Future<String?> publicId();
+
+  /// The same as [`Tacita::public_id`], for a camera.
+  Future<QrCode?> publicIdQr();
+
+  /// Reads an invite or a public id, also from the message that it came with.
+  Future<CodeInfo> readCode({required String text});
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
+
+  /// Deletes a request without telling who sent it. If `block` is set, they cannot send
+  /// another.
+  Future<void> refuseRequest({required PlatformInt64 id, required bool block});
 
   Future<void> removeFromGroup({required String group, required String member});
 
@@ -186,6 +211,20 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> rename({required String chat, required String name});
 
   Future<void> renameGroup({required String group, required String name});
+
+  /// Writes to someone by their public id, and receives on its relay. Show
+  /// [`Tacita::read_code`] first. They will see `your_name`, and never `name`. Returns
+  /// the chat's id.
+  Future<String> request({
+    required String code,
+    required String name,
+    required String yourName,
+    required String text,
+  });
+
+  /// Those who have written to the public id and wait for an answer, the most recent
+  /// first.
+  Future<List<ContactRequest>> requests();
 
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
   /// brightness byte per pixel, in rows that start every `stride` bytes.
@@ -196,6 +235,7 @@ abstract class Tacita implements RustOpaqueInterface {
     required int stride,
   });
 
+  /// If the other person has not joined yet, the text leaves as soon as they do.
   Future<void> send({required String chat, required String text});
 
   Future<void> sendFile({
@@ -372,6 +412,9 @@ enum ChatState {
   /// Nobody has used the invite yet.
   invited,
 
+  /// They have not accepted the request yet.
+  asked,
+
   /// The other side is still telling us where to write.
   connecting,
   ready,
@@ -462,6 +505,29 @@ class ChatSummary {
           last == other.last;
 }
 
+/// What is known of an invite, or of a public id, before using it.
+class CodeInfo {
+  /// The host that will see this device's IP address.
+  final String host;
+
+  /// Whether it is a public id: pass it to [`Tacita::request`], and not to
+  /// [`Tacita::accept`].
+  final bool public;
+
+  const CodeInfo({required this.host, required this.public});
+
+  @override
+  int get hashCode => host.hashCode ^ public.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodeInfo &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          public == other.public;
+}
+
 class Company {
   /// Checked, unlike the name.
   final String domain;
@@ -481,6 +547,49 @@ class Company {
           runtimeType == other.runtimeType &&
           domain == other.domain &&
           proven == other.proven;
+}
+
+/// Someone who has written to this device's public id.
+class ContactRequest {
+  /// To pass to the methods that answer.
+  final PlatformInt64 id;
+
+  /// How they introduce themselves, or empty. Nobody has checked it.
+  final String name;
+  final String text;
+
+  /// Seconds since 1970, by this device's clock.
+  final PlatformInt64 time;
+
+  /// Whether this device's owner has already looked at it.
+  final bool seen;
+
+  const ContactRequest({
+    required this.id,
+    required this.name,
+    required this.text,
+    required this.time,
+    required this.seen,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      text.hashCode ^
+      time.hashCode ^
+      seen.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ContactRequest &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          text == other.text &&
+          time == other.time &&
+          seen == other.seen;
 }
 
 /// What the owner of a domain must publish in the DNS.
@@ -871,6 +980,9 @@ enum Problem {
 
   /// A company must wait for the other person to write.
   mustWait,
+
+  /// There is already a chat with this person, or a request to them.
+  alreadyTalking,
 
   /// Companies cannot be in groups.
   noCompanies,

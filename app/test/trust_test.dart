@@ -345,7 +345,7 @@ void main() {
         await tester.pumpAndSettle();
       }
       await tap(tester, find.byIcon(Icons.more_vert));
-      await tap(tester, find.byType(PopupMenuItem<Widget>));
+      await tap(tester, find.byType(MenuItemButton).last);
     }
     // An overflow fails the test by itself.
   });

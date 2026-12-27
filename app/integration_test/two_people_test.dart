@@ -84,6 +84,7 @@ void main() {
     await tester.enterText(find.byType(TextField).last, relay);
     await tester.tap(find.byType(FilledButton));
     await waitFor(find.byType(OutlinedButton));
+    await tester.ensureVisible(find.byType(OutlinedButton).last);
     await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     final invite = (await Clipboard.getData('text/plain'))!.text!;
@@ -106,16 +107,34 @@ void main() {
     );
     expect(scanned, invite);
 
-    // Broken into lines, as some chat apps do.
-    final broken = '${invite.substring(0, 200)}\n${invite.substring(200)}\n';
-    expect(relay, endsWith(await bob.inviteHost(invite: broken)));
+    // Alice writes before Bob has seen the invite.
+    await tester.enterText(find.byType(TextField), 'ci sei?');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await waitFor(find.text('ci sei?'));
+
+    // Inside another message and broken into lines, as some chat apps do.
+    final broken =
+        'Ciao! ${invite.substring(0, 200)}\n${invite.substring(200)}\n';
+    final info = await bob.readCode(text: broken);
+    expect(relay, endsWith(info.host));
+    expect(info.public, isFalse);
     final chat = await bob.accept(yourName: 'Bob', invite: broken);
+    final arrival = DateTime.now().add(const Duration(seconds: 20));
+    while ((await bob.messages(chat: chat, limit: 10)).isEmpty) {
+      if (DateTime.now().isAfter(arrival)) fail('the draft never arrived');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect((await bob.messages(chat: chat, limit: 10)).single.text, 'ci sei?');
     await bob.send(chat: chat, text: 'ciao da Bob');
 
     // The invite gives way to the conversation by itself.
     await waitFor(find.text('ciao da Bob'));
     // Each side sees the name that the other gave.
     await waitFor(find.text('Bob'));
+    // The button took the focus away.
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'ciao da Alice');
     await waitFor(find.byIcon(Icons.arrow_upward));
     await tester.tap(find.byIcon(Icons.arrow_upward));
@@ -125,7 +144,7 @@ void main() {
     do {
       await tester.pump(const Duration(milliseconds: 50));
       messages = await bob.messages(chat: chat, limit: 10);
-    } while (messages.length < 2 && DateTime.now().isBefore(end));
+    } while (messages.length < 3 && DateTime.now().isBefore(end));
     expect(messages.first.text, 'ciao da Alice');
     expect(messages.first.outgoing, isFalse);
     expect((await bob.chats()).single.theirName, 'Alice');
@@ -342,6 +361,53 @@ void main() {
       bob.send(chat: chat, text: 'hello?'),
       throwsA(Problem.chatClosed),
     );
+
+    // Alice has a public id, and Carla writes to her without asking for an invite.
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(MenuItemButton).first);
+    await waitFor(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), relay);
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.byType(QrView));
+    final publicCode = tester.widget<QrView>(find.byType(QrView)).code;
+    final (publicPicture, publicWidth) = photograph(publicCode);
+    final carla = await open('carla');
+    final id = (await carla.scan(
+      luma: publicPicture,
+      width: publicWidth,
+      height: publicWidth,
+      stride: publicWidth,
+    ))!;
+    expect((await carla.readCode(text: id)).public, isTrue);
+    final asked = await carla.request(
+      code: id,
+      name: 'Alice',
+      yourName: 'Carla',
+      text: 'ti ho trovata',
+    );
+    expect((await carla.chats()).single.state, ChatState.asked);
+    await tester.pageBack();
+    await waitFor(find.byIcon(Icons.person_add_alt));
+    await tester.tap(find.byIcon(Icons.person_add_alt));
+    await waitFor(find.text('ti ho trovata'));
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.byType(AlertDialog));
+    await tester.tap(find.byType(TextButton).last);
+    // The request is the first message of the chat.
+    await waitFor(find.widgetWithText(AppBar, 'Carla'));
+    await waitFor(find.text('ti ho trovata'));
+    await tester.enterText(find.byType(TextField), 'eccomi');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    final last = DateTime.now().add(const Duration(seconds: 20));
+    while ((await carla.messages(chat: asked, limit: 10)).length < 2) {
+      if (DateTime.now().isAfter(last)) fail('Carla never got an answer');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final talk = await carla.messages(chat: asked, limit: 10);
+    expect(talk.map((it) => it.text), ['eccomi', 'ti ho trovata']);
+    carla.dispose();
     bob.dispose();
   });
 }

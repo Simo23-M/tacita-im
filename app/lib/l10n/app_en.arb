@@ -4,10 +4,10 @@
   "retry": "Try again",
   "newChat": "New chat",
   "emptyTitle": "No chats yet",
-  "emptyBody": "A chat starts with an invite. One person creates it, the other uses it.",
+  "emptyBody": "Create an invite and write the first message: it arrives as soon as they use it.",
   "experimental": "Tacita is experimental and nobody has audited it yet. Do not use it for anything sensitive. A message that is not collected within 30 days is lost.",
   "createInvite": "Create an invite",
-  "haveInvite": "I have an invite",
+  "haveInvite": "I have an invite or an ID",
   "unnamed": "No name",
   "stateInvited": "Waiting for them to use the invite",
   "stateConnecting": "Connecting…",
@@ -28,14 +28,14 @@
   "relayHelp": "The relay prints it when it starts: a long key, @, and where it is.",
   "create": "Create",
   "connecting": "Connecting…",
-  "inviteLabel": "Invite",
+  "inviteLabel": "Invite or public ID",
   "inviteHint": "Or paste it here",
   "next": "Next",
   "accept": "Accept",
   "relayNotice": "This relay will carry your messages. Whoever runs it sees your IP address and when you connect, but cannot read what you write.",
   "details": "Details",
   "inviteTitle": "Invite one person",
-  "inviteBody": "Let them scan this code, or send them the invite. It works once: do not show it to anyone else. This chat opens as soon as they use it.",
+  "inviteBody": "Let them scan this code, or send them the invite. It works once: do not show it to anyone else. You can already write: your messages leave as soon as they use it.",
   "share": "Share",
   "copy": "Copy",
   "copied": "Invite copied",
@@ -53,7 +53,7 @@
   "save": "Save",
   "saved": "Name saved",
   "problemInvalidRelay": "This is not a relay address. Copy the whole line that the relay prints.",
-  "problemInvalidInvite": "This invite is not valid. Check that you copied all of it, that it is not one of yours, and that both apps are up to date.",
+  "problemInvalidInvite": "This invite or ID is not valid. Check that you copied all of it, that it is not one of yours, and that both apps are up to date.",
   "problemOtherRelay": "The other person uses a different relay. This is not supported yet.",
   "problemUnreachable": "The relay does not answer. Check the connection and that the relay is running.",
   "problemBusy": "The relay cannot accept more for now. Try again later.",
@@ -64,8 +64,8 @@
   "problemStorage": "This device could not save or read the data. Check the free space and try again.",
   "problemUnexpected": "Something unexpected went wrong. Try again.",
   "scan": "Scan a QR code",
-  "scanHint": "Point the camera at the other person's invite.",
-  "scanNotInvite": "This QR code is not a Tacita invite.",
+  "scanHint": "Point the camera at the other person's invite or ID.",
+  "scanNotInvite": "This QR code is not from Tacita.",
   "cameraDenied": "Tacita may not use the camera. Allow it in the system settings, or go back and do without it.",
   "cameraFailed": "The camera does not work right now. Go back and do without it.",
   "qrLabel": "QR code of the invite",
@@ -363,7 +363,7 @@
       }
     }
   },
-  "companyNowBody": "Others see it from your next message on. Tacita verifies it again every week: leave the record in place.",
+  "companyNowBody": "Others see it from your next message on. Tacita verifies it again every week: leave the record in place. To let customers write to you, use your public ID.",
   "leaveCompany": "Leave company mode",
   "leaveCompanyBody": "New chats will be those of a person. The current ones keep the limits, and the badge disappears within 30 days.",
   "problemInvalidDomain": "This is not a web domain. Write it like shop.com. If it has accented letters, use the form that starts with xn--.",
@@ -418,5 +418,59 @@
   "problemBadVideo": "This video cannot be sent: this phone cannot read it.",
   "problemBadVideoDesktop": "This video cannot be sent. From a computer Tacita only sends MP4 videos in the H.264 format, with nothing else in the file.",
   "problemNoMicrophone": "Tacita cannot use the microphone. Check that there is one, and that the system allows it.",
-  "problemNoCamera": "Tacita cannot use the camera and the microphone. Check that the system allows it."
+  "problemNoCamera": "Tacita cannot use the camera and the microphone. Check that the system allows it.",
+  "stateAsked": "Waiting for them to accept",
+  "firstMessageLabel": "First message",
+  "inviteMessage": "I wrote to you on Tacita, an app for encrypted messages. To read it, open the app, choose “I have an invite or an ID” and paste this whole message.\n\n{code}",
+  "@inviteMessage": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "askedBody": "They can already read your first message. What you write now leaves if they accept. If they do not, you will not be told.",
+  "requestHelp": "They read it at once, even if they do not know you. The rest leaves if they accept.",
+  "deleteRequest": "Delete request",
+  "deleteRequestBody": "They will no longer be able to accept it, but may have read it already.",
+  "requests": "Requests",
+  "newRequests": "{count, plural, one{1 new request} other{{count} new requests}}",
+  "@newRequests": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsBody": "They wrote to your public ID. Nobody has checked their names. They only learn that you read them if you accept.",
+  "noRequests": "No requests.",
+  "acceptTitle": "Accept {name}?",
+  "@acceptTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "acceptBody": "The chat opens, and they learn that you accepted.",
+  "blockRequestBody": "The request is deleted, and no other will arrive from the same device. They will not be told.",
+  "publicId": "My public ID",
+  "publicIdBody": "Whoever has it can write to you without an invite. You read the message at once and decide whether to answer. You can put it on a website or a business card.",
+  "publicIdRisk": "Strangers can write too. And if whoever runs the relay finds your ID, they can link it to your IP address and see how many requests arrive, but not read them.",
+  "publicIdOn": "It works for everyone and does not expire. If you get unwanted requests, change it.",
+  "publicIdMessage": "Write to me on Tacita: open the app, choose “I have an invite or an ID” and paste this whole message.\n\n{code}",
+  "@publicIdMessage": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "publicIdQr": "QR code of your public ID",
+  "createId": "Create ID",
+  "replaceId": "Change ID",
+  "replaceIdBody": "The current one stops working wherever you put it. Chats and requests remain.",
+  "deleteId": "Remove ID",
+  "deleteIdBody": "Nobody will be able to write to you without an invite. Chats and requests remain.",
+  "problemAlreadyTalking": "You already have a chat with this person, or a request that they have not accepted yet. Look in your chats."
 }

@@ -26,6 +26,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.notSigned => strings.problemNotSigned,
   Problem.dnsUnreachable => strings.problemDns,
   Problem.mustWait => strings.mustWait,
+  Problem.alreadyTalking => strings.problemAlreadyTalking,
   Problem.noCompanies => strings.problemNoCompanies,
   Problem.chatClosed => strings.closedNotice,
   Problem.locked when isDesktop => strings.problemLockedDesktop,

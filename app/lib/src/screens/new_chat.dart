@@ -184,18 +184,7 @@ class _InviteScreenState extends State<InviteScreen> with Submitting {
             const SizedBox(height: 24),
             NameField.yours(_name, strings),
             const SizedBox(height: 24),
-            Label(strings.relayLabel),
-            TextField(
-              controller: _relay,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              keyboardType: TextInputType.multiline,
-              minLines: 2,
-              maxLines: 4,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
-              decoration: InputDecoration(helperText: strings.relayHelp),
-            ),
+            RelayField(_relay),
             const SizedBox(height: 32),
             FilledButton(
               onPressed: busy ? null : _create,
@@ -219,11 +208,13 @@ class AcceptScreen extends StatefulWidget {
 class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   final _name = TextEditingController();
   final _invite = TextEditingController();
+  final _contact = TextEditingController();
+  final _message = TextEditingController();
   bool _proposed = false;
 
-  /// Set once the invite has been read. Accepting shows this device's IP address
-  /// to that host, so people decide first (ADR 0007).
-  String? _host;
+  /// Set once the invite, or the public id, has been read. Going on shows this device's
+  /// IP address to that host, so people decide first (ADR 0007).
+  CodeInfo? _code;
 
   @override
   void didChangeDependencies() {
@@ -237,6 +228,8 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   void dispose() {
     _name.dispose();
     _invite.dispose();
+    _contact.dispose();
+    _message.dispose();
     super.dispose();
   }
 
@@ -258,7 +251,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
 
   static Future<String?> _inviteIn(Tacita tacita, String text) async {
     try {
-      await tacita.inviteHost(invite: text);
+      await tacita.readCode(text: text);
       return text;
     } on Problem {
       return null;
@@ -266,8 +259,8 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   }
 
   Future<void> _read() => submit((model) async {
-    final host = await model.tacita.inviteHost(invite: _invite.text);
-    if (mounted) setState(() => _host = host);
+    final code = await model.tacita.readCode(text: _invite.text);
+    if (mounted) setState(() => _code = code);
   });
 
   Future<void> _accept() => submit((model) async {
@@ -279,10 +272,22 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
     showChat(chat);
   });
 
+  Future<void> _ask() => submit((model) async {
+    final chat = await model.tacita.request(
+      code: _invite.text,
+      name: _contact.text,
+      yourName: _name.text,
+      text: _message.text.trim(),
+    );
+    await model.reload();
+    showChat(chat);
+  });
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final host = _host;
+    final code = _code;
+    final public = code?.public ?? false;
     return Scaffold(
       appBar: AppBar(title: Text(strings.haveInvite)),
       body: SafeArea(
@@ -309,26 +314,59 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
               maxLines: 6,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
               decoration: InputDecoration(hintText: strings.inviteHint),
-              onChanged: (_) => setState(() => _host = null),
+              onChanged: (_) => setState(() => _code = null),
             ),
-            if (host != null) ...[
+            if (code != null) ...[
               const SizedBox(height: 24),
-              Text(host, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(
+                code.host,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
               const SizedBox(height: 4),
               Text(
                 strings.relayNotice,
                 style: TextStyle(color: Palette.of(context).muted),
               ),
             ],
+            if (public) ...[
+              const SizedBox(height: 24),
+              NameField(
+                _contact,
+                label: strings.nameLabel,
+                help: strings.nameHelp,
+              ),
+              const SizedBox(height: 24),
+              Label(strings.firstMessageLabel),
+              TextField(
+                controller: _message,
+                enableIMEPersonalizedLearning: false,
+                textCapitalization: TextCapitalization.sentences,
+                keyboardType: TextInputType.multiline,
+                minLines: 2,
+                maxLines: 6,
+                decoration: InputDecoration(helperText: strings.requestHelp),
+              ),
+            ],
             const SizedBox(height: 32),
-            FilledButton(
-              onPressed: busy ? null : (host == null ? _read : _accept),
-              child: Text(
-                busy
-                    ? strings.connecting
-                    : host == null
-                    ? strings.next
-                    : strings.accept,
+            ValueListenableBuilder(
+              valueListenable: _message,
+              builder: (context, message, _) => FilledButton(
+                onPressed: busy || (public && message.text.trim().isEmpty)
+                    ? null
+                    : code == null
+                    ? _read
+                    : public
+                    ? _ask
+                    : _accept,
+                child: Text(
+                  busy
+                      ? strings.connecting
+                      : code == null
+                      ? strings.next
+                      : public
+                      ? strings.send
+                      : strings.accept,
+                ),
               ),
             ),
             problemText,
@@ -387,6 +425,34 @@ class NameField extends StatelessWidget {
             suffixIcon: button,
             counterText: '',
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class RelayField extends StatelessWidget {
+  const RelayField(this.controller, {super.key});
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Label(strings.relayLabel),
+        TextField(
+          controller: controller,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          keyboardType: TextInputType.multiline,
+          minLines: 2,
+          maxLines: 4,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+          decoration: InputDecoration(helperText: strings.relayHelp),
         ),
       ],
     );

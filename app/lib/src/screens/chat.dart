@@ -73,15 +73,25 @@ class ChatScreen extends StatelessWidget {
             Expanded(
               child: switch (chat?.state) {
                 null => const SizedBox.shrink(),
-                ChatState.invited => _InvitePanel(id: id),
                 ChatState.connecting when chat!.group => const _WaitingGroup(),
-                ChatState.connecting => Center(
-                  child: Text(strings.stateConnecting),
-                ),
+                // The same screen before and after they join, so that what is being
+                // written is not lost.
+                ChatState.invited ||
+                ChatState.asked ||
+                ChatState.connecting ||
                 ChatState.ready => _Conversation(
                   id: id,
                   closed: chat!.mustWait ? strings.mustWait : null,
                   company: chat.company != null,
+                  waiting: switch (chat.state) {
+                    ChatState.invited => _InvitePanel(id: id),
+                    ChatState.asked => _Notice(
+                      strings.stateAsked,
+                      strings.askedBody,
+                    ),
+                    ChatState.connecting => _Notice(strings.stateConnecting),
+                    _ => null,
+                  },
                 ),
                 ChatState.closed => _Conversation(
                   id: id,
@@ -182,7 +192,8 @@ class _InvitePanelState extends State<_InvitePanel> {
         if (data == null) return const SizedBox.shrink();
         final system = ModelScope.of(context).system;
         final (invite, code) = data;
-        return PageList(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               strings.inviteTitle,
@@ -197,7 +208,7 @@ class _InvitePanelState extends State<_InvitePanel> {
             if (code != null) ...[
               Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
+                  constraints: const BoxConstraints(maxWidth: 320),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: QrView(code, label: strings.qrLabel),
@@ -208,7 +219,8 @@ class _InvitePanelState extends State<_InvitePanel> {
             ],
             if (system != null && system.canShare) ...[
               FilledButton(
-                onPressed: () => unawaited(system.share(invite)),
+                onPressed: () =>
+                    unawaited(system.share(strings.inviteMessage(invite))),
                 child: Text(strings.share),
               ),
               const SizedBox(height: 12),
@@ -225,7 +237,12 @@ class _InvitePanelState extends State<_InvitePanel> {
 }
 
 class _Conversation extends StatefulWidget {
-  const _Conversation({required this.id, this.closed, this.company = false});
+  const _Conversation({
+    required this.id,
+    this.closed,
+    this.company = false,
+    this.waiting,
+  });
 
   final String id;
 
@@ -234,6 +251,10 @@ class _Conversation extends StatefulWidget {
 
   /// Whether the other side is a company.
   final bool company;
+
+  /// Shown above the messages until the other person joins. Before that only text can be
+  /// written.
+  final Widget? waiting;
 
   @override
   State<_Conversation> createState() => _ConversationState();
@@ -449,8 +470,9 @@ class _ConversationState extends State<_Conversation> {
   }
 
   /// What some keyboards offer beside the letters.
-  Future<void> _insert(KeyboardInsertedContent content) =>
-      _sendMedia(() async => content.data);
+  Future<void> _insert(KeyboardInsertedContent content) async {
+    if (widget.waiting == null) await _sendMedia(() async => content.data);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -461,6 +483,9 @@ class _ConversationState extends State<_Conversation> {
         Expanded(
           child: switch (messages) {
             null => const SizedBox.shrink(),
+            [] when widget.waiting != null => PageList(
+              children: [widget.waiting!],
+            ),
             [] when widget.closed != null => const SizedBox.shrink(),
             [] => _Ready(id: widget.id, company: widget.company),
             _ => ListView.builder(
@@ -468,8 +493,19 @@ class _ConversationState extends State<_Conversation> {
               // Starts from the bottom, where the latest message is.
               reverse: true,
               padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
+              itemCount: messages.length + (widget.waiting == null ? 0 : 1),
               itemBuilder: (context, index) {
+                if (index == messages.length) {
+                  return LayoutBuilder(
+                    builder: (context, constraints) => Padding(
+                      // The list has margins too.
+                      padding:
+                          pageMargins(constraints) -
+                          const EdgeInsets.symmetric(horizontal: 16),
+                      child: widget.waiting,
+                    ),
+                  );
+                }
                 final message = messages[index];
                 final older = index + 1 < messages.length
                     ? _time(messages[index + 1])
@@ -531,20 +567,22 @@ class _ConversationState extends State<_Conversation> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  _Attach(
-                    onPicture: switch (ModelScope.of(context).system) {
-                      final system? when !_sending => () => unawaited(
-                        _sendMedia(() => system.pick(video: true)),
-                      ),
-                      _ => null,
-                    },
-                    onVideoNote: isDesktop || _sending
-                        ? null
-                        : () => unawaited(_sendVideoNote()),
-                    onSticker: _sending
-                        ? null
-                        : () => unawaited(_sendSticker()),
-                  ),
+                  if (widget.waiting != null) const SizedBox(width: 12),
+                  if (widget.waiting == null)
+                    _Attach(
+                      onPicture: switch (ModelScope.of(context).system) {
+                        final system? when !_sending => () => unawaited(
+                          _sendMedia(() => system.pick(video: true)),
+                        ),
+                        _ => null,
+                      },
+                      onVideoNote: isDesktop || _sending
+                          ? null
+                          : () => unawaited(_sendVideoNote()),
+                      onSticker: _sending
+                          ? null
+                          : () => unawaited(_sendSticker()),
+                    ),
                   Expanded(
                     child: Focus(
                       canRequestFocus: false,
@@ -585,13 +623,16 @@ class _ConversationState extends State<_Conversation> {
                   ValueListenableBuilder(
                     valueListenable: _text,
                     builder: (context, text, _) => switch (_system) {
-                      final system? when text.text.trim().isEmpty => IconButton(
-                        tooltip: strings.recordVoice,
-                        icon: const Icon(Icons.mic_none),
-                        onPressed: _sending
-                            ? null
-                            : () => unawaited(_record(system)),
-                      ),
+                      final system?
+                          when text.text.trim().isEmpty &&
+                              widget.waiting == null =>
+                        IconButton(
+                          tooltip: strings.recordVoice,
+                          icon: const Icon(Icons.mic_none),
+                          onPressed: _sending
+                              ? null
+                              : () => unawaited(_record(system)),
+                        ),
                       _ => IconButton(
                         tooltip: strings.send,
                         icon: const Icon(Icons.arrow_upward),
@@ -804,6 +845,33 @@ class _Day extends StatelessWidget {
           .format(day),
       style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
     ),
+  );
+}
+
+/// Why the other person cannot be reached yet.
+class _Notice extends StatelessWidget {
+  const _Notice(this.title, [this.body]);
+
+  final String title;
+  final String? body;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      if (body case final body?) ...[
+        const SizedBox(height: 8),
+        Text(
+          body,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Palette.of(context).muted),
+        ),
+      ],
+    ],
   );
 }
 

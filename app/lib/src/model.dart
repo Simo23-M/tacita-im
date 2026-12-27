@@ -56,6 +56,9 @@ class AppModel extends ChangeNotifier {
 
   /// Null until read for the first time.
   List<ChatSummary>? chats;
+
+  /// From strangers who have this device's public id, the most recent first.
+  List<ContactRequest> requests = const [];
   ConnectionStatus connection = ConnectionStatus.online;
 
   /// The device cannot save new messages, or read the ones it has.
@@ -69,6 +72,7 @@ class AppModel extends ChangeNotifier {
 
   /// How many unread messages of each chat the person already knows about.
   final _known = <String, int>{};
+  int? _knownRequests;
 
   /// Whether someone is looking at the app, so that what it shows has been read.
   bool get attended => _attended;
@@ -104,10 +108,13 @@ class AppModel extends ChangeNotifier {
         _readAgain = false;
         final first = chats == null;
         final read = await tacita.chats();
+        final requests = await tacita.requests();
         if (_disposed) return;
         chats = read;
+        this.requests = requests;
         notifyListeners();
         await _updateNotifications(read, first: first);
+        await _notifyRequests(first: first);
       }
     } on Problem {
       storageFailing = true;
@@ -184,6 +191,28 @@ class AppModel extends ChangeNotifier {
         );
       }
     }
+  }
+
+  /// One notification for all of them, whatever they say: it comes from strangers.
+  Future<void> _notifyRequests({required bool first}) async {
+    final system = this.system;
+    if (system == null) return;
+    final unseen = requests.where((request) => !request.seen).length;
+    final known = _knownRequests;
+    _knownRequests = unseen;
+    if (unseen == 0) {
+      if (known != 0) await system.cancel(requestsNotification);
+    } else if (!_attended && unseen > (known ?? 0)) {
+      final status = background ?? await system.status();
+      if (!status.on && !isDesktop) return;
+      await system.notifyRequests(unseen, alert: !first);
+    }
+  }
+
+  Future<void> markRequestsSeen() async {
+    if (requests.every((request) => request.seen)) return;
+    await _quietly(tacita.markRequestsSeen());
+    await reload();
   }
 
   Future<void> _setOnScreen(bool onScreen) async {

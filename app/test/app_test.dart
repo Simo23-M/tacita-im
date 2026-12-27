@@ -92,7 +92,7 @@ void main() {
     // The next time there is no need to write it again.
     await tester.tap(find.byTooltip('New chat'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('I have an invite'));
+    await tester.tap(find.text('I have an invite or an ID'));
     await tester.pumpAndSettle();
     expect(find.text('Alice'), findsOneWidget);
   });
@@ -134,7 +134,7 @@ void main() {
     tester,
   ) async {
     final tacita = await start(tester);
-    await tester.tap(find.text('I have an invite'));
+    await tester.tap(find.text('I have an invite or an ID'));
     await tester.pumpAndSettle();
     final field = find.byType(TextField).last;
     await tester.enterText(field, goodInvite);
@@ -162,7 +162,7 @@ void main() {
       final fake = camera ?? FakeCamera();
       CameraPlatform.instance = fake;
       await start(tester);
-      await tester.tap(find.text('I have an invite'));
+      await tester.tap(find.text('I have an invite or an ID'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Scan a QR code'));
       await tester.pumpAndSettle();
@@ -175,7 +175,7 @@ void main() {
       camera.show('');
       camera.show('https://example.com');
       await tester.pumpAndSettle();
-      expect(find.textContaining('not a Tacita invite'), findsOneWidget);
+      expect(find.textContaining('not from Tacita'), findsOneWidget);
       // More pictures than can be read at once.
       for (var i = 0; i < 5; i++) {
         camera.show(goodInvite);

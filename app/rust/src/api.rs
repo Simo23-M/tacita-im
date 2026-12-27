@@ -14,13 +14,12 @@ use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{Content, Note, clean_name};
 use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::{Domain, record_value};
-use tacita_core::invite::Invite;
+use tacita_core::invite::{Code, Invite, PublicId};
 use tacita_core::media;
 use tacita_core::store::{Secret, Store};
 use tacita_media::Frames;
 use tacita_net::messenger::{self, Messenger, Update};
 use tacita_net::{dns, relay};
-use tacita_qr::Code;
 
 use crate::frb_generated::StreamSink;
 use crate::updates::{Updates, lock};
@@ -64,6 +63,8 @@ pub enum Problem {
     DnsUnreachable,
     /// A company must wait for the other person to write.
     MustWait,
+    /// There is already a chat with this person, or a request to them.
+    AlreadyTalking,
     /// Companies cannot be in groups.
     NoCompanies,
     /// The key does not open the database.
@@ -91,6 +92,8 @@ pub enum AppUpdate {
 pub enum ChatState {
     /// Nobody has used the invite yet.
     Invited,
+    /// They have not accepted the request yet.
+    Asked,
     /// The other side is still telling us where to write.
     Connecting,
     Ready,
@@ -121,6 +124,28 @@ pub struct ChatSummary {
     /// How many messages nobody has looked at yet.
     pub unread: u32,
     pub last: Option<ChatMessage>,
+}
+
+/// Someone who has written to this device's public id.
+pub struct ContactRequest {
+    /// To pass to the methods that answer.
+    pub id: i64,
+    /// How they introduce themselves, or empty. Nobody has checked it.
+    pub name: String,
+    pub text: String,
+    /// Seconds since 1970, by this device's clock.
+    pub time: i64,
+    /// Whether this device's owner has already looked at it.
+    pub seen: bool,
+}
+
+/// What is known of an invite, or of a public id, before using it.
+pub struct CodeInfo {
+    /// The host that will see this device's IP address.
+    pub host: String,
+    /// Whether it is a public id: pass it to [`Tacita::request`], and not to
+    /// [`Tacita::accept`].
+    pub public: bool,
 }
 
 pub struct Company {
@@ -416,22 +441,25 @@ impl Tacita {
     /// The last `limit` messages, the most recent first.
     pub fn messages(&self, chat: String, limit: u32) -> Result<Vec<ChatMessage>, Problem> {
         let chat = self.find(&chat)?;
-        let Some(conversation) = &chat.conversation else {
-            return Ok(Vec::new());
-        };
-        let history = self.with_client(|client| client.history(conversation, limit))?;
+        let messages = self.with_client(|client| {
+            let mut messages = match &chat.conversation {
+                Some(conversation) => client.history(conversation, limit)?,
+                None => Vec::new(),
+            };
+            messages.extend(client.drafts(chat.queue)?);
+            Ok(messages)
+        })?;
         let people = self.people(&chat)?;
-        let messages = history.into_iter().rev();
+        let messages = messages.into_iter().rev();
         messages
             .filter_map(|message| self.message(message, &people).transpose())
             .collect()
     }
 
+    /// If the other person has not joined yet, the text leaves as soon as they do.
     pub fn send(&self, chat: String, text: String) -> Result<(), Problem> {
-        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
-        self.messenger
-            .send(&conversation, &text)
-            .map_err(from_messenger)
+        let queue = self.find(&chat)?.queue;
+        self.messenger.write(queue, &text).map_err(from_messenger)
     }
 
     /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
@@ -646,13 +674,96 @@ impl Tacita {
         tacita_qr::read(&luma, width as usize, height as usize, stride as usize)
     }
 
-    /// The host that will see this device's IP address if the invite is accepted.
-    pub fn invite_host(&self, invite: String) -> Result<String, Problem> {
-        let invite = parse_invite(&invite)?;
-        Ok(invite.destination.address().relay().host().to_owned())
+    /// Reads an invite or a public id, also from the message that it came with.
+    pub fn read_code(&self, text: String) -> Result<CodeInfo, Problem> {
+        let code = Code::find(&text).map_err(|_| Problem::InvalidInvite)?;
+        Ok(CodeInfo {
+            host: code.destination().address().relay().host().to_owned(),
+            public: matches!(code, Code::PublicId(_)),
+        })
     }
 
-    /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
+    /// Writes to someone by their public id, and receives on its relay. Show
+    /// [`Tacita::read_code`] first. They will see `your_name`, and never `name`. Returns
+    /// the chat's id.
+    pub fn request(
+        &self,
+        code: String,
+        name: String,
+        your_name: String,
+        text: String,
+    ) -> Result<String, Problem> {
+        let Ok(Code::PublicId(id)) = Code::find(&code) else {
+            return Err(Problem::InvalidInvite);
+        };
+        let relay = id.destination.address().relay();
+        let queue = self
+            .messenger
+            .request(&id, relay, &your_name, &text)
+            .map_err(from_messenger)?;
+        self.with_client(|client| client.rename(queue, name.trim()))?;
+        Ok(hex(&queue.to_bytes()))
+    }
+
+    /// Those who have written to the public id and wait for an answer, the most recent
+    /// first.
+    pub fn requests(&self) -> Result<Vec<ContactRequest>, Problem> {
+        let strangers = self.with_client(Client::strangers)?.into_iter().rev();
+        Ok(strangers
+            .map(|stranger| ContactRequest {
+                id: stranger.number,
+                name: stranger.name,
+                text: stranger.text,
+                time: seconds(stranger.time),
+                seen: stranger.seen,
+            })
+            .collect())
+    }
+
+    /// Call it when the requests have been on the screen.
+    pub fn mark_requests_seen(&self) -> Result<(), Problem> {
+        self.with_client(Client::mark_strangers_seen)
+    }
+
+    /// Starts the chat. The other person will see `your_name`. Returns the chat's id.
+    pub fn accept_request(&self, id: i64, your_name: String) -> Result<String, Problem> {
+        let queue = self.messenger.accept_stranger(id).map_err(from_messenger)?;
+        self.introduce_on(queue, &your_name)?;
+        Ok(hex(&queue.to_bytes()))
+    }
+
+    /// Deletes a request without telling who sent it. If `block` is set, they cannot send
+    /// another.
+    pub fn refuse_request(&self, id: i64, block: bool) -> Result<(), Problem> {
+        self.with_client(|client| client.refuse_stranger(id, block))
+    }
+
+    /// The text that lets anyone write to this device, if there is one.
+    pub fn public_id(&self) -> Result<Option<String>, Problem> {
+        let id: Option<PublicId> = self.with_client(Client::public_id)?;
+        Ok(id.map(|id| id.to_string()))
+    }
+
+    /// The same as [`Tacita::public_id`], for a camera.
+    pub fn public_id_qr(&self) -> Result<Option<QrCode>, Problem> {
+        Ok(self.public_id()?.and_then(|text| qr(&text)))
+    }
+
+    /// Creates the public id. If there is one already, it stops working.
+    pub fn create_public_id(&self, relay: String) -> Result<(), Problem> {
+        let relay: RelayAddress = relay.trim().parse().map_err(|_| Problem::InvalidRelay)?;
+        self.messenger
+            .publish(&relay)
+            .map(drop)
+            .map_err(from_messenger)
+    }
+
+    /// Nobody can use the public id any more. The requests already here remain.
+    pub fn delete_public_id(&self) -> Result<(), Problem> {
+        self.messenger.unpublish().map_err(from_messenger)
+    }
+
+    /// Accepts an invite and receives on its relay. Show [`Tacita::read_code`]
     /// first. The other person will see `your_name`. Returns the chat's id.
     pub fn accept(&self, your_name: String, invite: String) -> Result<String, Problem> {
         let invite = parse_invite(&invite)?;
@@ -934,6 +1045,7 @@ impl Tacita {
             id: hex(&chat.queue.to_bytes()),
             state: match (&chat.conversation, chat.connected) {
                 _ if chat.closed => ChatState::Closed,
+                (None, _) if chat.asked => ChatState::Asked,
                 (None, _) if chat.group.is_none() => ChatState::Invited,
                 (_, false) => ChatState::Connecting,
                 (_, true) => ChatState::Ready,
@@ -960,7 +1072,6 @@ impl Tacita {
         message: client::Message,
         people: &[Person],
     ) -> Result<Option<ChatMessage>, Problem> {
-        let time = message.time.duration_since(SystemTime::UNIX_EPOCH);
         let name = |identity: &Identity| {
             let person = people.iter().find(|person| person.identity == *identity);
             person.map_or_else(|| short_code(identity), shown)
@@ -973,7 +1084,7 @@ impl Tacita {
             file: None,
             outgoing: message.outgoing,
             waiting: message.waiting,
-            time: i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX),
+            time: seconds(message.time),
         };
         match message.content {
             Content::Text(text) => shown.text = text,
@@ -1024,6 +1135,11 @@ impl Tacita {
             .find(|candidate| hex(&candidate.queue.to_bytes()) == chat)
             .ok_or(Problem::Storage)
     }
+}
+
+fn seconds(time: SystemTime) -> i64 {
+    let time = time.duration_since(SystemTime::UNIX_EPOCH);
+    i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX)
 }
 
 fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> ChatFile {
@@ -1171,8 +1287,10 @@ fn guest(chat: &client::Chat) -> GroupGuest {
 
 /// Chat apps may break a long text into lines.
 fn parse_invite(text: &str) -> Result<Invite, Problem> {
-    let text: String = text.split_whitespace().collect();
-    text.parse().map_err(|_| Problem::InvalidInvite)
+    match Code::find(text) {
+        Ok(Code::Invite(invite)) => Ok(invite),
+        _ => Err(Problem::InvalidInvite),
+    }
 }
 
 /// People may copy it from the address bar.
@@ -1186,7 +1304,7 @@ fn parse_domain(text: &str) -> Result<Domain, Problem> {
 }
 
 fn qr(text: &str) -> Option<QrCode> {
-    Code::new(text).map(|code| QrCode {
+    tacita_qr::Code::new(text).map(|code| QrCode {
         size: code.size() as u32,
         border: tacita_qr::BORDER as u32,
         squares: code.squares().iter().copied().map(u8::from).collect(),
@@ -1238,6 +1356,7 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::GroupFull => Problem::GroupFull,
         Error::LastAdmin => Problem::LastAdmin,
         Error::MustWait => Problem::MustWait,
+        Error::AlreadyTalking => Problem::AlreadyTalking,
         Error::NoCompanies => Problem::NoCompanies,
         Error::TooLong => Problem::MessageTooLong,
         Error::NoFile => Problem::NoFile,

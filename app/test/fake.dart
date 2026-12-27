@@ -5,6 +5,7 @@ import 'package:tacita/src/rust/api.dart';
 
 const goodRelay = 'key@relay.example';
 const goodInvite = 'invite';
+const goodId = 'id';
 
 /// Stands in for the Rust side: same answers, no network and no disk.
 class FakeTacita implements Tacita {
@@ -71,6 +72,23 @@ class FakeTacita implements Tacita {
         last: messageLists[name]?.firstOrNull,
         unread: unread[name] ?? 0,
       );
+
+  void setState(String chat, ChatState state) {
+    final index = chatList.indexWhere((candidate) => candidate.id == chat);
+    final old = chatList[index];
+    chatList[index] = ChatSummary(
+      id: old.id,
+      group: old.group,
+      name: old.name,
+      theirName: '',
+      yourName: '',
+      verified: false,
+      blocked: false,
+      mustWait: false,
+      state: state,
+      unread: 0,
+    );
+  }
 
   /// The same chat without a name of this person's choice.
   ChatSummary unnamed(ChatSummary chat) => _summary(chat, name: '');
@@ -341,8 +359,96 @@ class FakeTacita implements Tacita {
   }) async => luma.isEmpty ? null : String.fromCharCodes(luma);
 
   @override
-  Future<String> inviteHost({required String invite}) async =>
-      invite == goodInvite ? 'relay.example' : throw Problem.invalidInvite;
+  Future<CodeInfo> readCode({required String text}) async => switch (text) {
+    goodInvite => const CodeInfo(host: 'relay.example', public: false),
+    goodId => const CodeInfo(host: 'relay.example', public: true),
+    _ => throw Problem.invalidInvite,
+  };
+
+  @override
+  Future<String> request({
+    required String code,
+    required String name,
+    required String yourName,
+    required String text,
+  }) async {
+    final id = _create(yourName, ChatState.asked);
+    await rename(chat: id, name: name);
+    messageLists[id]!.add(text.from(outgoing: true));
+    return id;
+  }
+
+  /// This device's public id.
+  String? ownId;
+  final requestList = <ContactRequest>[];
+
+  /// The answers given to requests, in words.
+  final answers = <String>[];
+
+  void addRequest(int id, String name, String text) => requestList.insert(
+    0,
+    ContactRequest(
+      id: id,
+      name: name,
+      text: text,
+      time: 1767000000,
+      seen: false,
+    ),
+  );
+
+  @override
+  Future<List<ContactRequest>> requests() async => _answer([...requestList]);
+
+  @override
+  Future<void> markRequestsSeen() async {
+    if (readOnly) throw Problem.storage;
+    for (final (index, request) in requestList.indexed) {
+      requestList[index] = ContactRequest(
+        id: request.id,
+        name: request.name,
+        text: request.text,
+        time: request.time,
+        seen: true,
+      );
+    }
+  }
+
+  @override
+  Future<String> acceptRequest({
+    required int id,
+    required String yourName,
+  }) async {
+    final chat = _create(yourName, ChatState.ready);
+    final request = requestList.singleWhere((request) => request.id == id);
+    messageLists[chat]!.add(request.text.from(outgoing: false));
+    answers.add('accept $id as $yourName');
+    requestList.remove(request);
+    return chat;
+  }
+
+  @override
+  Future<void> refuseRequest({required int id, required bool block}) async {
+    _answer(null);
+    answers.add('${block ? 'block' : 'delete'} $id');
+    requestList.removeWhere((request) => request.id == id);
+  }
+
+  @override
+  Future<String?> publicId() async => ownId;
+
+  @override
+  Future<QrCode?> publicIdQr() async =>
+      ownId == null ? null : inviteQr(chat: '');
+
+  @override
+  Future<void> createPublicId({required String relay}) async {
+    _answer(null);
+    if (relay != goodRelay) throw Problem.invalidRelay;
+    ownId = ownId == null ? 'TACITA:FIRST' : 'TACITA:SECOND';
+  }
+
+  @override
+  Future<void> deletePublicId() async => ownId = null;
 
   @override
   Future<String> accept({

@@ -9,6 +9,7 @@ import 'model.dart';
 import 'problem.dart';
 import 'rust/api.dart';
 import 'screens/chats.dart';
+import 'screens/requests.dart';
 import 'system.dart';
 import 'theme.dart';
 
@@ -57,12 +58,17 @@ class _TacitaAppState extends State<TacitaApp> {
   /// Shows the chat whose notification was tapped, if any.
   Future<void> _openChat(AppModel model) async {
     final id = await widget.system?.takeOpened();
-    if (!mounted || id == null || model.chat(id) == null) return;
+    if (!mounted || id == null) return;
+    final requests = id == requestsNotification;
+    if (!requests && model.chat(id) == null) return;
     // At the start the screens may not have been drawn yet.
     if (_navigator.currentState == null) {
       await WidgetsBinding.instance.endOfFrame;
     }
-    _navigator.currentState?.openChat(id);
+    final navigator = _navigator.currentState;
+    requests
+        ? navigator?.open(const RequestsScreen())
+        : navigator?.openChat(id);
   }
 
   @override

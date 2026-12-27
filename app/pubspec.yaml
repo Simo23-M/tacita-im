@@ -1,7 +1,7 @@
 name: tacita
 description: "Private messenger. Experimental and not audited."
 publish_to: 'none'
-version: 0.11.0+12
+version: 0.12.0+13
 
 environment:
   sdk: ^3.14.4

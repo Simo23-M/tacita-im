@@ -27,6 +27,11 @@ class FakeSystem {
   /// Unread messages in the notification of each chat.
   final shown = <String, int>{};
 
+  final names = <String, String>{};
+
+  /// The texts passed to other apps.
+  final shared = <String>[];
+
   /// Title and body of the latest notification, where Dart chooses them.
   (String, String)? text;
 
@@ -53,6 +58,9 @@ class FakeSystem {
 
   Future<Object?> _handle(MethodCall call) async {
     switch (call.method) {
+      case 'share':
+        shared.add(call.arguments as String);
+        return null;
       case 'pickContact':
         return contact;
       case 'pick':
@@ -79,6 +87,8 @@ class FakeSystem {
       case 'notify':
         shown[call.arguments['chat'] as String] =
             call.arguments['unread'] as int;
+        names[call.arguments['chat'] as String] =
+            call.arguments['name'] as String;
         if (call.arguments case {
           'title': final String title,
           'body': final String body,

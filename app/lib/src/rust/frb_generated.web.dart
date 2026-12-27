@@ -131,7 +131,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatSummary dco_decode_chat_summary(dynamic raw);
 
   @protected
+  CodeInfo dco_decode_code_info(dynamic raw);
+
+  @protected
   Company dco_decode_company(dynamic raw);
+
+  @protected
+  ContactRequest dco_decode_contact_request(dynamic raw);
 
   @protected
   DnsRecord dco_decode_dns_record(dynamic raw);
@@ -186,6 +192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ChatSummary> dco_decode_list_chat_summary(dynamic raw);
+
+  @protected
+  List<ContactRequest> dco_decode_list_contact_request(dynamic raw);
 
   @protected
   List<GroupGuest> dco_decode_list_group_guest(dynamic raw);
@@ -364,7 +373,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatSummary sse_decode_chat_summary(SseDeserializer deserializer);
 
   @protected
+  CodeInfo sse_decode_code_info(SseDeserializer deserializer);
+
+  @protected
   Company sse_decode_company(SseDeserializer deserializer);
+
+  @protected
+  ContactRequest sse_decode_contact_request(SseDeserializer deserializer);
 
   @protected
   DnsRecord sse_decode_dns_record(SseDeserializer deserializer);
@@ -419,6 +434,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ChatSummary> sse_decode_list_chat_summary(SseDeserializer deserializer);
+
+  @protected
+  List<ContactRequest> sse_decode_list_contact_request(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<GroupGuest> sse_decode_list_group_guest(SseDeserializer deserializer);
@@ -631,7 +651,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_chat_summary(ChatSummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_code_info(CodeInfo self, SseSerializer serializer);
+
+  @protected
   void sse_encode_company(Company self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_contact_request(
+    ContactRequest self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_dns_record(DnsRecord self, SseSerializer serializer);
@@ -693,6 +722,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_chat_summary(
     List<ChatSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_contact_request(
+    List<ContactRequest> self,
     SseSerializer serializer,
   );
 

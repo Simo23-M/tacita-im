@@ -55,6 +55,26 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
+  testWidgets('requests in a window behind others stay new', variant: linux, (
+    tester,
+  ) async {
+    final system = FakeSystem();
+    final tacita = await start(tester, system);
+    tacita.addRequest(1, 'Carla', 'hi');
+    tacita.update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Requests'));
+    await tester.pumpAndSettle();
+    await become(tester, AppLifecycleState.inactive);
+    tacita.addRequest(2, 'Dan', 'hey');
+    tacita.update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    expect(system.shown, {'requests': 1});
+    await become(tester, AppLifecycleState.resumed);
+    expect(system.shown, isEmpty);
+    expect(tacita.requestList.every((it) => it.seen), isTrue);
+  });
+
   testWidgets('chats open beside the list', variant: linux, (tester) async {
     await start(tester, FakeSystem());
     expect(find.text('Choose a chat'), findsOneWidget);
@@ -215,7 +235,7 @@ void main() {
   ) async {
     final system = FakeSystem();
     await start(tester, system, chats: []);
-    await tester.tap(find.text('I have an invite'));
+    await tester.tap(find.text('I have an invite or an ID'));
     await tester.pumpAndSettle();
     expect(find.text('Scan a QR code'), findsNothing);
     await tester.pageBack();

@@ -132,17 +132,26 @@ class System {
     if (isDesktop) ..._texts(name, unread),
   });
 
-  Map<String, String> _texts(String name, int unread) {
-    final locale = basicLocaleListResolution(
+  /// The same for the requests of strangers, all together.
+  Future<void> notifyRequests(int count, {required bool alert}) => notify(
+    chat: requestsNotification,
+    name: _strings.requests,
+    unread: count,
+    alert: alert,
+  );
+
+  Map<String, String> _texts(String name, int unread) => {
+    'title': name.isEmpty ? _strings.appName : name,
+    'body': _strings.newMessages(unread),
+  };
+
+  /// For what is shown outside of the app.
+  Strings get _strings => lookupStrings(
+    basicLocaleListResolution(
       PlatformDispatcher.instance.locales,
       Strings.supportedLocales,
-    );
-    final strings = lookupStrings(locale);
-    return {
-      'title': name.isEmpty ? strings.appName : name,
-      'body': strings.newMessages(unread),
-    };
-  }
+    ),
+  );
 
   Future<void> cancel(String chat) => _channel.invokeMethod('cancel', chat);
 
@@ -155,6 +164,9 @@ class System {
     );
   }
 }
+
+/// Stands for the requests where notifications expect the id of a chat.
+const requestsNotification = 'requests';
 
 enum SystemEvent {
   /// A notification was tapped: see [System.takeOpened].

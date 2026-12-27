@@ -59,6 +59,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         title: Text(_deleteLabel(state, strings)),
         content: Text(switch (state) {
           ChatState.invited => strings.deleteInviteBody,
+          ChatState.asked => strings.deleteRequestBody,
           ChatState.closed => strings.deleteClosedBody,
           _ => strings.deleteChatBody,
         }),
@@ -259,8 +260,11 @@ Future<void> blockChat(BuildContext context, ChatSummary chat) async {
   }
 }
 
-String _deleteLabel(ChatState? state, Strings strings) =>
-    state == ChatState.invited ? strings.deleteInvite : strings.deleteChat;
+String _deleteLabel(ChatState? state, Strings strings) => switch (state) {
+  ChatState.invited => strings.deleteInvite,
+  ChatState.asked => strings.deleteRequest,
+  _ => strings.deleteChat,
+};
 
 class _Code extends StatelessWidget {
   const _Code(this.label, this.code);
