@@ -213,6 +213,15 @@ fn a_peer_cannot_choose_another_relay_or_move_the_conversation_later() {
 }
 
 #[test]
+fn a_peer_cannot_send_a_name_that_deceives() {
+    let mut peer = Modified::joined();
+    let name = Content::Name(format!("Bob\n\u{202e}{}", "x".repeat(1000)));
+    assert!(matches!(peer.send(&name.encode()), Some(Event::Named(_))));
+    let shown = peer.victim.chats().unwrap().remove(0).peer_name;
+    assert_eq!(shown, format!("Bob{}", "x".repeat(57)));
+}
+
+#[test]
 fn the_key_of_unsupported_content_is_still_used_up() {
     let mut peer = Modified::joined();
     let message = peer.encrypt(&[200, 1, 2]);
