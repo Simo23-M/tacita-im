@@ -1,4 +1,5 @@
-//! Pictures: making them small and clean before sending, and reading those that arrive.
+//! Pictures and recordings: making them small and clean before sending, and reading the
+//! pictures that arrive.
 //! See ADR 0024.
 //!
 //! - What leaves the device is written again from the pixels, so that nothing hidden goes
@@ -7,10 +8,13 @@
 //!   of the system, where a mistake can let someone in.
 
 mod animation;
+mod mp4;
+mod recording;
 mod still;
 mod webp;
 
 pub use animation::Frames;
+pub use recording::{BARS, is_video, video, voice};
 pub use still::{prepare, prepare_pixels, sticker, view};
 
 /// Longest side of a photo that is sent, in pixels.
@@ -43,6 +47,11 @@ pub enum Format {
     Png,
     Gif,
     Webp,
+    Mp4,
+    /// MP4 with sound alone.
+    M4a,
+    /// Opus.
+    Ogg,
 }
 
 /// Ready to be sent.
@@ -54,7 +63,7 @@ pub struct Prepared {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
-    /// The first moment, as a small JPEG.
+    /// The first moment, as a small JPEG. For a voice, how loud each [`BARS`] is.
     pub preview: Vec<u8>,
 }
 

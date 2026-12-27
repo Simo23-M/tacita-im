@@ -29,3 +29,4 @@ add a new record that supersedes the old one.
 | [0022](0022-groups.md) | Groups | Accepted for development |
 | [0023](0023-badges.md) | Badges, companies and blocking | Accepted for development |
 | [0024](0024-files.md) | Photos and other files | Accepted for development |
+| [0025](0025-voices-and-videos.md) | Voices and videos | Accepted for development |

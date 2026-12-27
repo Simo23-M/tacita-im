@@ -65,6 +65,14 @@ or to try both sides on the same computer, choose a different folder:
 cargo run -p tacita-cli -- --data /tmp/tacita-b join --relay ADDRESS
 ```
 
+## Space for photos and videos
+
+The relay keeps at most 16 GiB of files from the app, in its folder. To change it, in GiB:
+
+```bash
+cargo run -p tacita-relay -- --listen 0.0.0.0:8080 --file-space 4
+```
+
 ## Deleting
 
 ```bash

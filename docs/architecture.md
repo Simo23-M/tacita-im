@@ -117,7 +117,7 @@ or to the rules wait until the relay is reachable.
 
 ```text
 core/      Rust: protocol, storage, sync
-media/     Rust: prepares and reads pictures
+media/     Rust: prepares voices and videos, prepares and reads pictures
 net/       Rust: connections to relays
 qr/        Rust: draws and reads QR codes
 server/    Rust: delivery, attachments, directory

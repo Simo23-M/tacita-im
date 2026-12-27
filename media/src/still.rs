@@ -68,7 +68,7 @@ fn prepare_animation(data: &[u8]) -> Result<Option<Prepared>> {
     let (format, clean) = match format(data)? {
         Format::Gif => (Format::Gif, animation::clean_gif(data)?),
         Format::Webp => (Format::Webp, webp::clean(data)?),
-        Format::Jpeg | Format::Png => (Format::Jpeg, None),
+        _ => (Format::Jpeg, None),
     };
     let Some(data) = clean else {
         return Ok(None);
@@ -98,7 +98,7 @@ fn photo(image: &DynamicImage) -> Result<Prepared> {
     })
 }
 
-fn preview(image: &DynamicImage) -> Result<Vec<u8>> {
+pub(crate) fn preview(image: &DynamicImage) -> Result<Vec<u8>> {
     let (width, height) = fit(image.width(), image.height(), PREVIEW_SIDE);
     let small = on_white(image.thumbnail_exact(width, height));
     // Almost always the first is enough.

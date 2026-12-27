@@ -114,7 +114,8 @@ protocol. We accept it and will not claim otherwise.
 5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
    only, for at most a day ([ADR 0017](adr/0017-relay-limits.md)).
 6. All parsing of remote input, pictures included, happens in memory-safe code and is
-   fuzzed.
+   fuzzed. Voices and videos are the exception: the system's decoders read them, and only
+   after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)).
 7. Files leave without what the phone hides in them: place, date, device
    ([ADR 0024](adr/0024-files.md)).
 8. No analytics or crash reporting without opt-in.

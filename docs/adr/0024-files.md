@@ -50,9 +50,10 @@ long. Only the pixels are copied, so place, date and device stay behind. Animati
 their frames and lose everything else.
 
 **What arrives is read in Rust,** by decoders that contain no unsafe code or, for JPEG,
-with that code turned off. There is a limit on the pixels. Flutter only receives finished pixels. The system's decoders are used
-for one thing: a photo that this device's owner has chosen, in a format that Rust does not
-know, such as HEIC.
+with that code turned off. There is a limit on the pixels, and Flutter only receives
+finished ones. The system's decoders are used for a photo that this device's owner has
+chosen, in a format that Rust does not know, such as HEIC. Voices and videos are another
+matter ([ADR 0025](0025-voices-and-videos.md)).
 
 **The sender says what a file is, from a short list** in `media.rs`. Anything else is
 refused before any decoder sees it.

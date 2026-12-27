@@ -49,7 +49,7 @@ impl Frames {
                 }
                 thread::spawn(move || read(decoder.into_frames(), side, &sender));
             }
-            Format::Jpeg | Format::Png => return Err(Error::Unreadable),
+            _ => return Err(Error::Unreadable),
         }
         Ok(Self(frames))
     }
