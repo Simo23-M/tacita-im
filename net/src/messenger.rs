@@ -4,6 +4,7 @@
 //! saves every step, so stopping at any moment loses nothing.
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,9 +13,11 @@ use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
 use tacita_core::device::ConversationId;
+use tacita_core::domain::Domain;
 use tacita_core::invite::Invite;
 use tacita_core::mailbox::Mailbox;
 
+use crate::dns;
 use crate::relay::{self, Connection};
 
 /// How long a request for new envelopes stays open. Short enough to soon notice a
@@ -25,6 +28,8 @@ const IDLE_POLL: Duration = Duration::from_secs(4 * 60);
 /// Waits between attempts double from the first to the second.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
+/// How often a company's device looks whether to prove its domain again.
+const PROVE_POLL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,6 +37,8 @@ pub enum Error {
     Core(#[from] tacita_core::Error),
     #[error(transparent)]
     Relay(#[from] relay::Error),
+    #[error(transparent)]
+    Dns(#[from] dns::Error),
     #[error("already closed")]
     Closed,
 }
@@ -63,6 +70,7 @@ struct Shared {
     online: Mutex<bool>,
     alarm: Alarm,
     receivers: Mutex<Receivers>,
+    resolvers: Vec<SocketAddr>,
 }
 
 /// The threads that receive, one per queue.
@@ -78,7 +86,16 @@ impl Messenger {
     /// Starts sending and receiving. `on_update` is called from other threads and
     /// may call the messenger.
     pub fn start(
+        client: Client,
+        on_update: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::start_asking(client, dns::RESOLVERS.to_vec(), on_update)
+    }
+
+    /// Like [`Messenger::start`], but asks other DNS servers. For tests.
+    pub fn start_asking(
         mut client: Client,
+        resolvers: Vec<SocketAddr>,
         on_update: impl Fn(Update) + Send + Sync + 'static,
     ) -> Result<Self> {
         let mailboxes = client.mailboxes()?;
@@ -88,9 +105,12 @@ impl Messenger {
             online: Mutex::new(true),
             alarm: Alarm::default(),
             receivers: Mutex::default(),
+            resolvers,
         }));
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_sending());
+        let shared = messenger.0.clone();
+        thread::spawn(move || shared.keep_proving());
         for mailbox in mailboxes {
             messenger.receive_on(mailbox);
         }
@@ -170,6 +190,23 @@ impl Messenger {
     /// See [`Client::change_group`].
     pub fn change_group(&self, group: QueueId, change: &GroupChange) -> Result<()> {
         self.with_client(|client| client.change_group(group, change))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Asks the DNS for the proof that the domain names this device, and makes this the
+    /// device of a company. See [`Client::become_company`].
+    pub fn become_company(&self, domain: &Domain) -> Result<()> {
+        let proof = dns::prove(domain, &self.0.resolvers)?;
+        self.with_client(|client| client.become_company(domain, &proof))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::block`]. The relay and the other side learn it as soon as the relay can
+    /// be reached.
+    pub fn block(&self, queue: QueueId) -> Result<()> {
+        self.with_client(|client| client.block(queue))?;
         self.0.alarm.ring();
         Ok(())
     }
@@ -280,6 +317,35 @@ impl Shared {
                 }
             }
         }
+    }
+
+    /// If this is a company's device, proves its domain again when it is time.
+    fn keep_proving(&self) {
+        let mut failed: Option<Instant> = None;
+        loop {
+            let rings = self.alarm.rings();
+            let resting = failed.is_some_and(|when| when.elapsed() < PROVE_POLL);
+            let due = match self.with_client(Client::company_to_prove) {
+                Err(Error::Closed) => return,
+                due => due.unwrap_or_default().filter(|_| !resting),
+            };
+            if let Some(domain) = due {
+                failed = self.prove_again(&domain).is_err().then(Instant::now);
+            }
+            // For anyone else there is nothing to do until something changes.
+            let company = self.with_client(Client::company);
+            let limit = (!matches!(company, Ok(None))).then_some(PROVE_POLL);
+            self.alarm.wait(rings, limit);
+        }
+    }
+
+    fn prove_again(&self, domain: &Domain) -> Result<()> {
+        let proof = dns::prove(domain, &self.resolvers)?;
+        self.with_client(|client| match client.company()? {
+            Some(current) if current == *domain => client.become_company(domain, &proof),
+            // Changed while asking.
+            _ => Ok(()),
+        })
     }
 
     /// Sends what is waiting, in order for each recipient.
@@ -427,7 +493,7 @@ impl Shared {
 
     fn report(&self, error: Error) {
         match error {
-            Error::Closed => {}
+            Error::Closed | Error::Dns(_) => {}
             Error::Core(error) => (self.on_update)(Update::NotSaved(error)),
             // The relay is there; it just has no such queue, or no room.
             Error::Relay(error) if error.is_refusal() => self.now_online(),
@@ -515,6 +581,41 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_dns;
+
+    #[test]
+    fn proving_again_does_not_bring_a_company_back() {
+        use dnssec_prover::rr::{RR, Txt};
+        use tacita_core::domain::{Answer, record_value};
+
+        let store = tacita_core::store::Store::in_memory().unwrap();
+        let answer = |proof: &[u8], _: &str| {
+            // The text is the last record, after its length in one byte.
+            let text = proof[proof.len() - 71..].to_vec();
+            Ok(Answer {
+                texts: vec![String::from_utf8(text).unwrap()],
+                signed: 0..=u64::MAX,
+            })
+        };
+        let mut client = Client::trusting(store, answer).unwrap();
+        let text = record_value(&client.identity().unwrap());
+        assert_eq!(text.len(), 71);
+        let records = vec![RR::Txt(Txt {
+            name: "_tacita.shop.example.".try_into().unwrap(),
+            data: text.as_str().try_into().unwrap(),
+        })];
+        let dns = fake_dns::serve(records);
+        let messenger = Messenger::start_asking(client, vec![dns.address], |_| {}).unwrap();
+        let domain: Domain = "shop.example".parse().unwrap();
+        let company = || messenger.with_client(Client::company).unwrap();
+
+        messenger.become_company(&domain).unwrap();
+        messenger.0.prove_again(&domain).unwrap();
+        assert_eq!(company(), Some(domain.clone()));
+        messenger.with_client(Client::leave_company).unwrap();
+        messenger.0.prove_again(&domain).unwrap();
+        assert_eq!(company(), None);
+    }
 
     #[test]
     fn receivers_from_before_an_absence_end() {

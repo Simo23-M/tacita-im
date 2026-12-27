@@ -1,5 +1,6 @@
 #![allow(dead_code, reason = "each test file uses some of these")]
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -60,13 +61,18 @@ impl User {
         Self::start(Client::open(store.unwrap()).unwrap())
     }
 
-    fn start(client: Client) -> Self {
+    pub fn start(client: Client) -> Self {
+        Self::start_asking(client, Vec::new())
+    }
+
+    /// Asks these DNS servers.
+    pub fn start_asking(client: Client, resolvers: Vec<SocketAddr>) -> Self {
         let (sender, updates) = mpsc::channel();
         let on_update = move |update| {
             let _ = sender.send(update);
         };
         Self {
-            messenger: Messenger::start(client, on_update).unwrap(),
+            messenger: Messenger::start_asking(client, resolvers, on_update).unwrap(),
             updates,
         }
     }
