@@ -1,4 +1,4 @@
-//! Encrypted 1:1 conversations with MLS.
+//! Encrypted 1:1 conversations with MLS. Groups are in [`groups`].
 //!
 //! A device is one MLS member (see `docs/architecture.md`). All data goes in and
 //! out as bytes, because it comes from and goes to an untrusted network. No other
@@ -21,6 +21,8 @@
 //! Only one side may renew in each epoch, and the epoch's number says which, so two
 //! renewals never compete. A renewal travels with every message until an answer shows
 //! that it has arrived, so losing envelopes cannot separate the two sides.
+
+pub mod groups;
 
 use std::fmt;
 
@@ -128,11 +130,11 @@ impl ConversationId {
         Self(group.group_id().to_vec())
     }
 
-    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
         Self(bytes)
     }
 
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 }

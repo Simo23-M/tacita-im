@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
 use tacita_core::device::ConversationId;
 use tacita_core::invite::Invite;
@@ -137,6 +138,42 @@ impl Messenger {
         Ok(())
     }
 
+    /// Creates a group with only this device in it. Saves nothing if the relay does not
+    /// answer. Returns the queue that identifies it.
+    pub fn create_group(
+        &self,
+        relay: &RelayAddress,
+        name: &str,
+        own_name: &str,
+    ) -> Result<QueueId> {
+        Connection::new(relay).check_slots()?;
+        let queue = self.with_client(|client| client.create_group(relay, name, own_name))?;
+        self.receive_on_new(queue)?;
+        Ok(queue)
+    }
+
+    /// See [`Client::invite_to_group`].
+    pub fn invite_to_group(&self, group: QueueId, contact: &ConversationId) -> Result<()> {
+        self.with_client(|client| client.invite_to_group(group, contact))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::join_group`].
+    pub fn join_group(&self, group: &ConversationId, own_name: &str) -> Result<QueueId> {
+        let queue = self.with_client(|client| client.join_group(group, own_name))?;
+        self.receive_on_new(queue)?;
+        self.0.alarm.ring();
+        Ok(queue)
+    }
+
+    /// See [`Client::change_group`].
+    pub fn change_group(&self, group: QueueId, change: &GroupChange) -> Result<()> {
+        self.with_client(|client| client.change_group(group, change))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Saves a text, which leaves as soon as the relay can be reached.
     pub fn send(&self, conversation: &ConversationId, text: &str) -> Result<()> {
         self.with_client(|client| client.send(conversation, text))?;
@@ -227,8 +264,10 @@ impl Shared {
         let mut connections = HashMap::new();
         loop {
             let rings = self.alarm.rings();
+            // Groups first: once a change is made there are envelopes to send.
+            let changed = self.change_groups();
             let (sent, deleted) = (self.flush(&mut connections), self.delete_queues());
-            match sent.and(deleted) {
+            match changed.and(sent).and(deleted) {
                 Ok(()) => {
                     retry = Retry::default();
                     self.alarm.wait(rings, None);
@@ -269,6 +308,31 @@ impl Shared {
             }
         }
         problem.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    /// Makes the changes to groups that are waiting, and finds out those that this device
+    /// has missed.
+    fn change_groups(&self) -> Result<()> {
+        loop {
+            let tasks = self.with_client(Client::slot_tasks)?;
+            if tasks.is_empty() {
+                return Ok(());
+            }
+            for task in tasks {
+                // A new connection for each: slots must not look related.
+                let connection = Connection::new(task.slot.relay());
+                let slot = task.slot.queue();
+                let held = match &task.offer {
+                    Some(offer) => Some(connection.claim_slot(slot, offer)?),
+                    None => connection.read_slot(slot)?,
+                };
+                let event = self.with_client(|client| client.slot_holds(&task, held.as_deref()))?;
+                self.now_online();
+                if let Some(event) = event {
+                    (self.on_update)(Update::Received(event));
+                }
+            }
+        }
     }
 
     /// Deletes from the relay the queues of deleted chats.
@@ -346,8 +410,8 @@ impl Shared {
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
         if let Some(event) = event {
-            if matches!(event, Event::Connected(_)) {
-                // Perhaps a name was waiting to be sent.
+            if matches!(event, Event::Connected(_) | Event::Group(_)) {
+                // Perhaps a name was waiting to be sent, or a change to be made.
                 self.alarm.ring();
             }
             (self.on_update)(Update::Received(event));

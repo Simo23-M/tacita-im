@@ -4,6 +4,7 @@
 //! then points out `encode` and `client.rs`; `decode` needs a new arm too. Never
 //! reuse a number.
 
+use crate::device::{ConversationId, Identity};
 use crate::mailbox::Destination;
 use crate::{Error, Result};
 
@@ -11,6 +12,10 @@ const TEXT: u8 = 0;
 const REPLY_ADDRESS: u8 = 1;
 const CLOSED: u8 = 2;
 const NAME: u8 = 3;
+const GROUP_INVITE: u8 = 4;
+const GROUP_JOIN: u8 = 5;
+/// Kept in the history of this device. Refused if it arrives from outside.
+const NOTE: u8 = 128;
 
 /// Longest name, in characters.
 const MAX_NAME: usize = 60;
@@ -25,19 +30,40 @@ pub enum Content {
     Closed,
     /// How the sender wants to be called. Pass it through [`clean_name`].
     Name(String),
+    /// The sender invites the recipient to a group with this name.
+    GroupInvite(ConversationId, String),
+    /// The sender accepts, with a key package made for that group.
+    GroupJoin(ConversationId, Vec<u8>),
+    /// Something that happened in a group. Never sent: each device writes its own.
+    Note(Note),
+}
+
+/// What the author of a message, as recorded in the history, did in a group.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Note {
+    Created,
+    Added(Identity),
+    Removed(Identity),
+    Left,
+    Renamed(String),
+    /// Made someone an administrator, or no longer one.
+    Admin(Identity, bool),
+    /// Allowed everyone to add people, or only administrators.
+    Open(bool),
 }
 
 impl Content {
     pub fn encode(&self) -> Vec<u8> {
         let (kind, data) = match self {
-            Self::Text(text) => (TEXT, text.clone()),
-            Self::ReplyAddress(address) => (REPLY_ADDRESS, address.to_string()),
-            Self::Closed => (CLOSED, String::new()),
-            Self::Name(name) => (NAME, name.clone()),
+            Self::Text(text) => (TEXT, text.clone().into_bytes()),
+            Self::ReplyAddress(address) => (REPLY_ADDRESS, address.to_string().into_bytes()),
+            Self::Closed => (CLOSED, Vec::new()),
+            Self::Name(name) => (NAME, name.clone().into_bytes()),
+            Self::GroupInvite(group, name) => (GROUP_INVITE, about_group(group, name.as_bytes())),
+            Self::GroupJoin(group, key_package) => (GROUP_JOIN, about_group(group, key_package)),
+            Self::Note(note) => (NOTE, note.encode()),
         };
-        let mut bytes = vec![kind];
-        bytes.extend_from_slice(data.as_bytes());
-        bytes
+        [&[kind], data.as_slice()].concat()
     }
 
     /// Fails with [`Error::Unsupported`] for a kind added by a later version.
@@ -49,9 +75,76 @@ impl Content {
             CLOSED if data.is_empty() => Ok(Self::Closed),
             CLOSED => Err(Error::Malformed),
             NAME => Ok(Self::Name(read_text(data)?.to_owned())),
+            GROUP_INVITE => {
+                let (group, name) = read_group(data)?;
+                Ok(Self::GroupInvite(group, read_text(name)?.to_owned()))
+            }
+            GROUP_JOIN => {
+                let (group, key_package) = read_group(data)?;
+                Ok(Self::GroupJoin(group, key_package.to_vec()))
+            }
+            NOTE => Ok(Self::Note(Note::decode(data)?)),
             _ => Err(Error::Unsupported),
         }
     }
+}
+
+const CREATED: u8 = 0;
+const ADDED: u8 = 1;
+const REMOVED: u8 = 2;
+const LEFT: u8 = 3;
+const RENAMED: u8 = 4;
+const APPOINTED: u8 = 5;
+const DISMISSED: u8 = 6;
+const OPENED: u8 = 7;
+const RESTRICTED: u8 = 8;
+
+impl Note {
+    fn encode(&self) -> Vec<u8> {
+        let (kind, data) = match self {
+            Self::Created => (CREATED, &[][..]),
+            Self::Added(who) => (ADDED, who.as_bytes()),
+            Self::Removed(who) => (REMOVED, who.as_bytes()),
+            Self::Left => (LEFT, &[][..]),
+            Self::Renamed(name) => (RENAMED, name.as_bytes()),
+            Self::Admin(who, true) => (APPOINTED, who.as_bytes()),
+            Self::Admin(who, false) => (DISMISSED, who.as_bytes()),
+            Self::Open(true) => (OPENED, &[][..]),
+            Self::Open(false) => (RESTRICTED, &[][..]),
+        };
+        [&[kind], data].concat()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let (kind, data) = bytes.split_first().ok_or(Error::Malformed)?;
+        Ok(match *kind {
+            CREATED => Self::Created,
+            ADDED => Self::Added(Identity::from_bytes(data)),
+            REMOVED => Self::Removed(Identity::from_bytes(data)),
+            LEFT => Self::Left,
+            RENAMED => Self::Renamed(read_text(data)?.to_owned()),
+            APPOINTED => Self::Admin(Identity::from_bytes(data), true),
+            DISMISSED => Self::Admin(Identity::from_bytes(data), false),
+            OPENED => Self::Open(true),
+            RESTRICTED => Self::Open(false),
+            _ => return Err(Error::Unsupported),
+        })
+    }
+}
+
+/// The group's id, preceded by its length in one byte, and then `data`.
+fn about_group(group: &ConversationId, data: &[u8]) -> Vec<u8> {
+    let id = group.as_bytes();
+    let length = u8::try_from(id.len()).expect("OpenMLS makes ids of 16 bytes");
+    [&[length], id, data].concat()
+}
+
+fn read_group(data: &[u8]) -> Result<(ConversationId, &[u8])> {
+    let (&length, rest) = data.split_first().ok_or(Error::Malformed)?;
+    let (id, rest) = rest
+        .split_at_checked(length.into())
+        .ok_or(Error::Malformed)?;
+    Ok((ConversationId::from_bytes(id.to_vec()), rest))
 }
 
 /// A name that is safe to show in one line: short, and without the invisible characters
@@ -91,6 +184,23 @@ mod tests {
         check(Content::Text("ciao 🤫".into()));
         check(Content::Closed);
         check(Content::Name("Zoë".into()));
+        let group = ConversationId::from_bytes(vec![7; 16]);
+        check(Content::GroupInvite(group.clone(), "Gita 🏔".into()));
+        check(Content::GroupJoin(group, vec![0, 255]));
+        let who = Identity::from_bytes(&[3; 32]);
+        for note in [
+            Note::Created,
+            Note::Added(who.clone()),
+            Note::Removed(who.clone()),
+            Note::Left,
+            Note::Renamed("Gita".into()),
+            Note::Admin(who.clone(), true),
+            Note::Admin(who, false),
+            Note::Open(true),
+            Note::Open(false),
+        ] {
+            check(Content::Note(note));
+        }
         let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
         let mailbox = Mailbox::new(&relay).unwrap();
         check(Content::ReplyAddress(mailbox.destination().unwrap()));
@@ -115,5 +225,9 @@ mod tests {
         assert_eq!(error(&[CLOSED, 0]), Some(Error::Malformed));
         assert_eq!(error(&[NAME, 0xff]), Some(Error::Malformed));
         assert_eq!(error(&[200, 1, 2]), Some(Error::Unsupported));
+        assert_eq!(error(&[GROUP_INVITE]), Some(Error::Malformed));
+        assert_eq!(error(&[GROUP_JOIN, 5, 1, 2]), Some(Error::Malformed));
+        assert_eq!(error(&[NOTE]), Some(Error::Malformed));
+        assert_eq!(error(&[NOTE, 99]), Some(Error::Unsupported));
     }
 }

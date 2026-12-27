@@ -173,6 +173,27 @@ impl Mailbox {
         })
     }
 
+    /// What [`Mailbox::from_secret`] needs.
+    pub(crate) const SECRET_LEN: usize = 16 + 16 + KEY_LEN;
+
+    /// The same address and keys for everyone who has the secret, which must be random.
+    pub(crate) fn from_secret(relay: &RelayAddress, secret: &[u8]) -> Result<Self> {
+        let parts = (|| {
+            let (queue, rest) = secret.split_first_chunk()?;
+            let (read_key, seed) = rest.split_first_chunk()?;
+            Some((*queue, *read_key, seed))
+        })();
+        let (queue, read_key, seed) = parts.ok_or(Error::Crypto("read mailbox secret"))?;
+        let keys = RustCrypto::default()
+            .derive_hpke_keypair(hpke(), seed)
+            .map_err(|_| Error::Crypto("create mailbox key"))?;
+        Ok(Self {
+            address: QueueAddress::new(relay.clone(), QueueId::from_bytes(queue)),
+            read_key: ReadKey(read_key),
+            keys,
+        })
+    }
+
     pub(crate) fn save(&self, db: &Transaction) -> Result<()> {
         db.sql.execute(
             "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)

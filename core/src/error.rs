@@ -40,6 +40,19 @@ pub enum Error {
     #[error("the other side has closed this chat")]
     Closed,
 
+    #[error("only an administrator of the group can do this")]
+    NotAllowed,
+
+    #[error("already in this group, or waiting to be let in")]
+    AlreadyMember,
+
+    #[error("the group is full")]
+    GroupFull,
+
+    /// Without one nobody could ever change the group.
+    #[error("choose another administrator first")]
+    LastAdmin,
+
     /// It would not fit in what a relay accepts, and would wait forever.
     #[error("the message is too long")]
     TooLong,

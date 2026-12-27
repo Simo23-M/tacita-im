@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::sync::Barrier;
 
 use common::relay;
 use tacita_core::Error;
@@ -100,4 +101,17 @@ fn two_programs_cannot_open_it_together() {
     // Also when there is nothing to create or upgrade.
     let _second = Store::open(&path, &key).unwrap();
     assert_eq!(Store::open(&path, &key).err(), Some(Error::InUse));
+}
+
+#[test]
+fn many_databases_can_be_opened_at_once() {
+    let start = Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                start.wait();
+                Store::in_memory().unwrap();
+            });
+        }
+    });
 }

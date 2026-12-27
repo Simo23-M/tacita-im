@@ -78,10 +78,10 @@ one. Independent queues do not provide that order, so each group needs one
 agreed place to order its commits.
 
 Two devices do not need one: they take turns ([ADR 0018](adr/0018-renewing-keys.md)).
-For larger groups, the candidate design is a per-group *ordering log* on one relay: it accepts the
-first commit for an epoch and rejects the rest, without seeing contents. The cost
-is that this relay learns how active that group is. This must be settled by a
-separate ADR before groups or multi-device are built.
+A group uses *slots* on its relay: small boxes that only the first to come can fill. The
+members derive the address of the next slot from the current epoch's secrets, so the
+relay cannot tell that two slots belong to the same group
+([ADR 0022](adr/0022-groups.md)).
 
 ## A message, end to end
 
@@ -102,8 +102,8 @@ Delivery is at least once, so the core must discard duplicates.
 ## Transports
 
 Internet and, later, Bluetooth implement the same interface: carry opaque
-envelopes. Messages can be written offline. In larger groups, commits will wait until
-the ordering log is reachable.
+envelopes. Messages can be written offline. In groups, changes to the members
+or to the rules wait until the relay is reachable.
 
 ## Planned layout
 

@@ -5,9 +5,10 @@ use std::time::Duration;
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::mailbox::ReadKey;
-use ureq::Agent;
+use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector as _, TcpConnector};
+use ureq::{Agent, Body};
 
 use crate::tls::{TlsConnector, WRONG_KEY};
 
@@ -24,6 +25,9 @@ pub enum Error {
     /// Something else is answering in the relay's place.
     #[error("{WRONG_KEY}")]
     WrongKey,
+    /// From before groups existed (ADR 0022).
+    #[error("the relay must be updated before it can be used for groups")]
+    TooOld,
     #[error("the relay does not know the queue")]
     NoQueue,
     /// This device, or others with the same IP address, asked for too much.
@@ -99,7 +103,7 @@ impl Connection {
             .config()
             .timeout_global(Some(wait + FETCH_MARGIN))
             .build();
-        let mut response = request.call()?;
+        let response = request.call()?;
         let status = response.status().as_u16();
         if status == 204 {
             return Ok(None);
@@ -112,11 +116,7 @@ impl Connection {
             .filter(|text| text.len() == 32)
             .and_then(|text| u128::from_str_radix(text, 16).ok())
             .ok_or(Error::Malformed)?;
-        let payload = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_PAYLOAD)
-            .read_to_vec()?;
+        let payload = read_body(response)?;
         Ok(Some((EnvelopeId::from_bytes(id.to_be_bytes()), payload)))
     }
 
@@ -132,6 +132,42 @@ impl Connection {
         let request = self.agent.delete(self.url(queue));
         let response = request.header("Authorization", bearer(key)).call()?;
         expect(response.status().as_u16(), &[204, 404, 405])
+    }
+
+    /// Fails if the relay does not answer, or has no slots.
+    pub fn check_slots(&self) -> Result<(), Error> {
+        // Relays that have them refuse such an id. For the others nothing is there.
+        let url = format!("https://{}/s/none", self.host);
+        match self.agent.get(url).call()?.status().as_u16() {
+            404 => Err(Error::TooOld),
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes `payload` in a slot, unless something is there already. Returns what the
+    /// slot holds now.
+    pub fn claim_slot(&self, slot: QueueId, payload: &[u8]) -> Result<Vec<u8>, Error> {
+        let response = self.agent.put(self.slot_url(slot)).send(payload)?;
+        match response.status().as_u16() {
+            409 => read_body(response),
+            status => expect(status, &[200, 201]).map(|()| payload.to_vec()),
+        }
+    }
+
+    /// What a slot holds, or `None` if nobody has written it.
+    pub fn read_slot(&self, slot: QueueId) -> Result<Option<Vec<u8>>, Error> {
+        let response = self.agent.get(self.slot_url(slot)).call()?;
+        match response.status().as_u16() {
+            404 => Ok(None),
+            status => {
+                expect(status, &[200])?;
+                read_body(response).map(Some)
+            }
+        }
+    }
+
+    fn slot_url(&self, slot: QueueId) -> String {
+        format!("https://{}/s/{}", self.host, hex(slot.to_bytes()))
     }
 
     fn url(&self, queue: QueueId) -> String {
@@ -156,6 +192,11 @@ fn agent(relay: &RelayAddress) -> Agent {
         .build();
     let connector = ().chain(TcpConnector::default()).chain(TlsConnector::new(relay));
     Agent::with_parts(config, connector, DefaultResolver::default())
+}
+
+fn read_body(mut response: Response<Body>) -> Result<Vec<u8>, Error> {
+    let body = response.body_mut().with_config().limit(MAX_PAYLOAD);
+    Ok(body.read_to_vec()?)
 }
 
 fn expect(status: u16, allowed: &[u16]) -> Result<(), Error> {

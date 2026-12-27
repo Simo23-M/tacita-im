@@ -37,7 +37,8 @@ data it exchanges. Must not learn contents or queue addresses.
 **A malicious contact or group member.** Can leak whatever they receive. Must not
 impersonate others, crash the app with crafted input, read messages sent before
 they joined or after they were removed, or learn another person's IP address,
-even by running their own relay.
+even by running their own relay. In a group, must not change the members or the rules
+beyond what the administrators allow ([ADR 0022](adr/0022-groups.md)).
 
 **A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
 scale, or write to people who never agreed to be contacted.

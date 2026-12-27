@@ -2,7 +2,9 @@
 //!
 //! Each action is one database transaction. This is where the rule "save together
 //! what belongs together" is applied, so apps should use [`Client`] and not the
-//! modules below it.
+//! modules below it. The actions about groups are in [`groups`].
+
+pub mod groups;
 
 use std::time::{Duration, SystemTime};
 
@@ -16,6 +18,8 @@ use crate::invite::Invite;
 use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
 use crate::{Error, Result};
+
+use groups::Membership;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
 const MAX_TEXT: usize = 32 * 1024;
@@ -32,6 +36,8 @@ pub enum Event {
     Closed(ConversationId),
     /// The other side has said how it wants to be called.
     Named(ConversationId),
+    /// The members or the rules of a group have changed.
+    Group(ConversationId),
     /// The envelope was invalid, or from a newer version of Tacita.
     Refused(Error),
 }
@@ -41,6 +47,9 @@ pub enum Event {
 pub struct Message {
     /// Written on this device, not received.
     pub outgoing: bool,
+    /// In a group, which member it is from. `None` if it is from this device, or in a
+    /// chat between two people.
+    pub sender: Option<Identity>,
     /// Not yet with the relay. Only possible if `outgoing`.
     pub waiting: bool,
     /// By this device's clock.
@@ -48,7 +57,8 @@ pub struct Message {
     pub content: Content,
 }
 
-/// One entry in the list of chats. It starts as an invite that nobody has used.
+/// One entry in the list of chats. It starts as an invite that nobody has used, or as a
+/// group that has not let this device in yet.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Chat {
     /// Where its messages arrive. Identifies the chat on this device.
@@ -60,6 +70,8 @@ pub struct Chat {
     /// How the other side introduces itself, or empty. Nobody has checked it: only the
     /// identities prove who it is.
     pub peer_name: String,
+    /// The name of the group, if this is one.
+    pub group: Option<String>,
     /// Missing until someone uses the invite.
     pub conversation: Option<ConversationId>,
     /// Whether [`Client::send`] works already.
@@ -78,7 +90,10 @@ pub struct Client {
 impl Client {
     /// Creates the device's identity if the database is new.
     pub fn open(mut store: Store) -> Result<Self> {
-        store.transaction(|db| Device::open(db).map(drop))?;
+        store.transaction(|db| {
+            let device = Device::open(db)?;
+            note_peers(db, &device)
+        })?;
         Ok(Self { store })
     }
 
@@ -113,7 +128,9 @@ impl Client {
             let mut invites = Vec::new();
             for mailbox in Mailbox::load_all(db)? {
                 let key_package: Option<Vec<u8>> = db.sql.query_row(
-                    "SELECT key_package FROM mailboxes WHERE queue = ?1",
+                    "SELECT CASE WHEN EXISTS (SELECT 1 FROM groups WHERE mailbox = queue)
+                            THEN NULL ELSE key_package END
+                     FROM mailboxes WHERE queue = ?1",
                     [mailbox.address().queue().to_bytes()],
                     |row| row.get(0),
                 )?;
@@ -141,11 +158,13 @@ impl Client {
                 device.start_conversation(&invite.identity, &invite.key_package)?;
             Outbox::new(db).push(&invite.destination, &welcome)?;
             db.sql.execute(
-                "INSERT INTO conversations (id, mailbox, peer) VALUES (?1, ?2, ?3)",
+                "INSERT INTO conversations (id, mailbox, peer, peer_identity)
+                 VALUES (?1, ?2, ?3, ?4)",
                 params![
                     conversation.as_bytes(),
                     mailbox.address().queue().to_bytes(),
                     invite.destination.to_string(),
+                    invite.identity.as_bytes(),
                 ],
             )?;
             // Sent encrypted, so the relay cannot read it.
@@ -169,11 +188,14 @@ impl Client {
     /// Every chat, including unused invites, oldest first.
     pub fn chats(&mut self) -> Result<Vec<Chat>> {
         self.store.transaction(|db| {
-            let sql = "SELECT queue, name, conversations.id, peer IS NOT NULL, coalesce(closed, 0),
+            let sql = "SELECT queue, mailboxes.name, conversations.id,
+                              peer IS NOT NULL OR groups.id = conversations.id,
+                              coalesce(closed, 0),
                               (SELECT count(*) FROM messages WHERE number > seen
-                               AND conversation = conversations.id AND NOT outgoing),
-                              own_name, coalesce(peer_name, '')
-                       FROM mailboxes LEFT JOIN conversations ON mailbox = queue
+                               AND conversation = conversations.id AND NOT outgoing AND NOT note),
+                              own_name, coalesce(peer_name, ''), groups.name
+                       FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
+                       LEFT JOIN groups ON groups.mailbox = queue
                        ORDER BY mailboxes.rowid";
             db.sql
                 .prepare(sql)?
@@ -183,11 +205,12 @@ impl Client {
                         queue: QueueId::from_bytes(row.get(0)?),
                         name: row.get(1)?,
                         conversation: id.map(ConversationId::from_bytes),
-                        connected: row.get(3)?,
+                        connected: row.get::<_, Option<bool>>(3)?.unwrap_or_default(),
                         closed: row.get(4)?,
                         unread: row.get(5)?,
                         own_name: row.get(6)?,
                         peer_name: row.get(7)?,
+                        group: row.get(8)?,
                         last: None,
                     })
                 })?
@@ -239,7 +262,12 @@ impl Client {
             let Some(id) = conversation else {
                 return Ok(());
             };
-            match send_name(db, &ConversationId::from_bytes(id)) {
+            let id = ConversationId::from_bytes(id);
+            let sent = match Membership::find(db, &id)? {
+                Some(group) => group.introduce(db, &Device::open(db)?, name),
+                None => send_name(db, &id),
+            };
+            match sent {
                 // It leaves on connecting, or it no longer matters.
                 Err(Error::NotConnected | Error::Closed) => Ok(()),
                 result => result,
@@ -258,7 +286,8 @@ impl Client {
         })
     }
 
-    /// Deletes a chat, or an invite, with its messages and keys. What remains is to
+    /// Deletes a chat, or an invite, with its messages and keys. If it is a group, this
+    /// device leaves it, unless it is the only administrator among others. What remains is to
     /// send a last envelope that tells the other side, and to delete the queue from
     /// the relay: see [`Client::queues_to_delete`].
     pub fn delete_chat(&mut self, queue: QueueId) -> Result<()> {
@@ -279,7 +308,9 @@ impl Client {
                 .query_row(sql, [queue.to_bytes()], |row| row.get(0))
                 .optional()?;
             if let Some(id) = conversation {
-                delete_conversation(db, &device, &ConversationId::from_bytes(id))?;
+                delete_conversation(db, &device, queue, &ConversationId::from_bytes(id))?;
+            } else {
+                groups::leave(db, &device, queue)?;
             }
             mailbox.retire(db)
         })
@@ -324,11 +355,17 @@ impl Client {
         }
         let content = Content::Text(text.to_owned());
         self.store.transaction(|db| {
-            let envelope = enqueue(db, conversation, &content)?;
-            let message = record(db, conversation, true, &content)?;
+            let group = Membership::find(db, conversation)?;
+            let envelopes = match &group {
+                Some(group) => group.broadcast(db, &Device::open(db)?, &content)?,
+                None => vec![enqueue(db, conversation, &content)?],
+            };
+            let message = record(db, conversation, Author::Me, &content)?;
             let sql = "UPDATE outbox SET message = ?2 WHERE id = ?1";
-            db.sql.execute(sql, params![envelope.to_bytes(), message])?;
-            Ok(())
+            for envelope in envelopes {
+                db.sql.execute(sql, params![envelope.to_bytes(), message])?;
+            }
+            group.map_or(Ok(()), |group| group.renew_if_due(db, &Device::open(db)?))
         })
     }
 
@@ -396,6 +433,9 @@ impl Client {
 
 fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option<Event>> {
     let device = Device::open(db)?;
+    if let Some(event) = groups::receive(db, &device, mailbox, message)? {
+        return Ok(event);
+    }
     let queue = mailbox.address().queue().to_bytes();
     let row: Option<(Vec<u8>, bool)> = db
         .sql
@@ -407,9 +447,11 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
         .optional()?;
     let Some((conversation, connected)) = row else {
         let conversation = device.join(message)?;
-        let sql = "INSERT INTO conversations (id, mailbox) VALUES (?1, ?2)";
-        db.sql
-            .execute(sql, params![conversation.as_bytes(), queue])?;
+        let peer = device.peer(&conversation)?;
+        db.sql.execute(
+            "INSERT INTO conversations (id, mailbox, peer_identity) VALUES (?1, ?2, ?3)",
+            params![conversation.as_bytes(), queue, peer.as_bytes()],
+        )?;
         let sql = "UPDATE mailboxes SET key_package = NULL WHERE queue = ?1";
         db.sql.execute(sql, [queue])?;
         return Ok(None);
@@ -452,8 +494,17 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
             )?;
             Event::Named(conversation)
         }
+        Content::GroupInvite(ref group, ref name) => {
+            groups::offered(db, &conversation, group, name)?;
+            record(db, &conversation, Author::Peer, &content)?;
+            Event::Message(conversation, content)
+        }
+        Content::GroupJoin(group, key_package) => {
+            groups::accepted(db, &device, &conversation, &group, key_package)?
+        }
+        Content::Note(_) => Event::Refused(Error::Rejected),
         Content::Text(_) => {
-            record(db, &conversation, false, &content)?;
+            record(db, &conversation, Author::Peer, &content)?;
             Event::Message(conversation, content)
         }
     };
@@ -466,7 +517,9 @@ fn read_history(
     limit: u32,
 ) -> Result<Vec<Message>> {
     let sql = "SELECT outgoing, time, content,
-                      EXISTS (SELECT 1 FROM outbox WHERE message = messages.number)
+                      NOT delivered
+                      AND EXISTS (SELECT 1 FROM outbox WHERE message = messages.number),
+                      sender
                FROM messages WHERE conversation = ?1 ORDER BY number DESC LIMIT ?2";
     let mut messages = db
         .sql
@@ -477,12 +530,14 @@ fn read_history(
                 row.get(1)?,
                 row.get::<_, Vec<u8>>(2)?,
                 row.get(3)?,
+                row.get::<_, Option<Vec<u8>>>(4)?,
             ))
         })?
         .map(|row| {
-            let (outgoing, seconds, content, waiting) = row?;
+            let (outgoing, seconds, content, waiting, sender) = row?;
             Ok(Message {
                 outgoing,
+                sender: sender.map(|identity| Identity::from_bytes(&identity)),
                 waiting,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content: Content::decode(&content).map_err(|_| Error::Damaged)?,
@@ -514,6 +569,7 @@ fn destination(db: &Transaction, conversation: &ConversationId) -> Result<Destin
 fn delete_conversation(
     db: &Transaction,
     device: &Device,
+    queue: QueueId,
     conversation: &ConversationId,
 ) -> Result<()> {
     let id = conversation.as_bytes();
@@ -521,14 +577,17 @@ fn delete_conversation(
     let sql = "DELETE FROM outbox WHERE message IN
                (SELECT number FROM messages WHERE conversation = ?1)";
     db.sql.execute(sql, [id])?;
-    match destination(db, conversation) {
-        Ok(peer) => {
-            enqueue(db, conversation, &Content::Closed)?;
-            Outbox::new(db).orphan(peer.address())?;
+    if !groups::leave(db, device, queue)? {
+        match destination(db, conversation) {
+            Ok(peer) => {
+                enqueue(db, conversation, &Content::Closed)?;
+                Outbox::new(db).orphan(peer.address())?;
+            }
+            // There is nobody to tell, or they were first.
+            Err(Error::NotConnected | Error::Closed) => {}
+            Err(error) => return Err(error),
         }
-        // There is nobody to tell, or they were first.
-        Err(Error::NotConnected | Error::Closed) => {}
-        Err(error) => return Err(error),
+        groups::forget_contact(db, conversation)?;
     }
     device.delete_conversation(conversation)?;
     db.sql
@@ -559,21 +618,63 @@ fn enqueue(
     Outbox::new(db).push(&peer, &message)
 }
 
+/// Who a message in the history is from.
+#[derive(Clone, Copy)]
+enum Author<'a> {
+    Me,
+    /// The other side of a chat between two people.
+    Peer,
+    Member(&'a Identity),
+}
+
 /// Adds a message to the history and returns its number.
 fn record(
     db: &Transaction,
     conversation: &ConversationId,
-    outgoing: bool,
+    author: Author,
     content: &Content,
 ) -> Result<i64> {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    // A clock set before 1970 is not worth losing a message for.
-    let seconds = now.unwrap_or_default().as_secs();
+    let sender = match author {
+        Author::Member(identity) => Some(identity.as_bytes()),
+        Author::Me | Author::Peer => None,
+    };
     db.sql.execute(
-        "INSERT INTO messages (conversation, outgoing, time, content) VALUES (?1, ?2, ?3, ?4)",
-        params![conversation.as_bytes(), outgoing, seconds, content.encode()],
+        "INSERT INTO messages (conversation, outgoing, sender, note, time, content)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            conversation.as_bytes(),
+            matches!(author, Author::Me),
+            sender,
+            matches!(content, Content::Note(_)),
+            now(),
+            content.encode()
+        ],
     )?;
     Ok(db.sql.last_insert_rowid())
+}
+
+/// Seconds since 1970.
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    // A clock set before then is not worth losing a message for.
+    now.unwrap_or_default().as_secs()
+}
+
+/// Records who the other side is in chats from before groups existed.
+fn note_peers(db: &Transaction, device: &Device) -> Result<()> {
+    let sql = "SELECT id FROM conversations
+               WHERE peer_identity IS NULL AND id NOT IN (SELECT id FROM groups)";
+    let ids: Vec<Vec<u8>> = db
+        .sql
+        .prepare(sql)?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        let peer = device.peer(&ConversationId::from_bytes(id.clone()))?;
+        let sql = "UPDATE conversations SET peer_identity = ?2 WHERE id = ?1";
+        db.sql.execute(sql, params![id, peer.as_bytes()])?;
+    }
+    Ok(())
 }
 
 /// Until relays can forward messages, both sides must use the same one: contacting
@@ -587,7 +688,11 @@ fn ensure_same_relay(relay: &RelayAddress, peer: &Destination) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+    use crate::content::Note;
+    use crate::device::groups::{Card, MAX_MEMBERS};
 
     /// Limits the database to `pages`, and returns its current size.
     fn limit(client: &mut Client, pages: u32) -> u32 {
@@ -599,7 +704,7 @@ mod tests {
         client.store.transaction(work).unwrap()
     }
 
-    fn run(client: &mut Client, sql: &str) {
+    fn execute(client: &mut Client, sql: &str) {
         let work = |db: &Transaction| Ok(db.sql.execute_batch(sql)?);
         client.store.transaction(work).unwrap();
     }
@@ -651,8 +756,181 @@ mod tests {
         alice.sent(notice.id).unwrap();
         alice.queue_deleted(queue).unwrap();
         // Random ids of envelopes. They say nothing about the chat.
-        run(&mut alice, "DELETE FROM inbox");
+        execute(&mut alice, "DELETE FROM inbox");
         assert_eq!(rows(&mut alice), empty);
+    }
+
+    /// Passes everything on until nothing is left to do.
+    fn run(people: &mut [&mut Client], slots: &mut HashMap<QueueAddress, Vec<u8>>) {
+        loop {
+            let mut work = Vec::new();
+            for client in people.iter_mut() {
+                for task in client.slot_tasks().unwrap() {
+                    if let Some(offer) = &task.offer {
+                        slots.entry(task.slot.clone()).or_insert(offer.clone());
+                    }
+                    let held = slots.get(&task.slot).map(Vec::as_slice);
+                    client.slot_holds(&task, held).unwrap();
+                }
+                while let Some(envelope) = client.next_to_send(&[]).unwrap() {
+                    client.sent(envelope.id).unwrap();
+                    assert!(envelope.payload.len() <= 64 * 1024, "too big for a relay");
+                    work.push(envelope);
+                }
+            }
+            if work.is_empty() {
+                return;
+            }
+            for envelope in work {
+                let queue = envelope.to.queue();
+                for client in people.iter_mut() {
+                    let event = client.receive(queue, envelope.id, &envelope.payload);
+                    assert!(!matches!(event, Ok(Some(Event::Refused(_))) | Err(_)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_that_was_left_leaves_no_keys_and_no_messages() {
+        let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let (mut alice, mut bob, mut slots) = (client(), client(), HashMap::new());
+        let empty = rows(&mut bob);
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let chat = bob.accept(&alice.invite(&relay).unwrap(), &relay).unwrap();
+        run(&mut [&mut alice, &mut bob], &mut slots);
+        let queue = alice.create_group(&relay, "Gita", "Alice").unwrap();
+        alice.invite_to_group(queue, &chat).unwrap();
+        run(&mut [&mut alice, &mut bob], &mut slots);
+        let group = alice.chats().unwrap().pop().unwrap().conversation.unwrap();
+        // While waiting to be let in.
+        let queue = bob.join_group(&group, "Bob").unwrap();
+        bob.delete_chat(queue).unwrap();
+        while let Some(envelope) = bob.next_to_send(&[]).unwrap() {
+            bob.sent(envelope.id).unwrap();
+        }
+
+        // As a member, with a change on its way and a message that came early.
+        let queue = alice.chats().unwrap().pop().unwrap().queue;
+        alice.invite_to_group(queue, &chat).unwrap();
+        run(&mut [&mut alice, &mut bob], &mut slots);
+        let queue = bob.join_group(&group, "Bob").unwrap();
+        run(&mut [&mut alice, &mut bob], &mut slots);
+        bob.send(&group, "ciao").unwrap();
+        assert_eq!(bob.slot_tasks().unwrap().len(), 1);
+        let sql = "INSERT INTO early (group_id, message) SELECT id, x'00' FROM groups";
+        execute(&mut bob, sql);
+        bob.delete_chat(queue).unwrap();
+
+        // An invite that nobody answers belongs to the chat it came from.
+        let queue = alice.create_group(&relay, "Mare", "Alice").unwrap();
+        alice.invite_to_group(queue, &chat).unwrap();
+        run(&mut [&mut alice, &mut bob], &mut slots);
+        let queue = queue_of(&mut bob, &chat);
+        bob.delete_chat(queue).unwrap();
+        while let Some(envelope) = bob.next_to_send(&[]).unwrap() {
+            bob.sent(envelope.id).unwrap();
+        }
+        for queue in bob.queues_to_delete().unwrap() {
+            bob.queue_deleted(queue.address.queue()).unwrap();
+        }
+        execute(&mut bob, "DELETE FROM inbox");
+        assert_eq!(rows(&mut bob), empty);
+    }
+
+    #[test]
+    fn a_member_with_a_modified_app_cannot_confuse_the_others() {
+        let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let (mut alice, mut mallory, mut slots) = (client(), client(), HashMap::new());
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let invite = alice.invite(&relay).unwrap();
+        let chat = mallory.accept(&invite, &relay).unwrap();
+        run(&mut [&mut alice, &mut mallory], &mut slots);
+        let queue = alice.create_group(&relay, "Gita", "Alice").unwrap();
+        let group = alice.chats().unwrap().pop().unwrap().conversation.unwrap();
+
+        // Brings in someone else, whom Alice has not invited.
+        alice.invite_to_group(queue, &chat).unwrap();
+        run(&mut [&mut alice, &mut mallory], &mut slots);
+        let eve = client().store.transaction(|db| {
+            let card = Card {
+                name: "Eve".into(),
+                destination: Mailbox::new(&relay)?.destination()?,
+            };
+            Device::open(db)?.group_key_package(&card)
+        });
+        let join = Content::GroupJoin(group.clone(), eve.unwrap());
+        let send = |db: &Transaction| enqueue(db, &chat, &join).map(drop);
+        mallory.store.transaction(send).unwrap();
+        let envelope = mallory.next_to_send(&[]).unwrap().unwrap();
+        mallory.sent(envelope.id).unwrap();
+        let event = alice.receive(envelope.to.queue(), envelope.id, &envelope.payload);
+        assert!(matches!(
+            event,
+            Ok(Some(Event::Refused(Error::WrongIdentity)))
+        ));
+        assert_eq!(alice.group(queue).unwrap().people.len(), 1);
+
+        // Leaves twice.
+        alice.invite_to_group(queue, &chat).unwrap();
+        run(&mut [&mut alice, &mut mallory], &mut slots);
+        mallory.join_group(&group, "Mallory").unwrap();
+        run(&mut [&mut alice, &mut mallory], &mut slots);
+        for _ in 0..2 {
+            let leave = |db: &Transaction| {
+                let membership = Membership::find(db, &group)?.unwrap();
+                membership.broadcast(db, &Device::open(db)?, &Content::Closed)
+            };
+            mallory.store.transaction(leave).unwrap();
+        }
+        while let Some(envelope) = mallory.next_to_send(&[]).unwrap() {
+            mallory.sent(envelope.id).unwrap();
+            let queue = envelope.to.queue();
+            let event = alice.receive(queue, envelope.id, &envelope.payload);
+            assert!(matches!(event, Ok(Some(Event::Group(_)))));
+        }
+        let left = |message: &Message| matches!(message.content, Content::Note(Note::Left));
+        let history = alice.history(&group, 100).unwrap();
+        assert_eq!(history.into_iter().filter(left).count(), 1);
+    }
+
+    #[test]
+    fn a_full_group_still_fits_in_the_relay() {
+        let client = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let relay = RelayAddress::new([1; 32], &"a".repeat(60)).unwrap();
+        let (mut alice, mut slots) = (client(), HashMap::new());
+        let queue = alice.create_group(&relay, "Gita", &"é".repeat(60)).unwrap();
+        let group = alice.chats().unwrap().pop().unwrap().conversation.unwrap();
+        let mut others = Vec::new();
+        for _ in 0..MAX_MEMBERS {
+            let mut other = client();
+            let invite = alice.invite(&relay).unwrap();
+            let chat = other.accept(&invite, &relay).unwrap();
+            run(&mut [&mut alice, &mut other], &mut slots);
+            if others.len() + 1 == MAX_MEMBERS {
+                let full = alice.invite_to_group(queue, &chat);
+                assert_eq!(full, Err(Error::GroupFull));
+                break;
+            }
+            alice.invite_to_group(queue, &chat).unwrap();
+            run(&mut [&mut alice, &mut other], &mut slots);
+            other.join_group(&group, &"é".repeat(60)).unwrap();
+            // The others stay away, or this test would take minutes.
+            run(&mut [&mut alice, &mut other], &mut slots);
+            others.push(other);
+        }
+        let last = others.last_mut().unwrap();
+        let queue = queue_of(last, &group);
+        assert_eq!(last.group(queue).unwrap().people.len(), MAX_MEMBERS);
+        last.send(&group, "eccomi").unwrap();
+        run(&mut [&mut alice, last], &mut slots);
+        assert_eq!(alice.history(&group, 1).unwrap().len(), 1);
+    }
+
+    fn queue_of(client: &mut Client, conversation: &ConversationId) -> QueueId {
+        let mut chats = client.chats().unwrap().into_iter();
+        let chat = chats.find(|chat| chat.conversation.as_ref() == Some(conversation));
+        chat.unwrap().queue
     }
 
     #[test]
@@ -669,11 +947,11 @@ mod tests {
             // Fails inside OpenMLS, whose errors also cover invalid messages.
             let fail = "CREATE TRIGGER fail BEFORE INSERT ON openmls_group_data
                         BEGIN SELECT RAISE(ABORT, 'disk failure'); END";
-            run(&mut alice, fail);
+            execute(&mut alice, fail);
             let result = alice.receive(queue, envelope.id, &envelope.payload);
             assert!(matches!(result, Err(Error::Storage(_))));
 
-            run(&mut alice, "DROP TRIGGER fail");
+            execute(&mut alice, "DROP TRIGGER fail");
             let result = alice.receive(queue, envelope.id, &envelope.payload);
             assert!(!matches!(result, Ok(Some(Event::Refused(_))) | Err(_)));
             bob.sent(envelope.id).unwrap();
