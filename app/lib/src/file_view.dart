@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/strings.dart';
 import 'media_image.dart';
 import 'model.dart';
+import 'playback.dart';
+import 'player.dart';
 import 'problem.dart';
 import 'rust/api.dart';
 import 'screens/viewer.dart';
@@ -15,7 +17,7 @@ import 'screens/viewer.dart';
 /// The most pixels worth reading for a picture in a chat.
 const chatSide = 640;
 
-/// A picture in a chat: what is known of it until it arrives, and then itself.
+/// A file in a chat: what is known of it until it arrives, and then itself.
 class FileView extends StatelessWidget {
   const FileView(this.file, {required this.outgoing, super.key});
 
@@ -24,36 +26,50 @@ class FileView extends StatelessWidget {
 
   /// How large it is drawn, with its own proportions unless they are extreme.
   static Size sizeOf(ChatFile file, double available) {
-    final longest = file.kind == FileKind.sticker ? 160.0 : 280.0;
+    if (file.kind == FileKind.voice) return VoiceView.size;
+    final longest = switch (file.kind) {
+      FileKind.sticker => 160.0,
+      FileKind.videoNote => 200.0,
+      _ => 280.0,
+    };
     final most = min(longest, available);
+    if (file.kind == FileKind.videoNote) return Size.square(most);
     final ratio = (file.width / max(file.height, 1)).clamp(0.4, 2.5);
     return ratio > 1 ? Size(most, most / ratio) : Size(most * ratio, most);
   }
 
   @override
   Widget build(BuildContext context) {
+    if (file.kind == FileKind.voice) return VoiceView(file);
     final strings = Strings.of(context);
-    final tacita = ModelScope.read(context).tacita;
+    final model = ModelScope.read(context);
+    final tacita = model.tacita;
     final sticker = file.kind == FileKind.sticker;
-    // While it is being sent it is already on this device.
-    final here =
-        file.state == FileState.here || file.state == FileState.sending;
+    final note = file.kind == FileKind.videoNote;
+    final video = note || file.kind == FileKind.video;
+    final here = file.playable;
     final label = describeFile(file.kind, strings);
     final size = sizeOf(file, MediaQuery.sizeOf(context).width * 0.8);
-    return Semantics(
+    final view = Semantics(
       label: label,
       button: true,
       child: GestureDetector(
         onTap: switch (file.state) {
           _ when here && sticker =>
             outgoing ? null : () => unawaited(_keep(context)),
+          _ when here && note => switch (model.system?.player) {
+            final player? => () => unawaited(
+              toggle(context, player, file.message, () => file.read(model)),
+            ),
+            null => null,
+          },
           _ when here => () => unawaited(
             Navigator.of(
               context,
             ).push(MaterialPageRoute<void>(builder: (_) => ViewerScreen(file))),
           ),
           FileState.fetching => null,
-          _ => () => unawaited(_fetch(context)),
+          _ => () => unawaited(fetchFile(context, file)),
         },
         child: SizedBox.fromSize(
           size: size,
@@ -63,9 +79,13 @@ class FileView extends StatelessWidget {
               if (file.preview.isNotEmpty && !(sticker && here))
                 ImageFiltered(
                   imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  // Of a video there is nothing better to show until it plays.
+                  enabled: !(video && here),
                   child: _image(MediaImage.preview(tacita, file)),
                 ),
-              if (here)
+              if (here && video)
+                _Video(file, model.system?.player)
+              else if (here)
                 _image(
                   MediaImage.file(tacita, file.message, side: chatSide),
                   fit: sticker ? BoxFit.contain : BoxFit.cover,
@@ -77,6 +97,7 @@ class FileView extends StatelessWidget {
         ),
       ),
     );
+    return note ? ClipOval(child: view) : view;
   }
 
   Widget _image(MediaImage image, {BoxFit fit = BoxFit.cover}) => Image(
@@ -88,12 +109,6 @@ class FileView extends StatelessWidget {
     errorBuilder: (_, _, _) =>
         const Center(child: Icon(Icons.broken_image_outlined)),
   );
-
-  Future<void> _fetch(BuildContext context) async {
-    final model = ModelScope.read(context);
-    await attempt(context, () => model.tacita.fetchFile(message: file.message));
-    await model.reload();
-  }
 
   Future<void> _keep(BuildContext context) async {
     final strings = Strings.of(context);
@@ -130,6 +145,68 @@ class FileView extends StatelessWidget {
   }
 }
 
+/// What a video shows above its first moment: that it can be played or, for a note, itself.
+class _Video extends StatelessWidget {
+  const _Video(this.file, this.player);
+
+  final ChatFile file;
+  final Player? player;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = this.player;
+    if (player == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final playing =
+            player.playing == file.message && file.kind == FileKind.videoNote;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (playing)
+              if (player.texture case final texture?)
+                VideoFrame(
+                  texture,
+                  width: file.width,
+                  height: file.height,
+                  fit: BoxFit.cover,
+                ),
+            if (!(playing && player.running) && file.state == FileState.here)
+              Center(
+                child: _Pill([
+                  const Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                  Text(
+                    describeDuration(Duration(milliseconds: file.duration)),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ]),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Something to read above a picture, whatever its colours.
+class _Pill extends StatelessWidget {
+  const _Pill(this.children);
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    margin: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: Colors.black54,
+      borderRadius: BorderRadius.circular(24),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: children),
+  );
+}
+
 /// How far it is, or what to do to have it.
 class _Progress extends StatelessWidget {
   const _Progress(this.file, this.strings);
@@ -145,45 +222,39 @@ class _Progress extends StatelessWidget {
       _ => null,
     };
     const white = Colors.white;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: Colors.black54,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: text == null
-          ? SizedBox.square(
-              dimension: 24,
-              child: CircularProgressIndicator(
-                // Turns until there is something to measure.
-                value: file.progress == 0 ? null : file.progress,
-                strokeWidth: 2.5,
-                color: white,
-                semanticsLabel: file.state == FileState.sending
-                    ? strings.fileSending
-                    : strings.fileFetching,
-              ),
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  file.state == FileState.gone ? Icons.refresh : Icons.download,
-                  color: white,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    text,
-                    style: const TextStyle(color: white, fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-    );
+    return _Pill([
+      if (text == null)
+        SizedBox.square(
+          dimension: 24,
+          child: CircularProgressIndicator(
+            // Turns until there is something to measure.
+            value: file.progress == 0 ? null : file.progress,
+            strokeWidth: 2.5,
+            color: white,
+            semanticsLabel: file.state == FileState.sending
+                ? strings.fileSending
+                : strings.fileFetching,
+          ),
+        )
+      else ...[
+        Icon(
+          file.state == FileState.gone ? Icons.refresh : Icons.download,
+          color: white,
+          size: 20,
+        ),
+        Flexible(
+          child: Text(text, style: const TextStyle(color: white, fontSize: 13)),
+        ),
+      ],
+    ]);
   }
+}
+
+/// Asks for a file that has not come by itself.
+Future<void> fetchFile(BuildContext context, ChatFile file) async {
+  final model = ModelScope.read(context);
+  await attempt(context, () => model.tacita.fetchFile(message: file.message));
+  await model.reload();
 }
 
 String describeFile(FileKind kind, Strings strings) => switch (kind) {

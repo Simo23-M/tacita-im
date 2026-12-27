@@ -1,9 +1,11 @@
 package im.tacita.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
@@ -43,7 +45,7 @@ class Bridge(private val app: App) {
                 show(Intent.createChooser(send, null))
                 result.success(null)
             }
-            "pickPicture" -> files.pick(result)
+            "pick" -> files.pick(video = call.argument<Boolean>("video")!!, result)
             "saveFile" -> files.save(
                 name = call.argument<String>("name")!!,
                 type = call.argument<String>("type")!!,
@@ -91,12 +93,16 @@ class Bridge(private val app: App) {
     }
 
     private fun turnOn(result: MethodChannel.Result) {
-        val finish = {
+        val finish = { _: Boolean ->
             // Without permission it would work unseen, which is worse than not working.
             if (notices.allowed) BackgroundService.turnOn(app)
             result.success(status())
         }
-        app.activity?.askForNotifications(finish) ?: finish()
+        val activity = app.activity
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return finish(true)
+        }
+        activity.askFor(Manifest.permission.POST_NOTIFICATIONS, finish)
     }
 
     private fun status() = mapOf(

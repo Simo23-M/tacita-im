@@ -76,13 +76,19 @@ void OnChosen(GtkFileChooserNative* dialog, gint response, FlMethodCall* held) {
 
 }  // namespace
 
-void PickPicture(GtkWindow* window, FlMethodCall* call) {
+void Pick(GtkWindow* window, FlMethodCall* call) {
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       nullptr, window, GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
   GtkFileFilter* filter = gtk_file_filter_new();
   for (const char* type :
        {"image/jpeg", "image/png", "image/gif", "image/webp"}) {
     gtk_file_filter_add_mime_type(filter, type);
+  }
+  FlValue* video =
+      fl_value_lookup_string(fl_method_call_get_args(call), "video");
+  if (fl_value_get_bool(video)) {
+    gtk_file_filter_add_mime_type(filter, "video/mp4");
+    gtk_file_filter_add_mime_type(filter, "video/quicktime");
   }
   gtk_file_chooser_set_filter(GTK_FILE_CHOOSER(dialog), filter);
   Show(dialog, call, OnPicked);

@@ -3,6 +3,8 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "player.h"
+#include "recorder.h"
 #include "system.h"
 
 struct _MyApplication {
@@ -10,6 +12,8 @@ struct _MyApplication {
   // The only window. It exists also while nobody sees it.
   GtkWindow* window;
   System* system;
+  Player* player;
+  Recorder* recorder;
   FlBasicMessageChannel* lifecycle;
   // Started with the session: show nothing until asked.
   gboolean in_background;
@@ -80,6 +84,11 @@ static void create_window(MyApplication* self) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view));
   self->system =
       new System(G_APPLICATION(self), messenger, [self] { show_window(self); });
+
+  gst_init(nullptr, nullptr);
+  self->player = new Player(
+      messenger, fl_engine_get_texture_registrar(fl_view_get_engine(view)));
+  self->recorder = new Recorder(messenger);
 
   g_autoptr(FlStringCodec) codec = fl_string_codec_new();
   self->lifecycle = fl_basic_message_channel_new(messenger, "flutter/lifecycle",
@@ -155,6 +164,10 @@ static void my_application_startup(GApplication* application) {
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   // Before the window, whose engine it talks to.
+  delete self->recorder;
+  self->recorder = nullptr;
+  delete self->player;
+  self->player = nullptr;
   delete self->system;
   self->system = nullptr;
   g_clear_object(&self->lifecycle);

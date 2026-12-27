@@ -52,6 +52,14 @@ class MediaImage extends ImageProvider<MediaImage> {
         (() => tacita.previewAnimation(data: draft.data, side: side)),
       );
 
+  /// The first moment of a video that is about to be sent.
+  MediaImage.moment(Tacita tacita, Draft draft)
+    : this._(
+        (tacita, 'moment', identityHashCode(draft), _previewSide),
+        (() => tacita.preview(data: draft.preview, side: _previewSide)),
+        null,
+      );
+
   static const _previewSide = 160;
 
   /// Two with the same key are the same picture.

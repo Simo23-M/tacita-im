@@ -1,6 +1,5 @@
 package im.tacita.app
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -9,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -46,25 +46,28 @@ class MainActivity : FlutterActivity() {
 
     override fun shouldDestroyEngineWithHost() = false
 
-    /** Asks to show notifications, then calls [done] whatever the answer. */
-    fun askForNotifications(done: () -> Unit) {
-        val permission = Manifest.permission.POST_NOTIFICATIONS
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-        ) {
-            return done()
-        }
+    /** Asks for a permission, unless there is one, then tells [done] whether there is. */
+    fun askFor(permission: String, done: (Boolean) -> Unit) {
+        val allowed = { checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED }
+        if (allowed()) return done(true)
+        // One question at a time.
         onAnswer?.invoke()
         onAnswer = {
             onAnswer = null
-            done()
+            done(allowed())
         }
-        requestPermissions(arrayOf(permission), NOTIFICATIONS)
+        requestPermissions(arrayOf(permission), PERMISSION)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code == NOTIFICATIONS) onAnswer?.invoke()
+        if (code == PERMISSION) onAnswer?.invoke()
+    }
+
+    /** Keeps the screen on, or lets it turn off as usual. */
+    fun stayOn(on: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) window.addFlags(flag) else window.clearFlags(flag)
     }
 
     /**
@@ -118,7 +121,7 @@ class MainActivity : FlutterActivity() {
     private val app get() = application as App
 
     private companion object {
-        const val NOTIFICATIONS = 1
+        const val PERMISSION = 1
         const val CHOICE = 2
     }
 }

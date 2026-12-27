@@ -64,7 +64,7 @@ class _StickersState extends State<_Stickers> {
   Future<void> _add(System system) async {
     setState(() => _adding = true);
     await _run((tacita) async {
-      final data = await system.pickPicture();
+      final data = await system.pick();
       if (data == null) return;
       await tacita.addSticker(
         draft: await prepare(tacita, data, sticker: true),

@@ -16,6 +16,7 @@ import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/screens/group.dart';
 import 'package:tacita/src/screens/viewer.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
+import 'package:tacita/src/system.dart';
 
 const relay = String.fromEnvironment('RELAY');
 
@@ -72,7 +73,10 @@ void main() {
 
     // Alice uses the app, Bob the same bridge without a screen.
     final bob = await open('bob');
-    await tester.pumpWidget(TacitaApp(open: () => open('alice')));
+    final system = System();
+    await tester.pumpWidget(
+      TacitaApp(open: () => open('alice'), system: system),
+    );
     await waitFor(find.byType(FilledButton));
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
@@ -113,6 +117,7 @@ void main() {
     // Each side sees the name that the other gave.
     await waitFor(find.text('Bob'));
     await tester.enterText(find.byType(TextField), 'ciao da Alice');
+    await waitFor(find.byIcon(Icons.arrow_upward));
     await tester.tap(find.byIcon(Icons.arrow_upward));
     await waitFor(find.text('ciao da Alice'));
     final end = DateTime.now().add(const Duration(seconds: 20));
@@ -159,6 +164,51 @@ void main() {
             widget.file.state == FileState.here,
       ),
     );
+
+    // A voice and a video, which the system plays from memory.
+    final samples = Directory('../media/tests/samples');
+    Uint8List read(String name) =>
+        File('${samples.path}/$name').readAsBytesSync();
+    final voice = await bob.prepareVoice(
+      data: read('voice.ogg'),
+      levels: [10, 200],
+      duration: 1000,
+    );
+    await bob.sendFile(chat: chat, draft: voice, caption: '');
+    final player = system.player;
+    await waitFor(find.byTooltip('Play'));
+    await tester.tap(find.byTooltip('Play'));
+    await waitFor(find.byTooltip('Pause'));
+    while (player.duration == Duration.zero) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(player.duration.inMilliseconds, closeTo(1000, 50));
+    await player.stop();
+
+    final data = read('video.mp4');
+    expect(await bob.isVideo(data: data), isTrue);
+    final (moment, duration) = await player.probe(data);
+    expect((moment.width, moment.height), (64, 48));
+    final video = await bob.prepareVideo(
+      data: data,
+      note: false,
+      moment: moment,
+      duration: duration.inMilliseconds,
+    );
+    await bob.sendFile(chat: chat, draft: video, caption: 'il video');
+    await waitFor(find.text('il video'));
+    final videoView = find.byWidgetPredicate(
+      (widget) =>
+          widget is FileView &&
+          widget.file.kind == FileKind.video &&
+          widget.file.state == FileState.here,
+    );
+    await waitFor(videoView);
+    await tester.tap(videoView);
+    await waitFor(find.byType(Texture));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(player.playing, isNull);
 
     // Both see the same two codes, the other way round.
     final codes = (await bob.codes(chat: chat))!;

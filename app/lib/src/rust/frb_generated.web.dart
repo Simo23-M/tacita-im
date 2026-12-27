@@ -110,6 +110,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite dco_decode_box_autoadd_group_invite(dynamic raw);
 
   @protected
+  Picture dco_decode_box_autoadd_picture(dynamic raw);
+
+  @protected
   QrCode dco_decode_box_autoadd_qr_code(dynamic raw);
 
   @protected
@@ -338,6 +341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GroupInvite sse_decode_box_autoadd_group_invite(SseDeserializer deserializer);
+
+  @protected
+  Picture sse_decode_box_autoadd_picture(SseDeserializer deserializer);
 
   @protected
   QrCode sse_decode_box_autoadd_qr_code(SseDeserializer deserializer);
@@ -599,6 +605,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     GroupInvite self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_picture(Picture self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_qr_code(QrCode self, SseSerializer serializer);

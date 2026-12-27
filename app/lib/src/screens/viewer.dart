@@ -7,10 +7,11 @@ import '../../l10n/strings.dart';
 import '../file_view.dart';
 import '../media_image.dart';
 import '../model.dart';
+import '../playback.dart';
 import '../rust/api.dart';
 import '../system.dart';
 
-/// A picture as large as the screen.
+/// A picture or a video as large as the screen.
 class ViewerScreen extends StatelessWidget {
   const ViewerScreen(this.file, {super.key});
 
@@ -57,21 +58,42 @@ class ViewerScreen extends StatelessWidget {
           const SizedBox(width: 8),
         ],
       ),
-      body: SizedBox.expand(
+      body: switch (model.system?.player) {
+        final player? when file.kind == FileKind.video => SafeArea(
+          child: VideoView(
+            player: player,
+            what: file.message,
+            read: () => file.read(model),
+            width: file.width,
+            height: file.height,
+            still: Image(
+              image: MediaImage.preview(model.tacita, file),
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+            ),
+            color: Colors.white,
+            autoplay: true,
+          ),
+        ),
+        _ => _picture(context, model.tacita, side),
+      },
+    );
+  }
+
+  Widget _picture(BuildContext context, Tacita tacita, int side) =>
+      SizedBox.expand(
         child: InteractiveViewer(
           maxScale: 6,
           child: Image(
-            image: MediaImage.file(model.tacita, file.message, side: side),
+            image: MediaImage.file(tacita, file.message, side: side),
             fit: BoxFit.contain,
-            semanticLabel: describeFile(file.kind, strings),
+            semanticLabel: describeFile(file.kind, Strings.of(context)),
             errorBuilder: (_, _, _) => const Center(
               child: Icon(Icons.broken_image_outlined, color: Colors.white),
             ),
           ),
         ),
-      ),
-    );
-  }
+      );
 }
 
 /// How a file is called outside of Tacita.

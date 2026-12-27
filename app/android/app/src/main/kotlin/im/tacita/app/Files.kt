@@ -17,19 +17,34 @@ import java.util.concurrent.Executors
  * only what is chosen.
  */
 class Files(private val app: App) {
+    private val shrinker = Shrinker(app)
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Answers with the content of a picture, or null. */
-    fun pick(result: MethodChannel.Result) {
+    /**
+     * Answers with the content of a picture, or null. With [video] also of a video, already made
+     * smaller.
+     */
+    fun pick(video: Boolean, result: MethodChannel.Result) {
         val pick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Intent(MediaStore.ACTION_PICK_IMAGES)
         } else {
             Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
         }
-        choose(pick.setType("image/*"), result) { chosen ->
-            if (chosen == null) return@choose result.success(null)
-            work(result, "unreadable") { read(chosen) }
+        if (video) {
+            pick.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+        } else {
+            pick.setType("image/*")
+        }
+        choose(pick, result) { chosen ->
+            when {
+                chosen == null -> result.success(null)
+                app.contentResolver.getType(chosen)?.startsWith("video/") == true ->
+                    shrinker.shrink(chosen) {
+                        if (it == null) result.error("bad-video", null, null) else result.success(it)
+                    }
+                else -> work(result, "unreadable") { read(chosen) }
+            }
         }
     }
 

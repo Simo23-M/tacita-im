@@ -12,8 +12,11 @@ import '../file_view.dart';
 import '../layout.dart';
 import '../media_image.dart';
 import '../model.dart';
+import '../playback.dart';
+import '../player.dart';
 import '../problem.dart';
 import '../qr_view.dart';
+import '../recorder.dart';
 import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
@@ -22,6 +25,7 @@ import 'details.dart';
 import 'group.dart';
 import 'send_file.dart';
 import 'stickers.dart';
+import 'video_note.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({required this.id, super.key});
@@ -248,6 +252,8 @@ class _ConversationState extends State<_Conversation> {
   bool _visible = false;
   Object? _problem;
 
+  System? _system;
+
   /// Only the latest reading counts, if two overlap.
   int _reading = 0;
 
@@ -262,6 +268,7 @@ class _ConversationState extends State<_Conversation> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final model = ModelScope.of(context);
+    _system = model.system;
     // Also runs when a screen above this one is closed.
     _visible = model.attended && (ModalRoute.isCurrentOf(context) ?? true);
     unawaited(_load(model));
@@ -271,6 +278,13 @@ class _ConversationState extends State<_Conversation> {
   void dispose() {
     _text.dispose();
     _scroll.dispose();
+    // Here there are no more buttons to stop them. Not now, while the screens cannot
+    // change.
+    final system = _system;
+    scheduleMicrotask(() async {
+      await system?.recorder.finish();
+      await system?.player.stop();
+    });
     super.dispose();
   }
 
@@ -333,10 +347,14 @@ class _ConversationState extends State<_Conversation> {
     }
   }
 
-  /// Makes a picture ready, then shows it before sending. Null if none was chosen.
-  Future<void> _sendPicture(Future<Uint8List?> Function() choose) async {
+  /// Makes a picture or a video ready, then shows it before sending. `choose` gives null
+  /// if there is none.
+  Future<void> _sendMedia(
+    Future<Uint8List?> Function() choose, {
+    bool note = false,
+  }) async {
     if (_sending) return;
-    final tacita = ModelScope.read(context).tacita;
+    final model = ModelScope.read(context);
     final navigator = Navigator.of(context);
     setState(() {
       _sending = true;
@@ -345,7 +363,7 @@ class _ConversationState extends State<_Conversation> {
     try {
       final data = await choose();
       if (data == null) return;
-      final draft = await prepare(tacita, data);
+      final draft = await _prepare(model, data, note: note);
       if (!mounted) return;
       unawaited(
         navigator.push(
@@ -361,6 +379,52 @@ class _ConversationState extends State<_Conversation> {
     }
   }
 
+  Future<Draft> _prepare(
+    AppModel model,
+    Uint8List data, {
+    required bool note,
+  }) async {
+    final tacita = model.tacita;
+    if (!await tacita.isVideo(data: data)) return prepare(tacita, data);
+    final player = model.system?.player ?? (throw MediaProblem.badVideo);
+    final (moment, duration) = await player.probe(data);
+    try {
+      return await tacita.prepareVideo(
+        data: data,
+        note: note,
+        moment: moment,
+        duration: duration.inMilliseconds,
+      );
+    } on Problem catch (problem) {
+      throw problem == Problem.badPicture ? MediaProblem.badVideo : problem;
+    }
+  }
+
+  Future<void> _record(System system) async {
+    setState(() => _problem = null);
+    await system.player.stop();
+    final started = await system.recorder.start();
+    if (!mounted) return;
+    if (!started) setState(() => _problem = MediaProblem.noMicrophone);
+  }
+
+  Future<void> _sendVoice(Recorder recorder) async {
+    final model = ModelScope.read(context);
+    try {
+      final recording = await recorder.finish();
+      if (recording == null) return;
+      final draft = await model.tacita.prepareVoice(
+        data: recording.data,
+        levels: recording.levels,
+        duration: recording.duration.inMilliseconds,
+      );
+      await model.tacita.sendFile(chat: widget.id, draft: draft, caption: '');
+      await model.reload();
+    } catch (error) {
+      if (mounted) setState(() => _problem = error);
+    }
+  }
+
   Future<void> _sendSticker() async {
     final model = ModelScope.read(context);
     final sticker = await chooseSticker(context);
@@ -372,9 +436,21 @@ class _ConversationState extends State<_Conversation> {
     await model.reload();
   }
 
+  Future<void> _sendVideoNote() async {
+    await _system?.player.stop();
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    await _sendMedia(
+      () => navigator.push(
+        MaterialPageRoute<Uint8List>(builder: (_) => const VideoNoteScreen()),
+      ),
+      note: true,
+    );
+  }
+
   /// What some keyboards offer beside the letters.
   Future<void> _insert(KeyboardInsertedContent content) =>
-      _sendPicture(() async => content.data);
+      _sendMedia(() async => content.data);
 
   @override
   Widget build(BuildContext context) {
@@ -445,65 +521,87 @@ class _ConversationState extends State<_Conversation> {
               ),
             ),
           ),
+        if (_sending) const LinearProgressIndicator(minHeight: 2),
         if (widget.closed == null)
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _Attach(
-                  onPicture: switch (ModelScope.of(context).system) {
-                    final system? when !_sending => () => unawaited(
-                      _sendPicture(system.pickPicture),
-                    ),
-                    _ => null,
-                  },
-                  onSticker: _sending ? null : () => unawaited(_sendSticker()),
-                ),
-                Expanded(
-                  child: Focus(
-                    canRequestFocus: false,
-                    onKeyEvent: _onKey,
-                    child: TextField(
-                      controller: _text,
-                      // On a phone this would open the keyboard over the messages.
-                      autofocus: isDesktop,
-                      // Keeps what is written here out of the keyboard's memory.
-                      enableIMEPersonalizedLearning: false,
-                      contentInsertionConfiguration:
-                          ContentInsertionConfiguration(
-                            allowedMimeTypes: const [
-                              'image/gif',
-                              'image/webp',
-                              'image/png',
-                              'image/jpeg',
-                            ],
-                            onContentInserted: (content) =>
-                                unawaited(_insert(content)),
+            child: _Composer(
+              recorder: ModelScope.of(context).system?.recorder,
+              onSend: _sendVoice,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _Attach(
+                    onPicture: switch (ModelScope.of(context).system) {
+                      final system? when !_sending => () => unawaited(
+                        _sendMedia(() => system.pick(video: true)),
+                      ),
+                      _ => null,
+                    },
+                    onVideoNote: isDesktop || _sending
+                        ? null
+                        : () => unawaited(_sendVideoNote()),
+                    onSticker: _sending
+                        ? null
+                        : () => unawaited(_sendSticker()),
+                  ),
+                  Expanded(
+                    child: Focus(
+                      canRequestFocus: false,
+                      onKeyEvent: _onKey,
+                      child: TextField(
+                        controller: _text,
+                        // On a phone this would open the keyboard over the messages.
+                        autofocus: isDesktop,
+                        // Keeps what is written here out of the keyboard's memory.
+                        enableIMEPersonalizedLearning: false,
+                        contentInsertionConfiguration:
+                            ContentInsertionConfiguration(
+                              allowedMimeTypes: const [
+                                'image/gif',
+                                'image/webp',
+                                'image/png',
+                                'image/jpeg',
+                              ],
+                              onContentInserted: (content) =>
+                                  unawaited(_insert(content)),
+                            ),
+                        textCapitalization: TextCapitalization.sentences,
+                        keyboardType: TextInputType.multiline,
+                        minLines: 1,
+                        maxLines: 6,
+                        decoration: InputDecoration(
+                          hintText: strings.messageHint,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 12,
                           ),
-                      textCapitalization: TextCapitalization.sentences,
-                      keyboardType: TextInputType.multiline,
-                      minLines: 1,
-                      maxLines: 6,
-                      decoration: InputDecoration(
-                        hintText: strings.messageHint,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 12,
                         ),
                       ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: strings.send,
-                  icon: const Icon(Icons.arrow_upward),
-                  color: Theme.of(context).colorScheme.primary,
-                  onPressed: _sending ? null : _send,
-                ),
-              ],
+                  ValueListenableBuilder(
+                    valueListenable: _text,
+                    builder: (context, text, _) => switch (_system) {
+                      final system? when text.text.trim().isEmpty => IconButton(
+                        tooltip: strings.recordVoice,
+                        icon: const Icon(Icons.mic_none),
+                        onPressed: _sending
+                            ? null
+                            : () => unawaited(_record(system)),
+                      ),
+                      _ => IconButton(
+                        tooltip: strings.send,
+                        icon: const Icon(Icons.arrow_upward),
+                        color: Theme.of(context).colorScheme.primary,
+                        onPressed: _sending ? null : _send,
+                      ),
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
       ],
@@ -511,11 +609,100 @@ class _ConversationState extends State<_Conversation> {
   }
 }
 
+/// Where to write or, while it is being recorded, what is known of a voice.
+class _Composer extends StatelessWidget {
+  const _Composer({
+    required this.recorder,
+    required this.onSend,
+    required this.child,
+  });
+
+  final Recorder? recorder;
+  final Future<void> Function(Recorder) onSend;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final recorder = this.recorder;
+    if (recorder == null) return child;
+    return ListenableBuilder(
+      listenable: recorder,
+      builder: (context, child) => recorder.recording
+          ? _RecordingBar(recorder, onSend: () => onSend(recorder))
+          : child!,
+      child: child,
+    );
+  }
+}
+
+class _RecordingBar extends StatefulWidget {
+  const _RecordingBar(this.recorder, {required this.onSend});
+
+  final Recorder recorder;
+  final Future<void> Function() onSend;
+
+  @override
+  State<_RecordingBar> createState() => _RecordingBarState();
+}
+
+class _RecordingBarState extends State<_RecordingBar> {
+  static const _shown = 48;
+
+  @override
+  void didUpdateWidget(_RecordingBar old) {
+    super.didUpdateWidget(old);
+    if (widget.recorder.duration >= Recorder.longest) {
+      scheduleMicrotask(widget.onSend);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final levels = widget.recorder.levels;
+    final latest = levels.sublist(max(0, levels.length - _shown));
+    return Row(
+      children: [
+        IconButton(
+          tooltip: strings.discard,
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () => unawaited(widget.recorder.finish()),
+        ),
+        Icon(Icons.fiber_manual_record, size: 14, color: colors.error),
+        const SizedBox(width: 8),
+        Text(describeDuration(widget.recorder.duration)),
+        const SizedBox(width: 12),
+        Expanded(
+          // The newest is always on the right.
+          child: Bars([
+            ...List.filled(_shown - latest.length, 0),
+            ...latest,
+          ], heard: 1),
+        ),
+        IconButton(
+          tooltip: strings.send,
+          icon: const Icon(Icons.arrow_upward),
+          color: colors.primary,
+          onPressed: () => unawaited(widget.onSend()),
+        ),
+      ],
+    );
+  }
+}
+
 /// What can be sent besides text.
 class _Attach extends StatelessWidget {
-  const _Attach({required this.onPicture, required this.onSticker});
+  const _Attach({
+    required this.onPicture,
+    required this.onVideoNote,
+    required this.onSticker,
+  });
 
   final VoidCallback? onPicture;
+
+  /// Missing where there is no camera to use.
+  final VoidCallback? onVideoNote;
   final VoidCallback? onSticker;
 
   @override
@@ -526,8 +713,14 @@ class _Attach extends StatelessWidget {
         MenuItemButton(
           leadingIcon: const Icon(Icons.image_outlined),
           onPressed: onPicture,
-          child: Text(strings.sendPicture),
+          child: Text(strings.sendMedia),
         ),
+        if (!isDesktop)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.videocam_outlined),
+            onPressed: onVideoNote,
+            child: Text(strings.videoNote),
+          ),
         MenuItemButton(
           leadingIcon: const Icon(Icons.emoji_emotions_outlined),
           onPressed: onSticker,
@@ -719,7 +912,9 @@ class _Bubble extends StatelessWidget {
     final locale = Localizations.localeOf(context).toString();
     final time = DateFormat.Hm(locale).format(_time(message));
     final file = message.file;
-    final sticker = file?.kind == FileKind.sticker;
+    // These have their own shape.
+    final bare =
+        file?.kind == FileKind.sticker || file?.kind == FileKind.videoNote;
     return Align(
       alignment: message.outgoing
           ? AlignmentDirectional.centerEnd
@@ -728,9 +923,9 @@ class _Bubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: file == null
             ? const EdgeInsets.fromLTRB(14, 9, 14, 8)
-            : EdgeInsets.all(sticker ? 0 : 4),
+            : EdgeInsets.all(bare ? 0 : 4),
         constraints: BoxConstraints(
-          maxWidth: file == null || sticker
+          maxWidth: file == null || bare
               ? min(MediaQuery.sizeOf(context).width * 0.8, 560)
               // A caption is not wider than its picture.
               : FileView.sizeOf(
@@ -740,7 +935,7 @@ class _Bubble extends StatelessWidget {
                     8,
         ),
         decoration: BoxDecoration(
-          color: sticker
+          color: bare
               ? null
               : message.outgoing
               ? palette.sent
@@ -770,7 +965,7 @@ class _Bubble extends StatelessWidget {
                   ),
                 if (file != null)
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(sticker ? 0 : 12),
+                    borderRadius: BorderRadius.circular(bare ? 0 : 12),
                     child: FileView(file, outgoing: message.outgoing),
                   ),
                 if (message.text.isNotEmpty)

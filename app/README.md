@@ -8,6 +8,8 @@ Flutter screens on top of the Rust core, for Android and Linux.
 |---|---|
 | `lib/src/screens` | The screens |
 | `lib/src/model.dart` | What the screens show, read again at every change |
+| `lib/src/media_image.dart` | Pictures, read by Rust ([ADR 0024](../docs/adr/0024-files.md)) |
+| `lib/src/player.dart`, `recorder.dart` | Voices and videos ([ADR 0025](../docs/adr/0025-voices-and-videos.md)) |
 | `lib/src/system.dart` | What Dart asks the system: notifications, running in the background |
 | `android/app/src/main/kotlin` | Android's side of it, and the background service ([ADR 0015](../docs/adr/0015-notifications.md)) |
 | `linux/runner` | The Linux side, with the window ([ADR 0019](../docs/adr/0019-linux-app.md)) |
@@ -49,7 +51,9 @@ other prints.
 You need Flutter 3.50, Rust, a JDK (one of Flutter's packages asks for it) and:
 
 ```bash
-sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev make perl
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  gstreamer1.0-plugins-good gstreamer1.0-libav make perl
 ```
 
 From this folder, to try it while developing. It keeps its messages apart from those of

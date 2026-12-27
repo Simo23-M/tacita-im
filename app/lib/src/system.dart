@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/strings.dart';
+import 'player.dart';
+import 'recorder.dart';
 import 'rust/api.dart';
 
 /// A window among others and a real keyboard, instead of a phone.
@@ -64,9 +66,15 @@ class System {
   /// list of contacts.
   Future<String?> pickContact() => _channel.invokeMethod('pickContact');
 
-  /// The content of a picture that the person chooses, or null. Never copied to the disk,
+  /// The content of a picture that the person chooses, or null. With [video] also of a
+  /// video, which on a phone takes a while to be made smaller. Never copied to the disk,
   /// where it would stay without encryption.
-  Future<Uint8List?> pickPicture() => _files('pickPicture');
+  Future<Uint8List?> pick({bool video = false}) =>
+      _files('pick', {'video': video});
+
+  /// One for the whole app, so that only one thing at a time is heard.
+  final player = Player();
+  final recorder = Recorder();
 
   /// Writes a file where the person chooses, and tells whether it did. It leaves the
   /// encrypted database, and other apps may read it.
@@ -89,6 +97,7 @@ class System {
       throw switch (error.code) {
         'too-large' => Problem.fileTooLarge,
         'unreadable' => Problem.badPicture,
+        'bad-video' => MediaProblem.badVideo,
         _ => Problem.storage,
       };
     }

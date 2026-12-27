@@ -12,10 +12,20 @@ class App : Application() {
     var activity: MainActivity? = null
 
     val bridge by lazy { Bridge(this) }
+    private lateinit var player: Player
+    private lateinit var recorder: Recorder
+
+    override fun onCreate() {
+        super.onCreate()
+        // A video note that was being recorded when the app died. It is not encrypted.
+        cacheDir.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+    }
 
     val engine: FlutterEngine by lazy {
         FlutterEngine(this).also {
             bridge.attach(it.dartExecutor.binaryMessenger)
+            player = Player(this, it)
+            recorder = Recorder(this, it.dartExecutor.binaryMessenger)
             it.dartExecutor.executeDartEntrypoint(DartEntrypoint.createDefault())
         }
     }

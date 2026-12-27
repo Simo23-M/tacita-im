@@ -105,6 +105,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   Future<void> inviteToGroup({required String group, required String chat});
 
+  /// Whether a file that this device's owner has chosen is a video.
+  Future<bool> isVideo({required List<int> data});
+
   /// Accepts a [`GroupInvite`]. The other members will see `your_name`. Returns the id
   /// to use as that of a chat.
   Future<String> joinGroup({required String group, required String yourName});
@@ -147,6 +150,22 @@ abstract class Tacita implements RustOpaqueInterface {
     required int width,
     required int height,
     required List<int> pixels,
+  });
+
+  /// Makes a video ready to be sent. The system has read `moment`, at its full size, and
+  /// how long it lasts, in milliseconds.
+  Future<Draft> prepareVideo({
+    required List<int> data,
+    required bool note,
+    required Picture moment,
+    required int duration,
+  });
+
+  /// Makes a voice ready to be sent. `levels` say how loud it was, from 0 to 255.
+  Future<Draft> prepareVoice({
+    required List<int> data,
+    required List<int> levels,
+    required int duration,
   });
 
   /// Reads a small picture, or one just prepared.
@@ -244,7 +263,8 @@ class ChatFile {
   /// In bytes.
   final PlatformInt64 size;
 
-  /// To show until the file is here. For a picture see [`Tacita::preview`].
+  /// To show until the file is here: see [`Tacita::preview`]. For a voice, how loud it is
+  /// over time, from 0 to 255.
   final Uint8List preview;
 
   const ChatFile({

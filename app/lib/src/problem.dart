@@ -1,4 +1,5 @@
 import '../l10n/strings.dart';
+import 'player.dart';
 import 'rust/api.dart';
 import 'system.dart';
 
@@ -31,5 +32,11 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.locked => strings.problemLocked,
   Problem.newerDatabase => strings.problemNewer,
   Problem.storage => strings.problemStorage,
+  MediaProblem.cannotPlay when isDesktop => strings.problemCannotPlayDesktop,
+  MediaProblem.cannotPlay => strings.problemCannotPlay,
+  MediaProblem.badVideo when isDesktop => strings.problemBadVideoDesktop,
+  MediaProblem.badVideo => strings.problemBadVideo,
+  MediaProblem.noMicrophone => strings.problemNoMicrophone,
+  MediaProblem.noCamera => strings.problemNoCamera,
   _ => strings.problemUnexpected,
 };

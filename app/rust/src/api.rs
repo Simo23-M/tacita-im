@@ -191,7 +191,8 @@ pub struct ChatFile {
     pub duration: u32,
     /// In bytes.
     pub size: i64,
-    /// To show until the file is here. For a picture see [`Tacita::preview`].
+    /// To show until the file is here: see [`Tacita::preview`]. For a voice, how loud it is
+    /// over time, from 0 to 255.
     pub preview: Vec<u8>,
 }
 
@@ -459,6 +460,45 @@ impl Tacita {
     ) -> Result<Draft, Problem> {
         let prepared = tacita_media::prepare_pixels(width, height, pixels);
         Ok(draft(FileKind::Photo, prepared.map_err(from_media)?))
+    }
+
+    /// Whether a file that this device's owner has chosen is a video.
+    pub fn is_video(&self, data: Vec<u8>) -> bool {
+        tacita_media::is_video(&data)
+    }
+
+    /// Makes a video ready to be sent. The system has read `moment`, at its full size, and
+    /// how long it lasts, in milliseconds.
+    pub fn prepare_video(
+        &self,
+        data: Vec<u8>,
+        note: bool,
+        moment: Picture,
+        duration: u32,
+    ) -> Result<Draft, Problem> {
+        let kind = match note {
+            true => FileKind::VideoNote,
+            false => FileKind::Video,
+        };
+        let prepared = tacita_media::video(data, moment.width, moment.height, moment.pixels);
+        Ok(Draft {
+            duration,
+            ..draft(kind, prepared.map_err(from_media)?)
+        })
+    }
+
+    /// Makes a voice ready to be sent. `levels` say how loud it was, from 0 to 255.
+    pub fn prepare_voice(
+        &self,
+        data: Vec<u8>,
+        levels: Vec<u8>,
+        duration: u32,
+    ) -> Result<Draft, Problem> {
+        let prepared = tacita_media::voice(data, &levels).map_err(from_media)?;
+        Ok(Draft {
+            duration,
+            ..draft(FileKind::Voice, prepared)
+        })
     }
 
     pub fn send_file(&self, chat: String, draft: Draft, caption: String) -> Result<(), Problem> {
@@ -1056,6 +1096,9 @@ fn draft(kind: FileKind, prepared: tacita_media::Prepared) -> Draft {
             tacita_media::Format::Png => FileFormat::Png,
             tacita_media::Format::Gif => FileFormat::Gif,
             tacita_media::Format::Webp => FileFormat::Webp,
+            tacita_media::Format::Mp4 => FileFormat::Mp4,
+            tacita_media::Format::M4a => FileFormat::M4a,
+            tacita_media::Format::Ogg => FileFormat::Ogg,
         },
         width: prepared.width,
         height: prepared.height,

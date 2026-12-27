@@ -168,6 +168,45 @@ class FakeTacita implements Tacita {
     required List<int> pixels,
   }) => prepare(data: pixels, sticker: false);
 
+  /// Videos begin with a `v`.
+  @override
+  Future<bool> isVideo({required List<int> data}) async =>
+      data.firstOrNull == 'v'.codeUnitAt(0);
+
+  @override
+  Future<Draft> prepareVideo({
+    required List<int> data,
+    required bool note,
+    required Picture moment,
+    required int duration,
+  }) async {
+    if (data.length == 1) throw Problem.badPicture;
+    return Draft(
+      kind: note ? FileKind.videoNote : FileKind.video,
+      format: FileFormat.mp4,
+      width: moment.width,
+      height: moment.height,
+      duration: duration,
+      preview: Uint8List(1),
+      data: Uint8List.fromList(data),
+    );
+  }
+
+  @override
+  Future<Draft> prepareVoice({
+    required List<int> data,
+    required List<int> levels,
+    required int duration,
+  }) async => Draft(
+    kind: FileKind.voice,
+    format: FileFormat.ogg,
+    width: 0,
+    height: 0,
+    duration: duration,
+    preview: Uint8List.fromList(levels),
+    data: Uint8List.fromList(data),
+  );
+
   @override
   Future<void> sendFile({
     required String chat,

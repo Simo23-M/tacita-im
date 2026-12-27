@@ -54,7 +54,7 @@ void main() {
   ) async {
     system.picture = Uint8List.fromList([1, 2]);
     final tacita = await open(tester);
-    await choose(tester, 'Photo or GIF');
+    await choose(tester, 'Photo, GIF or video');
     expect(find.textContaining('Without place, date or device'), findsOne);
     expect(tacita.sentFiles, isEmpty);
     await tester.enterText(find.byType(TextField), 'Look');
@@ -71,20 +71,20 @@ void main() {
     tester,
   ) async {
     final tacita = await open(tester);
-    await choose(tester, 'Photo or GIF');
+    await choose(tester, 'Photo, GIF or video');
     expect(find.byTooltip('Attach'), findsOne);
     system.picture = Uint8List(0);
     await tester.runAsync(() async {
       await tester.tap(find.byTooltip('Attach'));
       await tester.pump();
-      await tester.tap(find.text('Photo or GIF'));
+      await tester.tap(find.text('Photo, GIF or video'));
       // The engine is asked too, and it answers when it likes.
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
     await tester.pumpAndSettle();
     expect(find.textContaining('cannot be read'), findsOne);
     system.failure = 'too-large';
-    await choose(tester, 'Photo or GIF');
+    await choose(tester, 'Photo, GIF or video');
     expect(find.text('This file is too large.'), findsOne);
     expect(tacita.sentFiles, isEmpty);
   });
@@ -92,7 +92,7 @@ void main() {
   testWidgets('a photo that cannot leave is not lost', (tester) async {
     system.picture = Uint8List.fromList([1]);
     final tacita = await open(tester);
-    await choose(tester, 'Photo or GIF');
+    await choose(tester, 'Photo, GIF or video');
     await tester.enterText(find.byType(TextField), 'Look');
     tacita.failure = Problem.oldRelay;
     await tap(tester, find.byTooltip('Send'));

@@ -18,6 +18,8 @@ class FakeSystem {
   Uint8List? picture;
   String? failure;
 
+  bool? askedForVideo;
+
   /// Whether the person chooses where to put a file, or changes their mind.
   bool saves = true;
   final saved = <String, Uint8List>{};
@@ -37,19 +39,15 @@ class FakeSystem {
       const MethodChannel(_name),
       _handle,
     );
+    media.attach(tester);
     return System();
   }
 
+  final media = FakeMedia();
+
   /// Calls Dart from the system's side.
   Future<void> call(WidgetTester tester, String method) async {
-    final message = const StandardMethodCodec().encodeMethodCall(
-      MethodCall(method),
-    );
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      _name,
-      message,
-      (_) {},
-    );
+    await _call(tester, _name, method);
     await tester.pumpAndSettle();
   }
 
@@ -57,7 +55,8 @@ class FakeSystem {
     switch (call.method) {
       case 'pickContact':
         return contact;
-      case 'pickPicture':
+      case 'pick':
+        askedForVideo = call.arguments['video'] as bool;
         if (failure case final code?) throw PlatformException(code: code);
         return picture;
       case 'saveFile':
@@ -97,5 +96,79 @@ class FakeSystem {
         return null;
     }
     return {'on': on, 'allowed': allowed, 'battery': battery};
+  }
+}
+
+Future<void> _call(
+  WidgetTester tester,
+  String channel,
+  String method, [
+  Object? arguments,
+]) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+  channel,
+  const StandardMethodCodec().encodeMethodCall(MethodCall(method, arguments)),
+  (_) {},
+);
+
+/// Answers as `Player.kt`, `Recorder.kt` and their Linux versions do.
+class FakeMedia {
+  static const _player = 'im.tacita.app/player';
+  static const _recorder = 'im.tacita.app/recorder';
+
+  bool microphone = true;
+
+  /// Whether what is played or probed can be read.
+  bool readable = true;
+
+  /// What is on the other side now.
+  Uint8List? playing;
+  bool paused = false;
+  bool recording = false;
+  int? soughtTo;
+
+  void attach(WidgetTester tester) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel(_player), _play);
+    messenger.setMockMethodCallHandler(const MethodChannel(_recorder), _record);
+  }
+
+  Future<void> position(WidgetTester tester, int milliseconds) =>
+      _call(tester, _player, 'position', milliseconds);
+
+  Future<void> end(WidgetTester tester) => _call(tester, _player, 'ended');
+
+  Future<void> level(WidgetTester tester, double strength) =>
+      _call(tester, _recorder, 'level', strength);
+
+  Future<Object?> _play(MethodCall call) async {
+    switch (call.method) {
+      case 'play' || 'probe' when !readable:
+        throw PlatformException(code: 'unreadable');
+      case 'play':
+        playing = call.arguments as Uint8List;
+        paused = false;
+        return {'duration': 4000, 'texture': 3, 'turns': 1};
+      case 'probe':
+        return {
+          'duration': 4000,
+          'width': 90,
+          'height': 160,
+          'pixels': Uint8List(90 * 160 * 4),
+        };
+      case 'pause' || 'resume':
+        paused = call.method == 'pause';
+      case 'seek':
+        soughtTo = call.arguments as int;
+      case 'stop':
+        playing = null;
+    }
+    return null;
+  }
+
+  Future<Object?> _record(MethodCall call) async {
+    if (call.method == 'start') return recording = microphone;
+    if (!recording) return null;
+    recording = false;
+    return Uint8List.fromList([1, 2, 3]);
   }
 }

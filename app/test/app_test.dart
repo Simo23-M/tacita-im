@@ -416,6 +416,7 @@ void main() {
     await tester.tap(find.text('Bob'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '  eccomi  ');
+    await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pumpAndSettle();
     expect(tacita.sent, ['eccomi']);
@@ -440,6 +441,7 @@ void main() {
     await tester.pumpAndSettle();
     tacita.failure = Problem.messageTooLong;
     await tester.enterText(find.byType(TextField), 'long');
+    await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pumpAndSettle();
     expect(find.textContaining('too long'), findsOneWidget);

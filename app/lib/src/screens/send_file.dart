@@ -6,11 +6,12 @@ import '../../l10n/strings.dart';
 import '../file_view.dart';
 import '../media_image.dart';
 import '../model.dart';
+import '../playback.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 
-/// The last look at a picture before sending it, with something to say about it.
+/// The last look at a picture or a video before sending it, with something to say about it.
 class SendFileScreen extends StatefulWidget {
   const SendFileScreen({required this.chat, required this.draft, super.key});
 
@@ -57,11 +58,15 @@ class _SendFileScreenState extends State<SendFileScreen> {
     }
   }
 
+  Widget _image(MediaImage image) =>
+      Image(image: image, fit: BoxFit.contain, excludeFromSemantics: true);
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final tacita = ModelScope.read(context).tacita;
+    final model = ModelScope.read(context);
     final draft = widget.draft;
+    final note = draft.kind == FileKind.videoNote;
     final muted = Palette.of(context).muted;
     return Scaffold(
       appBar: AppBar(title: Text(describeFile(draft.kind, strings))),
@@ -71,11 +76,20 @@ class _SendFileScreenState extends State<SendFileScreen> {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Image(
-                  image: MediaImage.draft(tacita, draft, side: 1280),
-                  fit: BoxFit.contain,
-                  excludeFromSemantics: true,
-                ),
+                child: switch (model.system?.player) {
+                  final player? when note || draft.kind == FileKind.video =>
+                    VideoView(
+                      player: player,
+                      what: draft,
+                      read: () async => draft.data,
+                      width: draft.width,
+                      height: draft.height,
+                      still: _image(MediaImage.moment(model.tacita, draft)),
+                    ),
+                  _ => _image(
+                    MediaImage.draft(model.tacita, draft, side: 1280),
+                  ),
+                },
               ),
             ),
             Padding(
@@ -101,26 +115,30 @@ class _SendFileScreenState extends State<SendFileScreen> {
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
               child: Row(
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _caption,
-                      enableIMEPersonalizedLearning: false,
-                      textCapitalization: TextCapitalization.sentences,
-                      minLines: 1,
-                      maxLines: 3,
-                      maxLength: 1000,
-                      decoration: InputDecoration(
-                        hintText: strings.captionHint,
-                        counterText: '',
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 12,
+                  // A note says everything by itself.
+                  if (note)
+                    const Spacer()
+                  else
+                    Expanded(
+                      child: TextField(
+                        controller: _caption,
+                        enableIMEPersonalizedLearning: false,
+                        textCapitalization: TextCapitalization.sentences,
+                        minLines: 1,
+                        maxLines: 3,
+                        maxLength: 1000,
+                        decoration: InputDecoration(
+                          hintText: strings.captionHint,
+                          counterText: '',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   IconButton(
                     tooltip: strings.send,
                     icon: const Icon(Icons.arrow_upward),
