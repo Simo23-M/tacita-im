@@ -326,6 +326,7 @@ fn wire__crate__api__Tacita_invite_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
             >>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
             let api_your_name = <String>::sse_decode(&mut deserializer);
             let api_relay = <String>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -345,8 +346,12 @@ fn wire__crate__api__Tacita_invite_impl(
                         }
                     }
                     let api_that_guard = api_that_guard.unwrap();
-                    let output_ok =
-                        crate::api::Tacita::invite(&*api_that_guard, api_your_name, api_relay)?;
+                    let output_ok = crate::api::Tacita::invite(
+                        &*api_that_guard,
+                        api_name,
+                        api_your_name,
+                        api_relay,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }

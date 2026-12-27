@@ -105,6 +105,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<String> crateApiTacitaInvite({
     required Tacita that,
+    required String name,
     required String yourName,
     required String relay,
   });
@@ -374,6 +375,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<String> crateApiTacitaInvite({
     required Tacita that,
+    required String name,
     required String yourName,
     required String relay,
   }) {
@@ -385,6 +387,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(name, serializer);
           sse_encode_String(yourName, serializer);
           sse_encode_String(relay, serializer);
           pdeCallFfi(
@@ -399,7 +402,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaInviteConstMeta,
-        argValues: [that, yourName, relay],
+        argValues: [that, name, yourName, relay],
         apiImpl: this,
       ),
     );
@@ -407,7 +410,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiTacitaInviteConstMeta => const TaskConstMeta(
     debugName: "Tacita_invite",
-    argNames: ["that", "yourName", "relay"],
+    argNames: ["that", "name", "yourName", "relay"],
   );
 
   @override
@@ -1770,14 +1773,18 @@ class TacitaImpl extends RustOpaque implements Tacita {
         yourName: yourName,
       );
 
-  /// Creates a chat and the invite for it. The other person will see `your_name`.
-  /// Returns the chat's id.
-  Future<String> invite({required String yourName, required String relay}) =>
-      RustLib.instance.api.crateApiTacitaInvite(
-        that: this,
-        yourName: yourName,
-        relay: relay,
-      );
+  /// Creates a chat and the invite for it. The other person will see `your_name`, and
+  /// never `name`, which is for this device's owner. Returns the chat's id.
+  Future<String> invite({
+    required String name,
+    required String yourName,
+    required String relay,
+  }) => RustLib.instance.api.crateApiTacitaInvite(
+    that: this,
+    name: name,
+    yourName: yourName,
+    relay: relay,
+  );
 
   /// The host that will see this device's IP address if the invite is accepted.
   Future<String> inviteHost({required String invite}) =>

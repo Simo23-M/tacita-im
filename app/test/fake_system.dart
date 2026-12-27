@@ -11,6 +11,9 @@ class FakeSystem {
   bool battery = true;
   String? opened;
 
+  /// The contact that will be chosen.
+  String? contact;
+
   /// Unread messages in the notification of each chat.
   final shown = <String, int>{};
 
@@ -44,6 +47,8 @@ class FakeSystem {
 
   Future<Object?> _handle(MethodCall call) async {
     switch (call.method) {
+      case 'pickContact':
+        return contact;
       case 'takeOpened':
         final chat = opened;
         opened = null;

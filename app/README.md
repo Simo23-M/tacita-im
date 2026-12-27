@@ -66,7 +66,7 @@ linux/package/build.sh
 ```
 
 ```bash
-sudo apt install ./build/linux/tacita_0.6.0_amd64.deb
+sudo apt install ./build/linux/tacita_*.deb
 ```
 
 It needs a keyring, such as GNOME Keyring or KWallet: most desktops have one. The

@@ -222,6 +222,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create an invite'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Choose from contacts'), findsNothing);
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     expect(find.text('Copy'), findsOneWidget);

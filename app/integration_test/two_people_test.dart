@@ -42,7 +42,7 @@ void main() {
     await waitFor(find.byType(FilledButton));
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'Alice');
+    await tester.enterText(find.byType(TextField).at(1), 'Alice');
     await tester.enterText(find.byType(TextField).last, relay);
     await tester.tap(find.byType(FilledButton));
     await waitFor(find.byType(OutlinedButton));

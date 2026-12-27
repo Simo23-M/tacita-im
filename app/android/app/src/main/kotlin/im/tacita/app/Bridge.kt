@@ -42,6 +42,7 @@ class Bridge(private val app: App) {
                 show(Intent.createChooser(send, null))
                 result.success(null)
             }
+            "pickContact" -> app.activity?.pickContact(result::success) ?: result.success(null)
             "takeOpened" -> {
                 result.success(opened)
                 opened = null

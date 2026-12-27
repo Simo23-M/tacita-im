@@ -57,6 +57,13 @@ class System {
   Future<void> share(String text) => _channel.invokeMethod('share', text);
 
   /// The chat of the notification that was tapped, once for each tap.
+  /// Only phones have one list of contacts that every app can ask for.
+  bool get hasContacts => !isDesktop;
+
+  /// The name of the contact that the person chooses, or null. Nothing else leaves the
+  /// list of contacts.
+  Future<String?> pickContact() => _channel.invokeMethod('pickContact');
+
   Future<String?> takeOpened() => _channel.invokeMethod('takeOpened');
 
   Future<BackgroundStatus> status() => _status('status');

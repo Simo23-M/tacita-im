@@ -86,5 +86,8 @@
   "nameHelpIntroduced": "Lo vedi solo tu. Si presenta come «{name}».",
   "yourNameLabel": "Il tuo nome",
   "yourNameHelp": "Lo vede l'altra persona. Il relay no.",
-  "invite": "Invito"
+  "invite": "Invito",
+  "inviteeLabel": "Chi inviti",
+  "inviteeHelp": "Lo vedi solo tu.",
+  "pickContact": "Scegli dalla rubrica"
 }

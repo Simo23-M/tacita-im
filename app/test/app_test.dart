@@ -71,7 +71,7 @@ void main() {
     await tester.tap(find.text('Create an invite'));
     await tester.pumpAndSettle();
     expect(find.text(goodRelay), findsOneWidget, reason: 'proposed again');
-    await tester.enterText(find.byType(TextField).first, 'Alice');
+    await tester.enterText(find.byType(TextField).at(1), 'Alice');
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     expect(tacita.yourNames, {'new': 'Alice'});
@@ -95,6 +95,26 @@ void main() {
     await tester.tap(find.text('I have an invite'));
     await tester.pumpAndSettle();
     expect(find.text('Alice'), findsOneWidget);
+  });
+
+  testWidgets('a contact is invited by name', (tester) async {
+    final system = FakeSystem();
+    final tacita = await start(tester, null, const Size(360, 780), system);
+    await tester.tap(find.text('Create an invite'));
+    await tester.pumpAndSettle();
+    // Changing one's mind loses nothing.
+    await tester.enterText(find.byType(TextField).first, 'Mar');
+    await tester.tap(find.byTooltip('Choose from contacts'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mar'), findsOneWidget);
+
+    system.contact = 'Marta';
+    await tester.tap(find.byTooltip('Choose from contacts'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(tacita.chatList.single.name, 'Marta');
+    expect(tacita.yourNames, {'new': ''}, reason: 'it is not sent');
   });
 
   testWidgets('a wrong relay is explained and nothing typed is lost', (

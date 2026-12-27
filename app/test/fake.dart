@@ -91,14 +91,17 @@ class FakeTacita implements Tacita {
   @override
   Future<String?> lastName() async => yourNames.values.lastOrNull;
 
-  /// The new chat has no name, and its id is `new`.
+  /// The id of a new chat is `new`.
   @override
   Future<String> invite({
+    required String name,
     required String yourName,
     required String relay,
   }) async {
     if (relay != goodRelay) throw Problem.invalidRelay;
-    return _create(yourName, ChatState.invited);
+    final id = _create(yourName, ChatState.invited);
+    await rename(chat: id, name: name);
+    return id;
   }
 
   String _create(String yourName, ChatState state) {

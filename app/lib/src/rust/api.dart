@@ -29,9 +29,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Changes what the other person sees.
   Future<void> introduce({required String chat, required String yourName});
 
-  /// Creates a chat and the invite for it. The other person will see `your_name`.
-  /// Returns the chat's id.
-  Future<String> invite({required String yourName, required String relay});
+  /// Creates a chat and the invite for it. The other person will see `your_name`, and
+  /// never `name`, which is for this device's owner. Returns the chat's id.
+  Future<String> invite({
+    required String name,
+    required String yourName,
+    required String relay,
+  });
 
   /// The host that will see this device's IP address if the invite is accepted.
   Future<String> inviteHost({required String invite});

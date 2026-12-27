@@ -110,6 +110,7 @@ class InviteScreen extends StatefulWidget {
 }
 
 class _InviteScreenState extends State<InviteScreen> with _Submitting {
+  final _contact = TextEditingController();
   final _name = TextEditingController();
   final _relay = TextEditingController();
   bool _proposed = false;
@@ -126,13 +127,20 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
 
   @override
   void dispose() {
+    _contact.dispose();
     _name.dispose();
     _relay.dispose();
     super.dispose();
   }
 
+  Future<void> _pick(System system) async {
+    final name = await system.pickContact();
+    if (mounted && name != null) _contact.text = name;
+  }
+
   Future<void> _create() => submit((model) async {
     final chat = await model.tacita.invite(
+      name: _contact.text,
       yourName: _name.text,
       relay: _relay.text,
     );
@@ -143,12 +151,27 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
+    final system = ModelScope.of(context).system;
     return Scaffold(
       appBar: AppBar(title: Text(strings.createInvite)),
       body: SafeArea(
         child: PageList(
           children: [
-            _NameField(_name),
+            _NameField(
+              _contact,
+              label: strings.inviteeLabel,
+              help: strings.inviteeHelp,
+              autofocus: isDesktop,
+              button: system != null && system.hasContacts
+                  ? IconButton(
+                      tooltip: strings.pickContact,
+                      icon: const Icon(Icons.contacts_outlined),
+                      onPressed: () => unawaited(_pick(system)),
+                    )
+                  : null,
+            ),
+            const SizedBox(height: 24),
+            _NameField.yours(_name, strings),
             const SizedBox(height: 24),
             _Label(strings.relayLabel),
             TextField(
@@ -237,7 +260,7 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
       body: SafeArea(
         child: PageList(
           children: [
-            _NameField(_name),
+            _NameField.yours(_name, strings, autofocus: isDesktop),
             const SizedBox(height: 24),
             _Label(strings.inviteLabel),
             if (defaultTargetPlatform == TargetPlatform.android) ...[
@@ -289,26 +312,47 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
 }
 
 class _NameField extends StatelessWidget {
-  const _NameField(this.controller);
+  const _NameField(
+    this.controller, {
+    required this.label,
+    required this.help,
+    this.autofocus = false,
+    this.button,
+  });
+
+  _NameField.yours(
+    TextEditingController controller,
+    Strings strings, {
+    bool autofocus = false,
+  }) : this(
+         controller,
+         label: strings.yourNameLabel,
+         help: strings.yourNameHelp,
+         autofocus: autofocus,
+       );
 
   final TextEditingController controller;
+  final String label;
+  final String help;
+  final bool autofocus;
+  final Widget? button;
 
   @override
   Widget build(BuildContext context) {
-    final strings = Strings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Label(strings.yourNameLabel),
+        _Label(label),
         TextField(
           controller: controller,
-          autofocus: isDesktop,
+          autofocus: autofocus,
           maxLength: 60,
           enableIMEPersonalizedLearning: false,
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
-            helperText: strings.yourNameHelp,
+            helperText: help,
+            suffixIcon: button,
             counterText: '',
           ),
         ),

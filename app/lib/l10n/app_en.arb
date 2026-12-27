@@ -114,5 +114,8 @@
         "type": "String"
       }
     }
-  }
+  },
+  "inviteeLabel": "Who you are inviting",
+  "inviteeHelp": "Only you see it.",
+  "pickContact": "Choose from contacts"
 }

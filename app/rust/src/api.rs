@@ -184,12 +184,18 @@ impl Tacita {
         Ok(names.find(|name| !name.is_empty()))
     }
 
-    /// Creates a chat and the invite for it. The other person will see `your_name`.
-    /// Returns the chat's id.
-    pub fn invite(&self, your_name: String, relay: String) -> Result<String, Problem> {
+    /// Creates a chat and the invite for it. The other person will see `your_name`, and
+    /// never `name`, which is for this device's owner. Returns the chat's id.
+    pub fn invite(
+        &self,
+        name: String,
+        your_name: String,
+        relay: String,
+    ) -> Result<String, Problem> {
         let relay: RelayAddress = relay.trim().parse().map_err(|_| Problem::InvalidRelay)?;
         let invite = self.messenger.invite(&relay).map_err(from_messenger)?;
         let queue = invite.destination.address().queue();
+        self.with_client(|client| client.rename(queue, name.trim()))?;
         self.introduce_on(queue, &your_name)?;
         Ok(hex(&queue.to_bytes()))
     }
