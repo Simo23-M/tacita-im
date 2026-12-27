@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../badge.dart';
 import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
@@ -33,8 +34,14 @@ class ChatScreen extends StatelessWidget {
         // Beside the list there is nothing to go back to.
         automaticallyImplyLeading: !split,
         titleSpacing: split ? 24 : null,
-        title: Text(chatName(chat, strings)),
+        title: _Title(chat),
         actions: [
+          if (chat case ChatSummary(company: _?, state: ChatState.ready))
+            IconButton(
+              tooltip: strings.block,
+              icon: const Icon(Icons.block),
+              onPressed: () => unawaited(blockChat(context, chat)),
+            ),
           IconButton(
             tooltip: strings.details,
             icon: const Icon(Icons.info_outline),
@@ -63,11 +70,17 @@ class ChatScreen extends StatelessWidget {
                 ChatState.connecting => Center(
                   child: Text(strings.stateConnecting),
                 ),
-                ChatState.ready => _Conversation(id: id),
+                ChatState.ready => _Conversation(
+                  id: id,
+                  closed: chat!.mustWait ? strings.mustWait : null,
+                  company: chat.company != null,
+                ),
                 ChatState.closed => _Conversation(
                   id: id,
                   closed: chat!.group
                       ? strings.removedNotice
+                      : chat.blocked
+                      ? strings.blockedNotice
                       : strings.closedNotice,
                 ),
               },
@@ -75,6 +88,41 @@ class ChatScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Who is on the other side, with what is known for sure.
+class _Title extends StatelessWidget {
+  const _Title(this.chat);
+
+  final ChatSummary? chat;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = chatName(chat, Strings.of(context));
+    final company = chat?.company;
+    final domain = company == null ? title : shortDomain(company.domain);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Flexible(child: ChatTitleText(chat, title)),
+            if (chat case final chat?) ChatBadge(chat),
+          ],
+        ),
+        // The name is this person's choice: say whose chat it is.
+        if (domain != title)
+          DomainText(
+            domain,
+            style: TextStyle(
+              color: Palette.of(context).muted,
+              fontSize: 13,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+      ],
     );
   }
 }
@@ -169,12 +217,15 @@ class _InvitePanelState extends State<_InvitePanel> {
 }
 
 class _Conversation extends StatefulWidget {
-  const _Conversation({required this.id, this.closed});
+  const _Conversation({required this.id, this.closed, this.company = false});
 
   final String id;
 
-  /// Why this copy can only be read, if so.
+  /// Why nothing can be written now, if so.
   final String? closed;
+
+  /// Whether the other side is a company.
+  final bool company;
 
   @override
   State<_Conversation> createState() => _ConversationState();
@@ -288,7 +339,7 @@ class _ConversationState extends State<_Conversation> {
           child: switch (messages) {
             null => const SizedBox.shrink(),
             [] when widget.closed != null => const SizedBox.shrink(),
-            [] => _Ready(id: widget.id),
+            [] => _Ready(id: widget.id, company: widget.company),
             _ => ListView.builder(
               controller: _scroll,
               // Starts from the bottom, where the latest message is.
@@ -407,9 +458,10 @@ DateTime _time(ChatMessage message) =>
 
 /// The moment to compare codes is before writing anything.
 class _Ready extends StatelessWidget {
-  const _Ready({required this.id});
+  const _Ready({required this.id, required this.company});
 
   final String id;
+  final bool company;
 
   @override
   Widget build(BuildContext context) {
@@ -425,7 +477,7 @@ class _Ready extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              strings.readyBody,
+              company ? strings.companyReady : strings.readyBody,
               textAlign: TextAlign.center,
               style: TextStyle(color: Palette.of(context).muted),
             ),
@@ -438,7 +490,7 @@ class _Ready extends StatelessWidget {
                   ),
                 ),
               ),
-              child: Text(strings.compareCodes),
+              child: Text(company ? strings.details : strings.compareCodes),
             ),
           ],
         ),

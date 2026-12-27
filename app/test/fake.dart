@@ -15,6 +15,15 @@ class FakeTacita implements Tacita {
   final unread = <String, int>{};
   final theirNames = <String, String>{};
   final yourNames = <String, String>{};
+  final verified = <String>{};
+  final companies = <String, Company>{};
+  final blocked = <String>{};
+
+  /// The chats where this device, a company's, has to wait.
+  final waiting = <String>{};
+
+  /// The domain of this device.
+  String? ownDomain;
   bool? idle;
 
   /// What the core knows of each group.
@@ -55,10 +64,16 @@ class FakeTacita implements Tacita {
         name: name,
         theirName: '',
         yourName: '',
+        verified: false,
+        blocked: false,
+        mustWait: false,
         state: state,
         last: messageLists[name]?.firstOrNull,
         unread: unread[name] ?? 0,
       );
+
+  /// The same chat without a name of this person's choice.
+  ChatSummary unnamed(ChatSummary chat) => _summary(chat, name: '');
 
   T _answer<T>(T value) => failure == null ? value : throw failure!;
 
@@ -77,7 +92,11 @@ class FakeTacita implements Tacita {
         name: chat.name,
         theirName: theirNames[chat.id] ?? '',
         yourName: yourNames[chat.id] ?? '',
-        state: chat.state,
+        verified: verified.contains(chat.id),
+        company: companies[chat.id],
+        blocked: blocked.contains(chat.id),
+        mustWait: waiting.contains(chat.id),
+        state: blocked.contains(chat.id) ? ChatState.closed : chat.state,
         last: messageLists[chat.id]?.firstOrNull,
         unread: unread[chat.id] ?? 0,
       ),
@@ -138,6 +157,9 @@ class FakeTacita implements Tacita {
     name: name,
     theirName: '',
     yourName: '',
+    verified: false,
+    blocked: false,
+    mustWait: false,
     state: chat.state,
     unread: 0,
   );
@@ -189,6 +211,53 @@ class FakeTacita implements Tacita {
   @override
   Future<SafetyCodes?> codes({required String chat}) async =>
       const SafetyCodes(yours: '11 22', theirs: '33 44');
+
+  @override
+  Future<void> setVerified({
+    required String chat,
+    required bool verified,
+  }) async {
+    _answer(null);
+    verified ? this.verified.add(chat) : this.verified.remove(chat);
+  }
+
+  @override
+  Future<QrCode?> comparisonQr({required String chat}) => inviteQr(chat: chat);
+
+  /// The right code is `same`, and `other` is that of someone else.
+  @override
+  Future<bool?> compare({required String chat, required String scanned}) async {
+    if (scanned == 'same') verified.add(chat);
+    return switch (scanned) {
+      'same' => true,
+      'other' => false,
+      _ => null,
+    };
+  }
+
+  @override
+  Future<void> block({required String chat}) async {
+    _answer(null);
+    blocked.add(chat);
+  }
+
+  @override
+  Future<String?> company() async => ownDomain;
+
+  @override
+  Future<DnsRecord> companyRecord({required String domain}) async =>
+      domain.contains('.')
+      ? DnsRecord(name: '_tacita.$domain', value: 'tacita=0707')
+      : throw Problem.invalidDomain;
+
+  @override
+  Future<void> becomeCompany({required String domain}) async {
+    _answer(null);
+    ownDomain = domain;
+  }
+
+  @override
+  Future<void> leaveCompany() async => ownDomain = null;
 
   @override
   Future<String> createGroup({
@@ -300,12 +369,14 @@ GroupMember member(
   bool you = false,
   bool admin = false,
   bool known = true,
+  bool verified = false,
   String? theirName,
 }) => GroupMember(
   id: name,
   name: name,
   theirName: theirName,
   known: known,
+  verified: verified,
   you: you,
   admin: admin,
 );

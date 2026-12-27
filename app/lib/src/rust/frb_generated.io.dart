@@ -59,7 +59,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   ChatMessage dco_decode_box_autoadd_chat_message(dynamic raw);
+
+  @protected
+  Company dco_decode_box_autoadd_company(dynamic raw);
 
   @protected
   GroupEvent dco_decode_box_autoadd_group_event(dynamic raw);
@@ -81,6 +87,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatSummary dco_decode_chat_summary(dynamic raw);
+
+  @protected
+  Company dco_decode_company(dynamic raw);
+
+  @protected
+  DnsRecord dco_decode_dns_record(dynamic raw);
 
   @protected
   GroupEvent dco_decode_group_event(dynamic raw);
@@ -131,7 +143,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
   ChatMessage? dco_decode_opt_box_autoadd_chat_message(dynamic raw);
+
+  @protected
+  Company? dco_decode_opt_box_autoadd_company(dynamic raw);
 
   @protected
   GroupEvent? dco_decode_opt_box_autoadd_group_event(dynamic raw);
@@ -202,7 +220,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   ChatMessage sse_decode_box_autoadd_chat_message(SseDeserializer deserializer);
+
+  @protected
+  Company sse_decode_box_autoadd_company(SseDeserializer deserializer);
 
   @protected
   GroupEvent sse_decode_box_autoadd_group_event(SseDeserializer deserializer);
@@ -224,6 +248,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatSummary sse_decode_chat_summary(SseDeserializer deserializer);
+
+  @protected
+  Company sse_decode_company(SseDeserializer deserializer);
+
+  @protected
+  DnsRecord sse_decode_dns_record(SseDeserializer deserializer);
 
   @protected
   GroupEvent sse_decode_group_event(SseDeserializer deserializer);
@@ -274,9 +304,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   ChatMessage? sse_decode_opt_box_autoadd_chat_message(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Company? sse_decode_opt_box_autoadd_company(SseDeserializer deserializer);
 
   @protected
   GroupEvent? sse_decode_opt_box_autoadd_group_event(
@@ -360,10 +396,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_chat_message(
     ChatMessage self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_company(Company self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_group_event(
@@ -394,6 +436,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_chat_summary(ChatSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_company(Company self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_dns_record(DnsRecord self, SseSerializer serializer);
 
   @protected
   void sse_encode_group_event(GroupEvent self, SseSerializer serializer);
@@ -462,8 +510,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_chat_message(
     ChatMessage? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_company(
+    Company? self,
     SseSerializer serializer,
   );
 

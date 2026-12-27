@@ -11,11 +11,32 @@ import 'package:tacita/src/app.dart';
 import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
+import 'package:tacita/src/screens/group.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
 
 const relay = String.fromEnvironment('RELAY');
 
+/// What a camera would see of a code, one byte of brightness for each pixel.
+(Uint8List, int) photograph(QrCode code) {
+  const zoom = 4;
+  final width = (code.size + 2 * code.border) * zoom;
+  final picture = Uint8List(width * width)..fillRange(0, width * width, 255);
+  for (var at = 0; at < picture.length; at++) {
+    final x = at % width ~/ zoom - code.border;
+    final y = at ~/ width ~/ zoom - code.border;
+    final inside = x >= 0 && y >= 0 && x < code.size && y < code.size;
+    if (inside && code.squares[y * code.size + x] == 1) picture[at] = 0;
+  }
+  return (picture, width);
+}
+
 void main() {
+  // The list beside it has a menu too.
+  final inGroup = find.descendant(
+    of: find.byType(GroupScreen),
+    matching: find.byIcon(Icons.more_vert),
+  );
+
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('two people meet and talk', (tester) async {
@@ -100,6 +121,33 @@ void main() {
         .map((text) => text.data!.split(RegExp(r'\s+')).join(' '));
     expect(shown, containsAllInOrder([codes.theirs, codes.yours]));
 
+    // Bob's camera sees the code on Alice's screen, and his device compares.
+    final compare = find.byType(OutlinedButton).first;
+    await tester.dragUntilVisible(
+      compare,
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(compare);
+    await waitFor(find.byType(QrView));
+    final code = tester.widget<QrView>(find.byType(QrView)).code;
+    final (picture, width) = photograph(code);
+    final seen = await bob.scan(
+      luma: picture,
+      width: width,
+      height: width,
+      stride: width,
+    );
+    expect(await bob.compare(chat: chat, scanned: seen!), isTrue);
+    expect((await bob.chats()).single.verified, isTrue);
+    expect(await bob.compare(chat: chat, scanned: 'something'), isNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final record = await bob.companyRecord(domain: 'https://shop.example/');
+    expect(record.name, '_tacita.shop.example');
+    expect(record.value, 'tacita=${codes.yours.replaceAll(' ', '')}');
+
     // Its own invite is of no use to Alice.
     await expectLater(
       bob.accept(yourName: '', invite: 'tacita://nonsense'),
@@ -143,10 +191,10 @@ void main() {
     await bob.send(chat: group, text: 'ciao a tutti');
     await waitFor(find.text('ciao a tutti'));
     await tester.tap(find.byIcon(Icons.info_outline));
-    await waitFor(find.byIcon(Icons.more_vert));
+    await waitFor(inGroup);
 
     // Made an administrator from the screen, Bob can change the name.
-    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.tap(inGroup);
     await tester.pumpAndSettle();
     await tester.tap(find.byWidgetPredicate((it) => it is PopupMenuItem).first);
     await tester.pumpAndSettle();
@@ -157,16 +205,14 @@ void main() {
     await bob.renameGroup(group: group, name: 'Mare');
     await waitFor(find.widgetWithText(AppBar, 'Mare'));
     await bob.deleteChat(chat: group);
-    await untilBob(
-      () async => find.byIcon(Icons.more_vert).evaluate().isEmpty ? true : null,
-    );
+    await untilBob(() async => inGroup.evaluate().isEmpty ? true : null);
     await tester.dragUntilVisible(
-      find.byType(OutlinedButton),
+      find.byType(OutlinedButton).last,
       find.byType(PageList),
       const Offset(0, -100),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(OutlinedButton));
+    await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
@@ -178,12 +224,12 @@ void main() {
 
     // Bob is told that Alice has deleted the chat.
     await tester.dragUntilVisible(
-      find.byType(OutlinedButton),
+      find.byType(OutlinedButton).last,
       find.byType(PageList),
       const Offset(0, -100),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(OutlinedButton));
+    await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();

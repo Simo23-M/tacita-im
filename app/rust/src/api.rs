@@ -11,10 +11,11 @@ use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{Content, Note, clean_name};
 use tacita_core::device::{ConversationId, Identity};
+use tacita_core::domain::{Domain, record_value};
 use tacita_core::invite::Invite;
 use tacita_core::store::{Secret, Store};
 use tacita_net::messenger::{self, Messenger, Update};
-use tacita_net::relay;
+use tacita_net::{dns, relay};
 use tacita_qr::Code;
 
 use crate::frb_generated::StreamSink;
@@ -44,6 +45,18 @@ pub enum Problem {
     GroupFull,
     /// The only administrator must first choose another.
     LastAdmin,
+    /// Not a web domain.
+    InvalidDomain,
+    /// The domain does not name this device, or not yet.
+    NoRecord,
+    /// The domain does not sign its records with DNSSEC.
+    NotSigned,
+    /// No DNS server answers.
+    DnsUnreachable,
+    /// A company must wait for the other person to write.
+    MustWait,
+    /// Companies cannot be in groups.
+    NoCompanies,
     /// The key does not open the database.
     Locked,
     /// Written by a later version of the app.
@@ -87,10 +100,31 @@ pub struct ChatSummary {
     pub their_name: String,
     /// What the other person sees, or empty.
     pub your_name: String,
+    /// Whether this device's owner has compared the codes with the other person.
+    pub verified: bool,
+    /// Set if the other side is a company.
+    pub company: Option<Company>,
     pub state: ChatState,
+    /// Closed by this device's owner, and not by the other side.
+    pub blocked: bool,
+    /// This device is a company's, and can write only after the other side does.
+    pub must_wait: bool,
     /// How many messages nobody has looked at yet.
     pub unread: u32,
     pub last: Option<ChatMessage>,
+}
+
+pub struct Company {
+    /// Checked, unlike the name.
+    pub domain: String,
+    /// Whether it was checked recently. If not, the domain may have changed hands.
+    pub proven: bool,
+}
+
+/// What the owner of a domain must publish in the DNS.
+pub struct DnsRecord {
+    pub name: String,
+    pub value: String,
 }
 
 pub struct ChatMessage {
@@ -152,6 +186,8 @@ pub struct GroupMember {
     pub their_name: Option<String>,
     /// Whether there is a chat with them on this device.
     pub known: bool,
+    /// Whether this device's owner has compared the codes with them.
+    pub verified: bool,
     pub you: bool,
     pub admin: bool,
 }
@@ -303,12 +339,7 @@ impl Tacita {
 
     /// The same invite as [`Tacita::invite_text`], for a camera.
     pub fn invite_qr(&self, chat: String) -> Result<Option<QrCode>, Problem> {
-        let code = self.invite_text(chat)?.and_then(|text| Code::new(&text));
-        Ok(code.map(|code| QrCode {
-            size: code.size() as u32,
-            border: tacita_qr::BORDER as u32,
-            squares: code.squares().iter().copied().map(u8::from).collect(),
-        }))
+        Ok(self.invite_text(chat)?.and_then(|text| qr(&text)))
     }
 
     /// Looks for a QR code in a camera image and returns its text. `luma` holds one
@@ -373,6 +404,65 @@ impl Tacita {
         }))
     }
 
+    /// Notes whether this device's owner has compared the codes with the other person.
+    pub fn set_verified(&self, chat: String, verified: bool) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.with_client(|client| client.set_verified(&conversation, verified))
+    }
+
+    /// What the other device must scan to compare the codes by itself.
+    pub fn comparison_qr(&self, chat: String) -> Result<Option<QrCode>, Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        let text = self.with_client(|client| client.comparison(&conversation))?;
+        Ok(qr(&text))
+    }
+
+    /// Compares the codes with what the other device shows. If they match the other
+    /// person is verified. `None` if it is not a code for this.
+    pub fn compare(&self, chat: String, scanned: String) -> Result<Option<bool>, Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.with_client(|client| match client.compare(&conversation, &scanned) {
+            Err(tacita_core::Error::Malformed) => Ok(None),
+            result => result.map(Some),
+        })
+    }
+
+    /// Closes a chat for good, keeping its messages. The other side can no longer write.
+    pub fn block(&self, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.messenger.block(queue).map_err(from_messenger)
+    }
+
+    /// The domain that this device speaks for, if it is a company's.
+    pub fn company(&self) -> Result<Option<String>, Problem> {
+        let domain = self.with_client(Client::company)?;
+        Ok(domain.map(|domain| domain.to_string()))
+    }
+
+    /// What to publish so that a domain names this device. Accepts a web address too.
+    pub fn company_record(&self, domain: String) -> Result<DnsRecord, Problem> {
+        let identity = self.with_client(Client::identity)?;
+        Ok(DnsRecord {
+            name: parse_domain(&domain)?.record_name(),
+            value: record_value(&identity),
+        })
+    }
+
+    /// Makes this the device of a company, if the domain names it. Asks the DNS.
+    pub fn become_company(&self, domain: String) -> Result<(), Problem> {
+        let domain = parse_domain(&domain)?;
+        self.messenger
+            .become_company(&domain)
+            .map_err(|error| match error {
+                messenger::Error::Core(tacita_core::Error::Rejected) => Problem::NoRecord,
+                error => from_messenger(error),
+            })
+    }
+
+    pub fn leave_company(&self) -> Result<(), Problem> {
+        self.with_client(Client::leave_company)
+    }
+
     /// Creates a group and invites the people in `chats`, at least one. It uses the relay
     /// of the first. Returns the group's id, to use as that of a chat.
     pub fn create_group(
@@ -416,7 +506,8 @@ impl Tacita {
             let Some(conversation) = &chat.conversation else {
                 continue;
             };
-            let ready = chat.group.is_none() && chat.connected && !chat.closed;
+            let person = chat.group.is_none() && chat.company.is_none();
+            let ready = person && chat.connected && !chat.closed;
             if !ready || info.invited.contains(&chat.queue) || self.relay_of(chat.queue)? != relay {
                 continue;
             }
@@ -437,6 +528,7 @@ impl Tacita {
                 their_name: Some(person.name.clone())
                     .filter(|name| !name.is_empty() && *name != shown(person)),
                 known: person.known_as.is_some(),
+                verified: person.verified,
                 you: person.identity == me,
                 admin: person.admin,
             })
@@ -552,6 +644,13 @@ impl Tacita {
             name: chat.group.unwrap_or(chat.name),
             their_name: chat.peer_name,
             your_name: chat.own_name,
+            verified: chat.verified,
+            company: chat.company.map(|company| Company {
+                domain: company.domain.to_string(),
+                proven: company.proven,
+            }),
+            blocked: chat.blocked,
+            must_wait: chat.left == Some(0),
             unread: chat.unread,
             last,
         })
@@ -669,6 +768,24 @@ fn parse_invite(text: &str) -> Result<Invite, Problem> {
     text.parse().map_err(|_| Problem::InvalidInvite)
 }
 
+/// People may copy it from the address bar.
+fn parse_domain(text: &str) -> Result<Domain, Problem> {
+    let text = text.trim().to_lowercase();
+    let host = text
+        .split_once("://")
+        .map_or(text.as_str(), |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or_default();
+    host.parse().map_err(|_| Problem::InvalidDomain)
+}
+
+fn qr(text: &str) -> Option<QrCode> {
+    Code::new(text).map(|code| QrCode {
+        size: code.size() as u32,
+        border: tacita_qr::BORDER as u32,
+        squares: code.squares().iter().copied().map(u8::from).collect(),
+    })
+}
+
 fn code(identity: &Identity) -> String {
     let groups: Vec<_> = identity.as_bytes().chunks(4).map(hex).collect();
     groups.join(" ")
@@ -694,6 +811,9 @@ fn from_messenger(error: messenger::Error) -> Problem {
         messenger::Error::Relay(relay::Error::TooOld) => Problem::OldRelay,
         messenger::Error::Relay(error) if error.is_refusal() => Problem::RelayBusy,
         messenger::Error::Relay(_) => Problem::RelayUnreachable,
+        messenger::Error::Dns(dns::Error::NoRecord) => Problem::NoRecord,
+        messenger::Error::Dns(dns::Error::NotSigned) => Problem::NotSigned,
+        messenger::Error::Dns(dns::Error::Unreachable) => Problem::DnsUnreachable,
         messenger::Error::Closed => Problem::Storage,
     }
 }
@@ -710,9 +830,31 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::AlreadyMember => Problem::AlreadyInGroup,
         Error::GroupFull => Problem::GroupFull,
         Error::LastAdmin => Problem::LastAdmin,
+        Error::MustWait => Problem::MustWait,
+        Error::NoCompanies => Problem::NoCompanies,
         Error::TooLong => Problem::MessageTooLong,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
         _ => Problem::Storage,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_domain_can_be_copied_from_the_address_bar() {
+        for text in [
+            "shop.example",
+            " Shop.Example ",
+            "https://shop.example/",
+            "http://shop.example/a?b=https://c",
+        ] {
+            assert_eq!(parse_domain(text).unwrap().to_string(), "shop.example");
+        }
+        for text in ["", "shop", "https://", "a b.example", "192.0.2.1"] {
+            assert!(parse_domain(text) == Err(Problem::InvalidDomain), "{text}");
+        }
     }
 }

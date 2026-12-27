@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'badge.dart';
 import 'rust/api.dart';
 import 'system.dart';
 
@@ -236,7 +237,12 @@ class ModelScope extends InheritedNotifier<AppModel> {
 }
 
 extension ChatTitle on ChatSummary {
-  /// What to call the other person: as this person chose, or else as they introduce
-  /// themselves. Empty if neither is known.
-  String get title => name.isEmpty ? theirName : name;
+  /// What to call the other side: as this person chose, or else as they introduce
+  /// themselves. Empty if neither is known. A company is its domain, which is checked, and
+  /// not the name it gives, which could be that of another.
+  String get title => name.isNotEmpty
+      ? name
+      : company == null
+      ? theirName
+      : shortDomain(company!.domain);
 }

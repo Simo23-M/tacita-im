@@ -40,6 +40,11 @@ they joined or after they were removed, or learn another person's IP address,
 even by running their own relay. In a group, must not change the members or the rules
 beyond what the administrators allow ([ADR 0022](adr/0022-groups.md)).
 
+**An impostor.** Can take any name. Must not obtain the badge of a web domain
+that they do not control, nor write more than a company may after showing one
+([ADR 0023](adr/0023-badges.md)). A domain that only resembles another is not stopped:
+the app shows it in full.
+
 **A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
 scale, or write to people who never agreed to be contacted.
 
@@ -72,6 +77,7 @@ These limits must be stated plainly to users.
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
+| A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |
 | SMS provider (opt-in) | Phone numbers being verified |
 | Apple, once there is an iOS app | Which devices receive Tacita pushes, and when |
 | Google | Nothing about messages: Android uses no push service ([ADR 0015](adr/0015-notifications.md)) |

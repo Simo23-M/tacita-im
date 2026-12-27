@@ -83,6 +83,13 @@ members derive the address of the next slot from the current epoch's secrets, so
 relay cannot tell that two slots belong to the same group
 ([ADR 0022](adr/0022-groups.md)).
 
+## Who is on the other side
+
+The core tells the UI what it has checked, never what it was told. A person is verified
+once their code has been compared. A company proves its web domain with the DNS
+signatures, which its device sends in the chat, so nobody has to be asked. The core also
+enforces what a company may do ([ADR 0023](adr/0023-badges.md)).
+
 ## A message, end to end
 
 1. The core encrypts the message with MLS, then pads it and seals it for the

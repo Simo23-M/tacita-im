@@ -7,16 +7,30 @@ import '../../l10n/strings.dart';
 import '../model.dart';
 import '../rust/api.dart';
 
-/// Looks for an invite with the camera and returns its text. Pictures are read on
-/// this device and never saved.
-class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key});
+/// Looks for a QR code with the camera and returns what [read] makes of it. Pictures are
+/// read on this device and never saved.
+class ScanScreen<T extends Object> extends StatefulWidget {
+  const ScanScreen({
+    required this.hint,
+    required this.wrong,
+    required this.read,
+    super.key,
+  });
+
+  /// What to point the camera at.
+  final String hint;
+
+  /// Shown after a code that is something else.
+  final String wrong;
+
+  /// Null if the text is something else.
+  final Future<T?> Function(Tacita tacita, String text) read;
 
   @override
-  State<ScanScreen> createState() => _ScanScreenState();
+  State<ScanScreen<T>> createState() => _ScanScreenState<T>();
 }
 
-class _ScanScreenState extends State<ScanScreen> {
+class _ScanScreenState<T extends Object> extends State<ScanScreen<T>> {
   late final AppLifecycleListener _lifecycle;
   CameraController? _camera;
 
@@ -25,7 +39,7 @@ class _ScanScreenState extends State<ScanScreen> {
   int _session = 0;
   bool _reading = false;
   bool _done = false;
-  bool _notAnInvite = false;
+  bool _wrong = false;
   Object? _problem;
 
   @override
@@ -112,27 +126,18 @@ class _ScanScreenState extends State<ScanScreen> {
         stride: luma.bytesPerRow,
       );
       if (text == null) return;
-      final valid = await _isInvite(tacita, text);
+      final result = await widget.read(tacita, text);
       if (!mounted || _done) return;
-      if (valid) {
+      if (result != null) {
         _done = true;
-        Navigator.of(context).pop(text);
+        Navigator.of(context).pop(result);
       } else {
-        setState(() => _notAnInvite = true);
+        setState(() => _wrong = true);
       }
     } catch (_) {
       // One unreadable picture: the next one comes at once.
     } finally {
       _reading = false;
-    }
-  }
-
-  Future<bool> _isInvite(Tacita tacita, String text) async {
-    try {
-      await tacita.inviteHost(invite: text);
-      return true;
-    } on Problem {
-      return false;
     }
   }
 
@@ -142,8 +147,8 @@ class _ScanScreenState extends State<ScanScreen> {
     final camera = _camera;
     final message = switch (_problem) {
       CameraException(code: 'CameraAccessDenied') => strings.cameraDenied,
-      null when _notAnInvite => strings.scanNotInvite,
-      null => strings.scanHint,
+      null when _wrong => widget.wrong,
+      null => widget.hint,
       _ => strings.cameraFailed,
     };
     return Scaffold(

@@ -7,6 +7,7 @@ import '../../l10n/strings.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
+import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
 import 'group.dart';
@@ -240,11 +241,28 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   }
 
   Future<void> _scan() async {
-    final invite = await Navigator.of(context)
-        .push(MaterialPageRoute<String>(builder: (_) => const ScanScreen()));
+    final strings = Strings.of(context);
+    final invite = await Navigator.of(context).push(
+      MaterialPageRoute<String>(
+        builder: (_) => ScanScreen(
+          hint: strings.scanHint,
+          wrong: strings.scanNotInvite,
+          read: _inviteIn,
+        ),
+      ),
+    );
     if (invite == null || !mounted) return;
     _invite.text = invite;
     await _read();
+  }
+
+  static Future<String?> _inviteIn(Tacita tacita, String text) async {
+    try {
+      await tacita.inviteHost(invite: text);
+      return text;
+    } on Problem {
+      return null;
+    }
   }
 
   Future<void> _read() => submit((model) async {

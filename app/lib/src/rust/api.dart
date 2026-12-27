@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `event`, `find`, `from_core`, `from_messenger`, `guest`, `hex`, `introduce_on`, `message`, `parse_invite`, `people`, `relay_of`, `short_code`, `shown`, `summary`, `unhex`, `with_client`
+// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `event`, `find`, `from_core`, `from_messenger`, `guest`, `hex`, `introduce_on`, `message`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `short_code`, `shown`, `summary`, `unhex`, `with_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>>
@@ -16,6 +16,12 @@ abstract class Tacita implements RustOpaqueInterface {
   /// first. The other person will see `your_name`. Returns the chat's id.
   Future<String> accept({required String yourName, required String invite});
 
+  /// Makes this the device of a company, if the domain names it. Asks the DNS.
+  Future<void> becomeCompany({required String domain});
+
+  /// Closes a chat for good, keeping its messages. The other side can no longer write.
+  Future<void> block({required String chat});
+
   Future<void> cancelGroupInvite({required String group, required String chat});
 
   /// The most recent first.
@@ -23,6 +29,19 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Missing until someone has joined.
   Future<SafetyCodes?> codes({required String chat});
+
+  /// The domain that this device speaks for, if it is a company's.
+  Future<String?> company();
+
+  /// What to publish so that a domain names this device. Accepts a web address too.
+  Future<DnsRecord> companyRecord({required String domain});
+
+  /// Compares the codes with what the other device shows. If they match the other
+  /// person is verified. `None` if it is not a code for this.
+  Future<bool?> compare({required String chat, required String scanned});
+
+  /// What the other device must scan to compare the codes by itself.
+  Future<QrCode?> comparisonQr({required String chat});
 
   /// Creates a group and invites the people in `chats`, at least one. It uses the relay
   /// of the first. Returns the group's id, to use as that of a chat.
@@ -69,6 +88,8 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// The relay used last, to propose it again.
   Future<String?> lastRelay();
+
+  Future<void> leaveCompany();
 
   /// Call it when every message of a chat has been on the screen.
   Future<void> markRead({required String chat});
@@ -117,6 +138,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
   /// that in the background it uses the battery sparingly.
   Future<void> setIdle({required bool idle});
+
+  /// Notes whether this device's owner has compared the codes with the other person.
+  Future<void> setVerified({required String chat, required bool verified});
 
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
@@ -218,7 +242,19 @@ class ChatSummary {
 
   /// What the other person sees, or empty.
   final String yourName;
+
+  /// Whether this device's owner has compared the codes with the other person.
+  final bool verified;
+
+  /// Set if the other side is a company.
+  final Company? company;
   final ChatState state;
+
+  /// Closed by this device's owner, and not by the other side.
+  final bool blocked;
+
+  /// This device is a company's, and can write only after the other side does.
+  final bool mustWait;
 
   /// How many messages nobody has looked at yet.
   final int unread;
@@ -230,7 +266,11 @@ class ChatSummary {
     required this.name,
     required this.theirName,
     required this.yourName,
+    required this.verified,
+    this.company,
     required this.state,
+    required this.blocked,
+    required this.mustWait,
     required this.unread,
     this.last,
   });
@@ -242,7 +282,11 @@ class ChatSummary {
       name.hashCode ^
       theirName.hashCode ^
       yourName.hashCode ^
+      verified.hashCode ^
+      company.hashCode ^
       state.hashCode ^
+      blocked.hashCode ^
+      mustWait.hashCode ^
       unread.hashCode ^
       last.hashCode;
 
@@ -256,9 +300,53 @@ class ChatSummary {
           name == other.name &&
           theirName == other.theirName &&
           yourName == other.yourName &&
+          verified == other.verified &&
+          company == other.company &&
           state == other.state &&
+          blocked == other.blocked &&
+          mustWait == other.mustWait &&
           unread == other.unread &&
           last == other.last;
+}
+
+class Company {
+  /// Checked, unlike the name.
+  final String domain;
+
+  /// Whether it was checked recently. If not, the domain may have changed hands.
+  final bool proven;
+
+  const Company({required this.domain, required this.proven});
+
+  @override
+  int get hashCode => domain.hashCode ^ proven.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Company &&
+          runtimeType == other.runtimeType &&
+          domain == other.domain &&
+          proven == other.proven;
+}
+
+/// What the owner of a domain must publish in the DNS.
+class DnsRecord {
+  final String name;
+  final String value;
+
+  const DnsRecord({required this.name, required this.value});
+
+  @override
+  int get hashCode => name.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DnsRecord &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value;
 }
 
 /// Its author is that of the message.
@@ -421,6 +509,9 @@ class GroupMember {
 
   /// Whether there is a chat with them on this device.
   final bool known;
+
+  /// Whether this device's owner has compared the codes with them.
+  final bool verified;
   final bool you;
   final bool admin;
 
@@ -429,6 +520,7 @@ class GroupMember {
     required this.name,
     this.theirName,
     required this.known,
+    required this.verified,
     required this.you,
     required this.admin,
   });
@@ -439,6 +531,7 @@ class GroupMember {
       name.hashCode ^
       theirName.hashCode ^
       known.hashCode ^
+      verified.hashCode ^
       you.hashCode ^
       admin.hashCode;
 
@@ -451,6 +544,7 @@ class GroupMember {
           name == other.name &&
           theirName == other.theirName &&
           known == other.known &&
+          verified == other.verified &&
           you == other.you &&
           admin == other.admin;
 }
@@ -486,6 +580,24 @@ enum Problem {
 
   /// The only administrator must first choose another.
   lastAdmin,
+
+  /// Not a web domain.
+  invalidDomain,
+
+  /// The domain does not name this device, or not yet.
+  noRecord,
+
+  /// The domain does not sign its records with DNSSEC.
+  notSigned,
+
+  /// No DNS server answers.
+  dnsUnreachable,
+
+  /// A company must wait for the other person to write.
+  mustWait,
+
+  /// Companies cannot be in groups.
+  noCompanies,
 
   /// The key does not open the database.
   locked,

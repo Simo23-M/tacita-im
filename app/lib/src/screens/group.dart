@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../badge.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
@@ -14,7 +15,7 @@ import 'new_chat.dart';
 
 /// Only people that there is already a chat with.
 bool canBeInvited(ChatSummary chat) =>
-    !chat.group && chat.state == ChatState.ready;
+    !chat.group && chat.company == null && chat.state == ChatState.ready;
 
 class NewGroupScreen extends StatefulWidget {
   const NewGroupScreen({super.key});
@@ -469,7 +470,12 @@ class _MemberRow extends StatelessWidget {
     ];
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      title: Text(member.you ? strings.you : member.name),
+      title: Row(
+        children: [
+          Flexible(child: Text(member.you ? strings.you : member.name)),
+          if (member.verified) const VerifiedBadge(),
+        ],
+      ),
       subtitle: about.isEmpty ? null : Text(about.join(' · '), style: muted),
       trailing: actions.isEmpty
           ? null

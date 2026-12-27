@@ -2,11 +2,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../badge.dart';
 import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import 'company.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
 
@@ -66,6 +68,16 @@ class ChatList extends StatelessWidget {
               icon: const Icon(Icons.add),
               onPressed: () => navigate().open(const NewChatScreen()),
             ),
+          PopupMenuButton<Widget>(
+            tooltip: strings.menu,
+            onSelected: (screen) => navigate().open(screen),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: const CompanyScreen(),
+                child: Text(strings.companyMode),
+              ),
+            ],
+          ),
           const SizedBox(width: 8),
         ],
       ),
@@ -172,6 +184,7 @@ class _ChatRow extends StatelessWidget {
       ChatState.connecting when chat.group => strings.stateWaitingGroup,
       ChatState.connecting => strings.stateConnecting,
       ChatState.closed when chat.group => strings.stateRemoved,
+      ChatState.closed when chat.blocked => strings.stateBlocked,
       ChatState.closed => strings.stateClosed,
       ChatState.ready when last == null => strings.stateReady,
       ChatState.ready => describePreview(last!, strings),
@@ -188,13 +201,13 @@ class _ChatRow extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           Flexible(
-            child: Text(
+            child: ChatTitleText(
+              chat,
               chatName(chat, strings),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
             ),
           ),
+          ChatBadge(chat),
         ],
       ),
       subtitle: Text(
