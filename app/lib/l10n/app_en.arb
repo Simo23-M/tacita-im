@@ -416,7 +416,7 @@
   "problemCannotPlay": "This phone cannot play it.",
   "problemCannotPlayDesktop": "This computer cannot play it. The package gstreamer1.0-libav may be missing.",
   "problemBadVideo": "This video cannot be sent: this phone cannot read it.",
-  "problemBadVideoDesktop": "This video cannot be sent. From a computer Tacita only sends MP4 videos in the H.264 format, with nothing else in the file.",
+  "problemBadVideoDesktop": "This video cannot be sent. This computer may not know its format: on Linux, install the GStreamer plugins “libav”, “bad” and “ugly”.",
   "problemNoMicrophone": "Tacita cannot use the microphone. Check that there is one, and that the system allows it.",
   "problemNoCamera": "Tacita cannot use the camera and the microphone. Check that the system allows it.",
   "stateAsked": "Waiting for them to accept",

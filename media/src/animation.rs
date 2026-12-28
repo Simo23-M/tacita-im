@@ -7,7 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use gif::{ColorOutput, DecodeOptions, Encoder, MemoryLimit};
-use image::codecs::gif::GifDecoder;
+use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
+use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{AnimationDecoder as _, ImageDecoder as _};
@@ -86,6 +87,28 @@ pub(crate) fn check((width, height): (u32, u32)) -> Result<()> {
         Some(1..=MAX_PIXELS) => Ok(()),
         _ => Err(Error::TooLarge),
     }
+}
+
+/// Makes a GIF of a PNG that moves. `None` if it does not.
+pub(crate) fn png_to_gif(data: &[u8]) -> Result<Option<Vec<u8>>> {
+    let unreadable = |_| Error::Unreadable;
+    let decoder = PngDecoder::new(Cursor::new(data)).map_err(unreadable)?;
+    if !decoder.is_apng().map_err(unreadable)? {
+        return Ok(None);
+    }
+    check(decoder.dimensions())?;
+    let mut data = Vec::new();
+    let mut frames = 0;
+    {
+        let mut encoder = GifEncoder::new_with_speed(&mut data, 10);
+        encoder.set_repeat(Repeat::Infinite).map_err(unreadable)?;
+        let decoder = decoder.apng().map_err(unreadable)?;
+        for frame in decoder.into_frames().map_while(std::result::Result::ok) {
+            encoder.encode_frame(frame).map_err(unreadable)?;
+            frames += 1;
+        }
+    }
+    Ok((frames > 1).then_some(data))
 }
 
 /// Writes a GIF again with only what is needed to draw it. `None` if it does not move.

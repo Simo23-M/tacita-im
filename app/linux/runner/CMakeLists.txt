@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME}
   "my_application.cc"
   "system.cc"
   "calls.cc"
+  "converter.cc"
   "files.cc"
   "pipeline.cc"
   "player.cc"

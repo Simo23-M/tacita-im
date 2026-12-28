@@ -23,6 +23,10 @@ class Pipeline {
   // not answer, but not for long.
   bool Reach(GstState state);
 
+  // Ends its threads, which may be using whoever owns it: a pointer to this
+  // stops being valid before this is deleted.
+  void Stop();
+
   // Whether it has reported a warning or an error that nobody has read yet.
   bool HasComplained();
 

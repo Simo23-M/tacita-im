@@ -10,6 +10,7 @@ Flutter screens on top of the Rust core, for Android and Linux.
 | `lib/src/model.dart` | What the screens show, read again at every change |
 | `lib/src/media_image.dart` | Pictures, read by Rust ([ADR 0024](../docs/adr/0024-files.md)) |
 | `lib/src/player.dart`, `recorder.dart` | Voices and videos ([ADR 0025](../docs/adr/0025-voices-and-videos.md)) |
+| `linux/runner/converter.cc`, `Shrinker.kt` | Chosen videos, made right for everyone ([ADR 0030](../docs/adr/0030-formats.md)) |
 | `lib/src/calls.dart`, `rust/src/sound.rs` | Calls, and the way of their sound ([ADR 0028](../docs/adr/0028-calls.md)) |
 | `lib/src/video.dart`, `rust/src/picture.rs` | The same for their pictures ([ADR 0029](../docs/adr/0029-video-calls.md)) |
 | `lib/src/system.dart` | What Dart asks the system: notifications, running in the background |
@@ -56,7 +57,8 @@ You need Flutter 3.50, Rust, a JDK (one of Flutter's packages asks for it) and:
 ```bash
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-  gstreamer1.0-plugins-good gstreamer1.0-libav make perl
+  gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-plugins-bad \
+  gstreamer1.0-plugins-ugly make perl
 ```
 
 From this folder, to try it while developing. It keeps its messages apart from those of

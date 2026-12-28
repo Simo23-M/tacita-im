@@ -10,9 +10,12 @@ constexpr GstClockTime kPatience = 3 * GST_SECOND;
 
 Pipeline::~Pipeline() {
   if (watch_ != 0) g_source_remove(watch_);
-  if (element_ == nullptr) return;
-  gst_element_set_state(element_, GST_STATE_NULL);
-  gst_object_unref(element_);
+  Stop();
+  if (element_ != nullptr) gst_object_unref(element_);
+}
+
+void Pipeline::Stop() {
+  if (element_ != nullptr) gst_element_set_state(element_, GST_STATE_NULL);
 }
 
 bool Pipeline::Reach(GstState state) {

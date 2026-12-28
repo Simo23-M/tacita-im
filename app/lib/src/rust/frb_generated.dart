@@ -297,6 +297,7 @@ abstract class RustLibApi extends BaseApi {
     required int width,
     required int height,
     required List<int> pixels,
+    required bool sticker,
   });
 
   Future<Draft> crateApiTacitaPrepareVideo({
@@ -2141,6 +2142,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int width,
     required int height,
     required List<int> pixels,
+    required bool sticker,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2153,6 +2155,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(width, serializer);
           sse_encode_u_32(height, serializer);
           sse_encode_list_prim_u_8_loose(pixels, serializer);
+          sse_encode_bool(sticker, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2165,7 +2168,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaPreparePixelsConstMeta,
-        argValues: [that, width, height, pixels],
+        argValues: [that, width, height, pixels, sticker],
         apiImpl: this,
       ),
     );
@@ -2174,7 +2177,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiTacitaPreparePixelsConstMeta =>
       const TaskConstMeta(
         debugName: "Tacita_prepare_pixels",
-        argNames: ["that", "width", "height", "pixels"],
+        argNames: ["that", "width", "height", "pixels", "sticker"],
       );
 
   @override
@@ -5781,17 +5784,19 @@ class TacitaImpl extends RustOpaque implements Tacita {
         sticker: sticker,
       );
 
-  /// The same for a photo that only the system can read. `pixels` has red, green, blue
+  /// The same for a picture that only the system can read. `pixels` has red, green, blue
   /// and alpha for each, not multiplied.
   Future<Draft> preparePixels({
     required int width,
     required int height,
     required List<int> pixels,
+    required bool sticker,
   }) => RustLib.instance.api.crateApiTacitaPreparePixels(
     that: this,
     width: width,
     height: height,
     pixels: pixels,
+    sticker: sticker,
   );
 
   /// Makes a video ready to be sent. The system has read `moment`, at its full size, and

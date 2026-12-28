@@ -175,12 +175,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// if it moves, an animation, or a sticker.
   Future<Draft> prepare({required List<int> data, required bool sticker});
 
-  /// The same for a photo that only the system can read. `pixels` has red, green, blue
+  /// The same for a picture that only the system can read. `pixels` has red, green, blue
   /// and alpha for each, not multiplied.
   Future<Draft> preparePixels({
     required int width,
     required int height,
     required List<int> pixels,
+    required bool sticker,
   });
 
   /// Makes a video ready to be sent. The system has read `moment`, at its full size, and

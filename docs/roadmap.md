@@ -21,7 +21,8 @@ There are no dates. A phase ends when its exit criterion is met.
   Android and [Linux](adr/0019-linux-app.md) work together in tests. Missing: trying them
   on two real devices.
 - **Phase 3, in advance:** [groups](adr/0022-groups.md) and [photos](adr/0024-files.md),
-  [voices and videos](adr/0025-voices-and-videos.md).
+  [voices and videos](adr/0025-voices-and-videos.md), in
+  [almost any format](adr/0030-formats.md).
 - **Phase 4, in advance:** [writing before the other person joins](adr/0026-first-messages.md)
   and [public ids](adr/0027-public-ids.md), without a directory.
 - **Phase 6, in advance:** [voice](adr/0028-calls.md) and [video calls](adr/0029-video-calls.md)

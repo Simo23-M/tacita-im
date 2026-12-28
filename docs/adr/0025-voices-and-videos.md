@@ -13,7 +13,7 @@ of video as much as Tacita can send.
 | | Android | Linux |
 |---|---|---|
 | Voice notes | Recorded and played | Recorded and played |
-| Videos | Chosen, made smaller, played | Chosen if already MP4 with H.264, played |
+| Videos | Chosen, made smaller, played | The same, since [ADR 0030](0030-formats.md) |
 | Video notes | Recorded, up to one minute, and played | Only played |
 
 **The decoders of the system play them, but only when the person asks.** What arrives
@@ -46,8 +46,6 @@ is deleted at the next start.
   step. Android already does it for its own decoders. On Linux it is work still to do.
 - **Ready-made player plugins:** most want a file or an address, and the file would be
   there without encryption.
-- **Making videos smaller on Linux too:** the encoder is often missing, for reasons of
-  patents.
 - **Recording while a finger holds the button:** quicker, but hard for some people and
   uncomfortable with a mouse.
 
@@ -56,6 +54,6 @@ is deleted at the next start.
 - On Linux a mistake in GStreamer or FFmpeg could let in someone whose file is played.
 - Without `gstreamer1.0-libav` a Linux computer plays only voices in Opus.
 - Whoever plays a video trusts the sender for its preview: it can show something else.
-- The images and the sound of a video are not changed on Linux. An encoder may have
-  written its name among them.
+- The images and the sound of a video that is already right are not changed on Linux. An
+  encoder may have written its name among them.
 - What was in a file that has been deleted can remain on the disk until it is written again.

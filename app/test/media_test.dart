@@ -198,6 +198,22 @@ void main() {
     expect(find.textContaining('Hold one to remove it'), findsOne);
   });
 
+  testWidgets('what only the system can read becomes what was asked', (
+    tester,
+  ) async {
+    final tacita = _Limited();
+    await tester.runAsync(() async {
+      for (final sticker in [true, false]) {
+        final draft = await prepare(tacita, _bitmap, sticker: sticker);
+        expect(draft.kind, sticker ? FileKind.sticker : FileKind.photo);
+        expect(draft.data, [255, 0, 0, 255]);
+      }
+      // Nobody can read this one.
+      final nothing = Uint8List.fromList([1, 2, 3]);
+      await expectLater(prepare(tacita, nothing), throwsA(Problem.badPicture));
+    });
+  });
+
   testWidgets('the list of chats says what arrived', (tester) async {
     await open(tester, [fileMessage(FileKind.photo)]);
     await tap(tester, find.byType(BackButton));
@@ -233,3 +249,30 @@ void main() {
     expect(size(1, 5000), const Size(112, 280));
   });
 }
+
+/// Knows no format.
+class _Limited extends FakeTacita {
+  @override
+  Future<Draft> prepare({
+    required List<int> data,
+    required bool sticker,
+  }) async => throw Problem.badPicture;
+
+  @override
+  Future<Draft> preparePixels({
+    required int width,
+    required int height,
+    required List<int> pixels,
+    required bool sticker,
+  }) {
+    expect((width, height), (1, 1));
+    return super.prepare(data: pixels, sticker: sticker);
+  }
+}
+
+/// A red point, in the format of Windows.
+final _bitmap = Uint8List.fromList([
+  ...'BM'.codeUnits, 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, //
+  40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, ...List.filled(24, 0), //
+  0, 0, 255, 0,
+]);

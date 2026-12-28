@@ -162,7 +162,12 @@ Future<Draft> prepare(
   } on Problem catch (problem) {
     if (problem != Problem.badPicture) rethrow;
     final (width, height, pixels) = await _decode(data) ?? (throw problem);
-    return tacita.preparePixels(width: width, height: height, pixels: pixels);
+    return tacita.preparePixels(
+      width: width,
+      height: height,
+      pixels: pixels,
+      sticker: sticker,
+    );
   }
 }
 

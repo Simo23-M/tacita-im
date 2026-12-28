@@ -123,7 +123,8 @@ protocol. We accept it and will not claim otherwise.
    fuzzed. Voices and videos are the exception: the system's decoders read them, and only
    after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)). So are the voice and
    the pictures of a call, once it is answered ([ADR 0028](adr/0028-calls.md),
-   [ADR 0029](adr/0029-video-calls.md)).
+   [ADR 0029](adr/0029-video-calls.md)). What a person chooses to send can be
+   in many more formats, and becomes one of these few ([ADR 0030](adr/0030-formats.md)).
 7. Files leave without what the phone hides in them: place, date, device
    ([ADR 0024](adr/0024-files.md)).
 8. No analytics or crash reporting without opt-in.

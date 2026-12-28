@@ -8,7 +8,8 @@
 // copy would stay on the disk without encryption. Both answer `call` when the
 // dialog closes.
 
-// Answers with the content of a picture, or null. With `video` also of a video.
+// Answers with the content of a picture, or null. With `video` also of a video,
+// already made smaller.
 void Pick(GtkWindow* window, FlMethodCall* call);
 
 // Writes `data` where the person chooses. Answers whether it was done. The

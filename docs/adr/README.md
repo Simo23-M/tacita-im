@@ -34,3 +34,4 @@ add a new record that supersedes the old one.
 | [0027](0027-public-ids.md) | Public ids and requests | Accepted for development |
 | [0028](0028-calls.md) | Voice calls | Accepted for development |
 | [0029](0029-video-calls.md) | Video calls | Accepted for development |
+| [0030](0030-formats.md) | Formats of photos and videos | Accepted for development |

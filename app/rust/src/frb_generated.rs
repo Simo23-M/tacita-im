@@ -2408,6 +2408,7 @@ fn wire__crate__api__Tacita_prepare_pixels_impl(
             let api_width = <u32>::sse_decode(&mut deserializer);
             let api_height = <u32>::sse_decode(&mut deserializer);
             let api_pixels = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_sticker = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::Problem>((move || {
@@ -2430,6 +2431,7 @@ fn wire__crate__api__Tacita_prepare_pixels_impl(
                         api_width,
                         api_height,
                         api_pixels,
+                        api_sticker,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())

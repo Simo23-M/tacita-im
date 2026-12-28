@@ -157,6 +157,7 @@ bool Player::Open(FlValue* data) {
 void Player::Close() {
   g_clear_handle_id(&tick_, g_source_remove);
   // First, because until then it draws on the screen.
+  if (pipeline_ != nullptr) pipeline_->Stop();
   pipeline_.reset();
   screen_.reset();
 }

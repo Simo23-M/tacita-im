@@ -1,11 +1,33 @@
 #include "files.h"
 
-#include <initializer_list>
+#include "converter.h"
 
 namespace {
 
-// Larger ones cannot be sent. A photo is made smaller first.
+// No picture is as large, not even those of cameras.
 constexpr goffset kLargest = 256 * 1024 * 1024;
+
+constexpr char kImages[] = "image/*";
+// All of them, but some are not where one would look for them.
+constexpr const char* kVideos[] = {
+    "video/*",
+    "application/mxf",
+    "application/vnd.ms-asf",
+    "application/vnd.rn-realmedia",
+    "application/x-matroska",
+};
+
+bool IsVideo(GFileInfo* info) {
+  const char* content = g_file_info_get_attribute_string(
+      info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
+  if (content == nullptr) return false;
+  g_autofree char* type = g_content_type_get_mime_type(content);
+  if (type == nullptr) return false;
+  for (const char* video : kVideos) {
+    if (g_pattern_match_simple(video, type)) return true;
+  }
+  return false;
+}
 
 void Answer(FlMethodCall* call, FlMethodResponse* response) {
   g_autoptr(GError) error = nullptr;
@@ -42,10 +64,21 @@ void OnPicked(GtkFileChooserNative* dialog, gint response, FlMethodCall* held) {
   if (response != GTK_RESPONSE_ACCEPT) return Succeed(call, nullptr);
   g_autoptr(GFile) file = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dialog));
   g_autoptr(GError) error = nullptr;
-  g_autoptr(GFileInfo) info =
-      g_file_query_info(file, G_FILE_ATTRIBUTE_STANDARD_SIZE,
-                        G_FILE_QUERY_INFO_NONE, nullptr, &error);
+  g_autoptr(GFileInfo) info = g_file_query_info(
+      file,
+      G_FILE_ATTRIBUTE_STANDARD_SIZE "," G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+      G_FILE_QUERY_INFO_NONE, nullptr, &error);
   if (info == nullptr) return Fail(call, "unreadable", error);
+  if (IsVideo(info)) {
+    // Taken by what waits for the new video.
+    FlMethodCall* waiting = g_steal_pointer(&call);
+    return ConvertVideo(file, [waiting](GBytes* video) {
+      g_autoptr(FlMethodCall) call = waiting;
+      if (video == nullptr) return Fail(call, "bad-video", nullptr);
+      g_autoptr(FlValue) value = fl_value_new_uint8_list_from_bytes(video);
+      Succeed(call, value);
+    });
+  }
   if (g_file_info_get_size(info) > kLargest) {
     return Fail(call, "too-large", nullptr);
   }
@@ -80,15 +113,13 @@ void Pick(GtkWindow* window, FlMethodCall* call) {
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       nullptr, window, GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
   GtkFileFilter* filter = gtk_file_filter_new();
-  for (const char* type :
-       {"image/jpeg", "image/png", "image/gif", "image/webp"}) {
-    gtk_file_filter_add_mime_type(filter, type);
-  }
+  gtk_file_filter_add_mime_type(filter, kImages);
   FlValue* video =
       fl_value_lookup_string(fl_method_call_get_args(call), "video");
   if (fl_value_get_bool(video)) {
-    gtk_file_filter_add_mime_type(filter, "video/mp4");
-    gtk_file_filter_add_mime_type(filter, "video/quicktime");
+    for (const char* type : kVideos) {
+      gtk_file_filter_add_mime_type(filter, type);
+    }
   }
   gtk_file_chooser_set_filter(GTK_FILE_CHOOSER(dialog), filter);
   Show(dialog, call, OnPicked);

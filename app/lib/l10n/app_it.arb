@@ -225,7 +225,7 @@
   "problemCannotPlay": "Questo telefono non riesce a riprodurlo.",
   "problemCannotPlayDesktop": "Questo computer non riesce a riprodurlo. Potrebbe mancare il pacchetto gstreamer1.0-libav.",
   "problemBadVideo": "Questo video non si può inviare: il telefono non riesce a leggerlo.",
-  "problemBadVideoDesktop": "Questo video non si può inviare. Da un computer Tacita invia solo video MP4 in formato H.264, senza altro nel file.",
+  "problemBadVideoDesktop": "Questo video non si può inviare. Forse questo computer non ne conosce il formato: su Linux, installa i plugin di GStreamer “libav”, “bad” e “ugly”.",
   "problemNoMicrophone": "Tacita non può usare il microfono. Controlla che ci sia, e che il sistema lo permetta.",
   "problemNoCamera": "Tacita non può usare la fotocamera e il microfono. Controlla che il sistema lo permetta.",
   "stateAsked": "In attesa che accetti",

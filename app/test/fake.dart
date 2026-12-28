@@ -242,7 +242,8 @@ class FakeTacita implements Tacita {
     required int width,
     required int height,
     required List<int> pixels,
-  }) => prepare(data: pixels, sticker: false);
+    required bool sticker,
+  }) => prepare(data: pixels, sticker: sticker);
 
   /// Videos begin with a `v`.
   @override

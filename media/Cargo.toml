@@ -9,7 +9,42 @@ publish = false
 [dependencies]
 gif = "0.14"
 # Its decoders are written in Rust: they read what strangers send.
-image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+flate2 = "1"
+hayro-jpeg2000 = "0.6"
+heic = { version = "0.2.1", features = ["av1", "backend-rust"] }
+image = { version = "0.25.10", default-features = false, features = [
+    "gif",
+    "jpeg",
+    "png",
+    "webp",
+    # Only for what this device's owner chooses.
+    "bmp",
+    "exr",
+    "ff",
+    "hdr",
+    "ico",
+    "pnm",
+    "qoi",
+    "tga",
+    "tiff",
+] }
+image-extras = { version = "0.1.1", default-features = false, features = [
+    "dds",
+    "icns",
+    "pcx",
+    "sgi",
+    "wbmp",
+    "xbm",
+    "xpm",
+] }
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["image", "moxcms"] }
+moxcms = "0.8"
+resvg = { version = "0.51", default-features = false, features = [
+    "raster-images",
+    "svgz",
+    "system-fonts",
+    "text",
+] }
 thiserror = "2"
 # The same that `image` uses for JPEG, with more options.
 zune-core = "0.5.6"
@@ -17,3 +52,7 @@ zune-jpeg = "0.5.19"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dev-dependencies]
+png = "0.18"
+tempfile = "3"

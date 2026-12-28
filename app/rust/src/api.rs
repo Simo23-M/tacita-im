@@ -552,16 +552,26 @@ impl Tacita {
         Ok(draft(kind, prepared))
     }
 
-    /// The same for a photo that only the system can read. `pixels` has red, green, blue
+    /// The same for a picture that only the system can read. `pixels` has red, green, blue
     /// and alpha for each, not multiplied.
     pub fn prepare_pixels(
         &self,
         width: u32,
         height: u32,
         pixels: Vec<u8>,
+        sticker: bool,
     ) -> Result<Draft, Problem> {
-        let prepared = tacita_media::prepare_pixels(width, height, pixels);
-        Ok(draft(FileKind::Photo, prepared.map_err(from_media)?))
+        let (kind, prepared) = match sticker {
+            true => (
+                FileKind::Sticker,
+                tacita_media::sticker_pixels(width, height, pixels),
+            ),
+            false => (
+                FileKind::Photo,
+                tacita_media::prepare_pixels(width, height, pixels),
+            ),
+        };
+        Ok(draft(kind, prepared.map_err(from_media)?))
     }
 
     /// Whether a file that this device's owner has chosen is a video.

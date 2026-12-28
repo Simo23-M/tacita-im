@@ -37,16 +37,29 @@ class Files(private val app: App) {
             pick.setType("image/*")
         }
         choose(pick, result) { chosen ->
-            when {
-                chosen == null -> result.success(null)
-                app.contentResolver.getType(chosen)?.startsWith("video/") == true ->
-                    shrinker.shrink(chosen) {
-                        if (it == null) result.error("bad-video", null, null) else result.success(it)
+            if (chosen == null) return@choose result.success(null)
+            val type = app.contentResolver.getType(chosen).orEmpty()
+            if (type.startsWith("image/")) return@choose readPicture(chosen, result)
+            worker.execute {
+                val shape = shrinker.measure(chosen)
+                main.post {
+                    when {
+                        shape != null -> shrinker.shrink(chosen, shape) {
+                            if (it == null) badVideo(result) else result.success(it)
+                        }
+                        type.startsWith("video/") -> badVideo(result)
+                        // Some apps do not know what they have.
+                        else -> readPicture(chosen, result)
                     }
-                else -> work(result, "unreadable") { read(chosen) }
+                }
             }
         }
     }
+
+    private fun badVideo(result: MethodChannel.Result) = result.error("bad-video", null, null)
+
+    private fun readPicture(chosen: Uri, result: MethodChannel.Result) =
+        work(result, "unreadable") { read(chosen) }
 
     /** Writes [data] where the person chooses, and answers whether it was done. */
     fun save(name: String, type: String, data: ByteArray, result: MethodChannel.Result) {

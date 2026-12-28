@@ -6,16 +6,21 @@
 //!   with it: where a photo was taken, when, or with which phone.
 //! - What arrives may come from anyone. It is read here, in Rust, and not by the decoders
 //!   of the system, where a mistake can let someone in.
+//! - Many more formats can be chosen than can arrive: all become one of a few.
 
 mod animation;
+mod chosen;
+mod colours;
 mod mp4;
+mod psd;
+mod raw;
 mod recording;
 mod still;
 mod webp;
 
 pub use animation::Frames;
 pub use recording::{BARS, is_video, video, voice};
-pub use still::{prepare, prepare_pixels, sticker, view};
+pub use still::{prepare, prepare_pixels, sticker, sticker_pixels, view};
 
 /// Longest side of a photo that is sent, in pixels.
 pub const PHOTO_SIDE: u32 = 2048;
