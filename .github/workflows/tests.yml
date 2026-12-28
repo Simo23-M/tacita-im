@@ -91,6 +91,8 @@ jobs:
       - uses: ./.github/actions/flutter
         with:
           version: ${{ env.FLUTTER }}
+      # A tool that looks for mistakes in the Kotlin code needs it.
+      - run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       # Only to see that it can be built. It is signed with a key made on the spot, so it is
       # not something to install.
       - run: flutter build apk --release --target-platform android-arm64

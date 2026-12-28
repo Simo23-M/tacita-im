@@ -52,7 +52,7 @@ other prints.
 
 ## Try it on Linux
 
-You need Flutter 3.50, Rust, a JDK (one of Flutter's packages asks for it) and:
+You need Flutter 3.50, Rust, JDK 21 (one of Flutter's packages asks for a JDK) and:
 
 ```bash
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev \

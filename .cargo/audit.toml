@@ -1,0 +1,7 @@
+[advisories]
+ignore = [
+    # SQLite can show old memory when it opens a database prepared by someone else, together
+    # with its log. Tacita opens only the one it has made. The fix needs a newer rusqlite than
+    # openmls_sqlite_storage accepts: try again when that is updated.
+    "RUSTSEC-2026-0502",
+]
