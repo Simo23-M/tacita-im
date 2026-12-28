@@ -298,5 +298,14 @@
   "pastCallDeclined": "Chiamata, rifiutata",
   "pastCallBusy": "Chiamata, occupato",
   "problemNoCalls": "In questa chat non si può chiamare.",
-  "problemInCall": "C'è già una chiamata in corso."
+  "problemInCall": "C'è già una chiamata in corso.",
+  "report": "Segnala un problema",
+  "reportBody": "Tacita non raccoglie nulla da sola. Qui scrivi, leggi tutto ciò che verrà inviato, e decidi.",
+  "reportStory": "Che cosa è successo?",
+  "reportDetails": "Aggiungi i dettagli tecnici",
+  "reportDetailsHelp": "La versione, il dispositivo e gli ultimi errori. Niente messaggi, nomi o indirizzi.",
+  "reportPublish": "Continua su GitHub",
+  "reportPublic": "GitHub si apre nel browser e chiede un account. Ciò che pubblichi lì può leggerlo chiunque: non scrivere nomi, inviti o messaggi.",
+  "reportCopied": "Segnalazione copiata",
+  "reportNoBrowser": "Non è stato possibile aprire la pagina. La segnalazione è stata copiata."
 }

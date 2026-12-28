@@ -37,6 +37,21 @@ std::string Text(FlValue* arguments, const char* key) {
   return fl_value_get_string(value);
 }
 
+bool OpenLink(const char* link) {
+  g_autoptr(GError) error = nullptr;
+  if (g_app_info_launch_default_for_uri(link, nullptr, &error)) return true;
+  g_warning("cannot open a link: %s", error->message);
+  return false;
+}
+
+// Such as "Debian GNU/Linux 13 (trixie), x11".
+std::string Describe() {
+  g_autofree gchar* name = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
+  const gchar* session = g_getenv("XDG_SESSION_TYPE");
+  return std::string(name != nullptr ? name : "Linux") + ", " +
+         (session != nullptr ? session : "?");
+}
+
 }  // namespace
 
 System::System(GApplication* application, FlBinaryMessenger* messenger,
@@ -137,6 +152,10 @@ FlMethodResponse* System::Handle(const std::string& method,
   } else if (method == "takeOpened") {
     if (!opened_.empty()) result = fl_value_new_string(opened_.c_str());
     opened_.clear();
+  } else if (method == "openLink") {
+    result = fl_value_new_bool(OpenLink(fl_value_get_string(arguments)));
+  } else if (method == "describe") {
+    result = fl_value_new_string(Describe().c_str());
   } else if (method == "notify") {
     Notify(arguments);
   } else if (method == "cancel") {

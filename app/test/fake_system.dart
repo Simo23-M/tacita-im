@@ -34,6 +34,10 @@ class FakeSystem {
   /// The chats whose notification says that a call was missed.
   final missed = <String>{};
 
+  /// The pages opened in the browser.
+  final links = <Uri>[];
+  bool hasBrowser = true;
+
   /// The texts passed to other apps.
   final shared = <String>[];
 
@@ -70,6 +74,11 @@ class FakeSystem {
       case 'share':
         shared.add(call.arguments as String);
         return null;
+      case 'openLink':
+        links.add(Uri.parse(call.arguments as String));
+        return hasBrowser;
+      case 'describe':
+        return 'Fake phone, Android 16';
       case 'pickContact':
         return contact;
       case 'pick':

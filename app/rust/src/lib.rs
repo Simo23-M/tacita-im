@@ -7,4 +7,5 @@ pub mod api;
 mod frb_generated;
 mod picture;
 mod sound;
+mod troubles;
 mod updates;

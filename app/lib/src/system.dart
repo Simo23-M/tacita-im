@@ -59,6 +59,13 @@ class System {
 
   Future<void> share(String text) => _channel.invokeMethod('share', text);
 
+  /// Opens a page in the browser, and tells whether there is one.
+  Future<bool> openLink(Uri link) async =>
+      await _channel.invokeMethod<bool>('openLink', '$link') ?? false;
+
+  /// The model of the device and its system, for whoever reports a problem.
+  Future<String?> describe() => _channel.invokeMethod('describe');
+
   /// Only phones have one list of contacts that every app can ask for.
   bool get hasContacts => !isDesktop;
 

@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'badge.dart';
 import 'calls.dart';
+import 'journal.dart';
 import 'rust/api.dart';
 import 'system.dart';
 
@@ -99,10 +100,13 @@ class AppModel extends ChangeNotifier {
         connection = ConnectionStatus.online;
       case AppUpdate.offline:
         connection = ConnectionStatus.offline;
+        journal.note(Problem.relayUnreachable);
       case AppUpdate.wrongRelay:
         connection = ConnectionStatus.wrongRelay;
+        journal.note(Problem.wrongRelay);
       case AppUpdate.notSaved:
         storageFailing = true;
+        journal.note(Problem.storage);
     }
     notifyListeners();
   }

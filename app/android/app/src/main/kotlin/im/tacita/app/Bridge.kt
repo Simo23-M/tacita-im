@@ -45,6 +45,13 @@ class Bridge(private val app: App) {
                 show(Intent.createChooser(send, null))
                 result.success(null)
             }
+            "openLink" -> {
+                val link = Uri.parse(call.arguments<String>())
+                result.success(show(Intent(Intent.ACTION_VIEW, link)))
+            }
+            "describe" -> result.success(
+                "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
+            )
             "pick" -> files.pick(video = call.argument<Boolean>("video")!!, result)
             "saveFile" -> files.save(
                 name = call.argument<String>("name")!!,
@@ -115,16 +122,21 @@ class Bridge(private val app: App) {
 
     // Meant for apps like this one, which cannot rely on Google's push service.
     @SuppressLint("BatteryLife")
-    private fun askForBattery() = show(
-        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            .setData(Uri.fromParts("package", app.packageName, null)),
-    )
+    private fun askForBattery() {
+        show(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.fromParts("package", app.packageName, null)),
+        )
+    }
 
-    private fun show(intent: Intent) {
+    /** Some phones lack a screen of the settings, or a browser. Tells whether it is there. */
+    private fun show(intent: Intent): Boolean {
+        val activity = app.activity ?: return false
         try {
-            app.activity?.startActivity(intent)
+            activity.startActivity(intent)
+            return true
         } catch (_: ActivityNotFoundException) {
-            // Some phones lack a screen of the settings. Nothing else can be done.
+            return false
         }
     }
 }

@@ -25,7 +25,7 @@ use tacita_net::{dns, relay};
 
 use crate::frb_generated::StreamSink;
 use crate::updates::{Updates, lock};
-use crate::{picture, sound};
+use crate::{picture, sound, troubles};
 
 /// What went wrong, in the terms of someone using the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +150,19 @@ pub enum CallPhase {
     Lost,
     /// See `problem`.
     Failed,
+}
+
+/// Runs before anything else.
+#[frb(init)]
+pub fn prepare() {
+    troubles::listen();
+}
+
+/// Where the core has stopped by mistake since the app started, if ever. Nothing about what
+/// it was doing.
+#[frb(sync)]
+pub fn core_troubles() -> Vec<String> {
+    troubles::all()
 }
 
 /// The call of this moment, or the last one if it has ended.

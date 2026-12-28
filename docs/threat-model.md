@@ -127,7 +127,8 @@ protocol. We accept it and will not claim otherwise.
    in many more formats, and becomes one of these few ([ADR 0030](adr/0030-formats.md)).
 7. Files leave without what the phone hides in them: place, date, device
    ([ADR 0024](adr/0024-files.md)).
-8. No analytics or crash reporting without opt-in.
+8. No analytics or crash reporting without opt-in. A person can write a report, reads all of
+   it, and publishes it by themselves ([ADR 0032](adr/0032-problem-reports.md)).
 9. No feature may expose a device's IP address to a contact. Calls go through a
    server, and link previews are never fetched automatically by the recipient.
 

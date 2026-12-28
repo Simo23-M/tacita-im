@@ -12,6 +12,7 @@ import 'company.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
 import 'public_id.dart';
+import 'report.dart';
 import 'requests.dart';
 
 /// The first screen. Behind the others there is the list of chats, or nothing if the
@@ -77,6 +78,7 @@ class ChatList extends StatelessWidget {
               for (final (label, screen) in [
                 (strings.publicId, const PublicIdScreen()),
                 (strings.companyMode, const CompanyScreen()),
+                (strings.report, ReportScreen(system: model.system)),
               ])
                 MenuItemButton(
                   onPressed: () => navigate().open(screen),

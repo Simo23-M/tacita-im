@@ -36,3 +36,4 @@ add a new record that supersedes the old one.
 | [0029](0029-video-calls.md) | Video calls | Accepted for development |
 | [0030](0030-formats.md) | Formats of photos and videos | Accepted for development |
 | [0031](0031-group-calls.md) | Group calls | Accepted for development |
+| [0032](0032-problem-reports.md) | Problem reports | Accepted for development |

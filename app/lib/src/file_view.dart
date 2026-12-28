@@ -10,6 +10,7 @@ import 'media_image.dart';
 import 'model.dart';
 import 'playback.dart';
 import 'player.dart';
+import 'journal.dart';
 import 'problem.dart';
 import 'rust/api.dart';
 import 'screens/viewer.dart';
@@ -288,7 +289,8 @@ Future<bool> attempt(
   var succeeded = true;
   try {
     await action();
-  } catch (error) {
+  } catch (error, stack) {
+    journal.note(error, stack);
     text = explain(error, strings);
     succeeded = false;
   }

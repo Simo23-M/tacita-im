@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/strings.dart';
+import 'journal.dart';
 import 'player.dart';
 import 'rust/api.dart';
 import 'system.dart';
@@ -282,6 +283,7 @@ class Calls extends ChangeNotifier {
   Future<void> _end(CallInfo? call) async {
     _read.stop();
     problem ??= call?.problem;
+    if (problem case final problem?) journal.note(problem);
     _answered = false;
     // Whoever did not answer finds it in the chat.
     final silent = call == null || (!call.outgoing && call.talked == 0);

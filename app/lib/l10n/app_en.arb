@@ -521,5 +521,14 @@
   "pastCallDeclined": "Call, declined",
   "pastCallBusy": "Call, busy",
   "problemNoCalls": "This chat cannot have calls.",
-  "problemInCall": "There is already a call."
+  "problemInCall": "There is already a call.",
+  "report": "Report a problem",
+  "reportBody": "Tacita collects nothing by itself. You write here, read all that will be sent, and decide.",
+  "reportStory": "What happened?",
+  "reportDetails": "Add technical details",
+  "reportDetailsHelp": "The version, the device and the latest errors. No messages, names or addresses.",
+  "reportPublish": "Continue on GitHub",
+  "reportPublic": "GitHub opens in the browser and asks for an account. What you publish there can be read by anyone: leave out names, invites and messages.",
+  "reportCopied": "Report copied",
+  "reportNoBrowser": "The page could not be opened. The report has been copied."
 }
