@@ -9,19 +9,22 @@
 // is deleted.
 class Pipeline {
  public:
-  using OnMessage = std::function<void(GstMessage*)>;
+  using OnMessage = std::function<void(GstMessage *)>;
 
   // Takes `element`, which may be null if it could not be made.
-  explicit Pipeline(GstElement* element) : element_(element) {}
+  explicit Pipeline(GstElement *element) : element_(element) {}
   ~Pipeline();
-  Pipeline(const Pipeline&) = delete;
-  Pipeline& operator=(const Pipeline&) = delete;
+  Pipeline(const Pipeline &) = delete;
+  Pipeline &operator=(const Pipeline &) = delete;
 
-  GstElement* element() const { return element_; }
+  GstElement *element() const { return element_; }
 
   // Reaches `state`, and tells whether it can. It waits for a device that does
   // not answer, but not for long.
   bool Reach(GstState state);
+
+  // Whether it has reported a warning or an error that nobody has read yet.
+  bool HasComplained();
 
   // Waits until `Announce` is called, and tells whether it was. An error of the
   // pipeline ends the wait.
@@ -34,9 +37,9 @@ class Pipeline {
   void Watch(OnMessage on_message);
 
  private:
-  static gboolean OnBusMessage(GstBus* bus, GstMessage* message, gpointer self);
+  static gboolean OnBusMessage(GstBus *bus, GstMessage *message, gpointer self);
 
-  GstElement* element_;
+  GstElement *element_;
   OnMessage on_message_;
   guint watch_ = 0;
 };

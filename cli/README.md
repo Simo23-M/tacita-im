@@ -2,10 +2,10 @@
 
 > Development tools: nothing has been audited.
 
-Building needs a C compiler, `make` and Perl. On Debian and Ubuntu:
+Building needs a C compiler, CMake, `make` and Perl. On Debian and Ubuntu:
 
 ```bash
-sudo apt install build-essential perl
+sudo apt install build-essential cmake perl
 ```
 
 Check first that the tests pass:

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../badge.dart';
+import '../calls.dart';
 import '../describe.dart';
 import '../file_view.dart';
 import '../layout.dart';
@@ -34,7 +35,8 @@ class ChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final chat = ModelScope.of(context).chat(id);
+    final model = ModelScope.of(context);
+    final chat = model.chat(id);
     final split = SplitScope.of(context);
     final strings = Strings.of(context);
     return Scaffold(
@@ -49,6 +51,22 @@ class ChatScreen extends StatelessWidget {
               tooltip: strings.block,
               icon: const Icon(Icons.block),
               onPressed: () => unawaited(blockChat(context, chat)),
+            ),
+          if (chat
+              case ChatSummary(
+                group: false,
+                company: null,
+                state: ChatState.ready,
+              )
+              when model.system != null)
+            IconButton(
+              tooltip: strings.call,
+              icon: const Icon(Icons.call_outlined),
+              onPressed: model.calls.active
+                  ? null
+                  : () => unawaited(
+                      attempt(context, () => model.calls.start(id)),
+                    ),
             ),
           IconButton(
             tooltip: strings.details,
@@ -422,7 +440,10 @@ class _ConversationState extends State<_Conversation> {
   }
 
   Future<void> _record(System system) async {
-    setState(() => _problem = null);
+    final calls = ModelScope.read(context).calls;
+    // The microphone is busy.
+    setState(() => _problem = calls.active ? Problem.inCall : null);
+    if (calls.active) return;
     await system.player.stop();
     final started = await system.recorder.start();
     if (!mounted) return;
@@ -458,6 +479,9 @@ class _ConversationState extends State<_Conversation> {
   }
 
   Future<void> _sendVideoNote() async {
+    if (ModelScope.read(context).calls.active) {
+      return setState(() => _problem = Problem.inCall);
+    }
     await _system?.player.stop();
     if (!mounted) return;
     final navigator = Navigator.of(context);
@@ -518,6 +542,8 @@ class _ConversationState extends State<_Conversation> {
                     if (newDay) _Day(_time(message)),
                     if (message.event case final event?)
                       _Event(describeEvent(event, message.author, strings))
+                    else if (message.call case final call?)
+                      _PastCall(message, call)
                     else if (message.invite case final invite?)
                       _GroupInvite(message, invite)
                     else
@@ -782,6 +808,7 @@ bool _sameAuthor(List<ChatMessage> messages, int index) {
   if (index + 1 >= messages.length) return false;
   final before = messages[index + 1];
   return before.event == null &&
+      before.call == null &&
       before.outgoing == messages[index].outgoing &&
       before.author == messages[index].author;
 }
@@ -919,6 +946,51 @@ class _Event extends StatelessWidget {
       style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
     ),
   );
+}
+
+class _PastCall extends StatelessWidget {
+  const _PastCall(this.message, this.call);
+
+  final ChatMessage message;
+  final PastCall call;
+
+  @override
+  Widget build(BuildContext context) {
+    final locale = Localizations.localeOf(context).toString();
+    final time = DateFormat.Hm(locale).format(_time(message));
+    final text = describeCall(
+      call,
+      Strings.of(context),
+      outgoing: message.outgoing,
+    );
+    final color = message.isMissedCall
+        ? Theme.of(context).colorScheme.error
+        : Palette.of(context).muted;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            switch (message) {
+              ChatMessage(isMissedCall: true) => Icons.call_missed,
+              ChatMessage(outgoing: true) => Icons.call_made,
+              _ => Icons.call_received,
+            },
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '$text · $time',
+              style: TextStyle(color: color, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _GroupInvite extends StatelessWidget {

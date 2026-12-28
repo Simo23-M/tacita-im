@@ -8,6 +8,7 @@ import 'layout.dart';
 import 'model.dart';
 import 'problem.dart';
 import 'rust/api.dart';
+import 'screens/call.dart';
 import 'screens/chats.dart';
 import 'screens/requests.dart';
 import 'system.dart';
@@ -23,7 +24,7 @@ class TacitaApp extends StatefulWidget {
   State<TacitaApp> createState() => _TacitaAppState();
 }
 
-class _TacitaAppState extends State<TacitaApp> {
+class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   AppModel? _model;
   StreamSubscription<SystemEvent>? _events;
   Object? _error;
@@ -33,7 +34,18 @@ class _TacitaAppState extends State<TacitaApp> {
   @override
   void initState() {
     super.initState();
+    // Before the navigator, which is created later.
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_open());
+  }
+
+  /// The back button of a phone. A call covers the screens it would close.
+  @override
+  Future<bool> didPopRoute() async {
+    final calls = _model?.calls;
+    if (calls == null || !calls.shown) return false;
+    if (!calls.incoming) await calls.hide();
+    return true;
   }
 
   Future<void> _open() async {
@@ -73,6 +85,7 @@ class _TacitaAppState extends State<TacitaApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_events?.cancel());
     _model?.dispose();
     super.dispose();
@@ -92,7 +105,13 @@ class _TacitaAppState extends State<TacitaApp> {
     builder: (context, child) => switch (_model) {
       final model? => ModelScope(
         model: model,
-        child: AppLayout(navigator: _navigator, opened: _opened, child: child!),
+        child: CallLayer(
+          child: AppLayout(
+            navigator: _navigator,
+            opened: _opened,
+            child: child!,
+          ),
+        ),
       ),
       null => _Opening(error: _error, onRetry: _open),
     },

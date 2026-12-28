@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import java.util.UUID
 
 /**
  * The notifications. They say who wrote, never what: Android may keep a history of them
@@ -23,6 +25,9 @@ class Notices(private val context: Context) {
             manager.createNotificationChannels(
                 listOf(
                     channel(MESSAGES, R.string.channel_messages, NotificationManager.IMPORTANCE_HIGH),
+                    // The ringtone is played apart, because it must repeat.
+                    channel(CALLS, R.string.channel_calls, NotificationManager.IMPORTANCE_HIGH)
+                        .apply { setSound(null, null) },
                     channel(CONNECTION, R.string.channel_connection, NotificationManager.IMPORTANCE_MIN),
                 ),
             )
@@ -32,8 +37,9 @@ class Notices(private val context: Context) {
     val allowed get() = manager.areNotificationsEnabled()
 
     /** Shows or updates the notification of a chat. Rings only if [alert] is set. */
-    fun show(chat: String, name: String, unread: Int, alert: Boolean) {
-        val text = context.resources.getQuantityString(R.plurals.new_messages, unread, unread)
+    fun show(chat: String, name: String, unread: Int, alert: Boolean, missedCall: Boolean) {
+        val count = context.resources.getQuantityString(R.plurals.new_messages, unread, unread)
+        val text = if (missedCall) context.getString(R.string.missed_call) else count
         // On a locked screen that hides private details, not even the name.
         val public = builder(MESSAGES).setContentTitle(text).build()
         val notification = builder(MESSAGES)
@@ -59,6 +65,66 @@ class Notices(private val context: Context) {
     fun cancel(chat: String) = manager.cancel(chat, MESSAGE)
 
     fun cancelAll() = manager.cancelAll()
+
+    /**
+     * Someone is calling. On a phone that nobody is using it opens the app, as calls do.
+     */
+    fun ring(name: String) {
+        val public = builder(CALLS).setContentTitle(context.getString(R.string.incoming_call)).build()
+        val open = open(null)
+        val style = NotificationCompat.CallStyle.forIncomingCall(person(name), decline(), answer())
+        val notification = builder(CALLS)
+            .setStyle(style)
+            .setContentText(context.getString(R.string.incoming_call))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
+            .setContentIntent(open)
+            .setFullScreenIntent(open, true)
+            .setOngoing(true)
+            .build()
+        try {
+            manager.notify(RINGING, notification)
+        } catch (_: SecurityException) {
+            // Not allowed. It rings anyway, and the app shows who it is.
+        }
+    }
+
+    fun stopRinging() = manager.cancel(RINGING)
+
+    /** What Android requires while the microphone is in use. */
+    fun call(name: String): Notification = builder(CALLS)
+        .setStyle(NotificationCompat.CallStyle.forOngoingCall(person(name), decline()))
+        .setContentText(context.getString(R.string.ongoing_call))
+        .setCategory(NotificationCompat.CATEGORY_CALL)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setContentIntent(open(null))
+        .setOngoing(true)
+        .setSilent(true)
+        .build()
+
+    /** Android wants a name. */
+    private fun person(name: String) = Person.Builder()
+        .setName(name.ifEmpty { context.getString(R.string.app_name) })
+        .build()
+
+    private fun answer(): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .setAction(ANSWER)
+            .putExtra(ANSWER, secret)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // One left by a previous run has an old secret.
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return PendingIntent.getActivity(context, 0, intent, flags)
+    }
+
+    private fun decline() = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, DeclineReceiver::class.java),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** What Android requires while the app works in the background. */
     fun connection(): Notification = builder(CONNECTION)
@@ -91,6 +157,16 @@ class Notices(private val context: Context) {
         /** Extra of the intent that opens a chat. */
         const val CHAT = "chat"
         const val MESSAGE = 2
+
+        /** Extra of the intent that answers a call. Its value must be [secret]. */
+        const val ANSWER = "im.tacita.app.ANSWER"
+
+        /** Known only to this program, and different every time it starts. */
+        val secret = UUID.randomUUID().toString()
+
+        /** Not 3, which is the notification of [CallService]. */
+        const val RINGING = 4
+        const val CALLS = "calls"
         const val MESSAGES = "messages"
         const val CONNECTION = "connection"
     }

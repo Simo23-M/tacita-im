@@ -142,6 +142,52 @@ class FakeTacita implements Tacita {
     messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
   }
 
+  /// The call that the core would report.
+  CallInfo? call;
+
+  /// What was asked of the core about calls, in words.
+  final callChanges = <String>[];
+
+  /// Reports a new state of the call.
+  void setCall(
+    String chat,
+    CallPhase phase, {
+    bool outgoing = true,
+    bool weak = false,
+    int talked = 0,
+    Problem? problem,
+  }) {
+    call = CallInfo(
+      chat: chat,
+      outgoing: outgoing,
+      phase: phase,
+      weak: weak,
+      talked: talked,
+      problem: problem,
+    );
+    update(AppUpdate.call);
+  }
+
+  @override
+  Future<void> startCall({required String chat}) async {
+    _answer(null);
+    callChanges.add('call $chat');
+    setCall(chat, CallPhase.reaching);
+  }
+
+  @override
+  Future<CallInfo?> currentCall() async => _answer(call);
+
+  @override
+  Future<void> answerCall() async => callChanges.add('answer');
+
+  @override
+  Future<void> hangUp() async => callChanges.add('hang up');
+
+  @override
+  Future<void> muteCall({required bool muted}) async =>
+      callChanges.add(muted ? 'mute' : 'unmute');
+
   /// What was sent, with its caption.
   final sentFiles = <(Draft, String)>[];
 
@@ -714,3 +760,15 @@ ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
       waiting: false,
       time: 1767000000,
     );
+
+ChatMessage pastCall(
+  CallOutcome outcome, {
+  bool outgoing = true,
+  int talked = 0,
+}) => ChatMessage(
+  text: '',
+  call: PastCall(outcome: outcome, talked: talked),
+  outgoing: outgoing,
+  waiting: false,
+  time: 1_700_000_000,
+);

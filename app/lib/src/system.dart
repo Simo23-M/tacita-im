@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 
-import '../l10n/strings.dart';
+import 'calls.dart';
 import 'player.dart';
 import 'recorder.dart';
 import 'rust/api.dart';
@@ -75,6 +74,7 @@ class System {
   /// One for the whole app, so that only one thing at a time is heard.
   final player = Player();
   final recorder = Recorder();
+  final calls = CallDevice();
 
   /// Writes a file where the person chooses, and tells whether it did. It leaves the
   /// encrypted database, and other apps may read it.
@@ -117,41 +117,38 @@ class System {
 
   Future<void> openSettings() => _channel.invokeMethod('notificationSettings');
 
-  /// Shows or updates the notification of a chat. Rings only if [alert] is set.
+  /// Shows or updates the notification of a chat. Rings only if [alert] is set. With
+  /// [missedCall] the latest of what is unread is a call.
   Future<void> notify({
     required String chat,
     required String name,
     required int unread,
     required bool alert,
+    bool missedCall = false,
   }) => _channel.invokeMethod('notify', {
     'chat': chat,
     'name': name,
     'unread': unread,
     'alert': alert,
+    'missedCall': missedCall,
     // Android has its own texts, because it also uses them without Dart.
-    if (isDesktop) ..._texts(name, unread),
+    if (isDesktop) ..._texts(name, unread, missedCall),
   });
 
   /// The same for the requests of strangers, all together.
   Future<void> notifyRequests(int count, {required bool alert}) => notify(
     chat: requestsNotification,
-    name: _strings.requests,
+    name: systemStrings.requests,
     unread: count,
     alert: alert,
   );
 
-  Map<String, String> _texts(String name, int unread) => {
-    'title': name.isEmpty ? _strings.appName : name,
-    'body': _strings.newMessages(unread),
+  Map<String, String> _texts(String name, int unread, bool missedCall) => {
+    'title': name.isEmpty ? systemStrings.appName : name,
+    'body': missedCall
+        ? systemStrings.pastCallMissed
+        : systemStrings.newMessages(unread),
   };
-
-  /// For what is shown outside of the app.
-  Strings get _strings => lookupStrings(
-    basicLocaleListResolution(
-      PlatformDispatcher.instance.locales,
-      Strings.supportedLocales,
-    ),
-  );
 
   Future<void> cancel(String chat) => _channel.invokeMethod('cancel', chat);
 

@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Animation>>
 abstract class Animation implements RustOpaqueInterface {
@@ -39,6 +39,9 @@ abstract class Tacita implements RustOpaqueInterface {
     required PlatformInt64 message,
     required int side,
   });
+
+  /// Answers whoever is calling. The microphone must be allowed.
+  Future<void> answerCall();
 
   /// Makes this the device of a company, if the domain names it. Asks the DNS.
   Future<void> becomeCompany({required String domain});
@@ -78,6 +81,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Creates the public id. If there is one already, it stops working.
   Future<void> createPublicId({required String relay});
 
+  /// The call of this moment, or the last one if it has ended. `None` if there has been
+  /// none since the app started, or its chat has been deleted.
+  Future<CallInfo?> currentCall();
+
   /// Deletes a chat, or an invite, with its messages. The relay and the other person
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
@@ -94,6 +101,9 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> forgetSticker({required PlatformInt64 id});
 
   Future<GroupInfo> group({required String group});
+
+  /// Ends the call, or declines it.
+  Future<void> hangUp();
 
   /// Changes what the other person sees.
   Future<void> introduce({required String chat, required String yourName});
@@ -140,6 +150,9 @@ abstract class Tacita implements RustOpaqueInterface {
     required String chat,
     required int limit,
   });
+
+  /// The other person hears silence.
+  Future<void> muteCall({required bool muted});
 
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
   /// bytes kept by the system.
@@ -259,6 +272,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Notes whether this device's owner has compared the codes with the other person.
   Future<void> setVerified({required String chat, required bool verified});
 
+  /// Calls the other person. What follows arrives as [`AppUpdate::Call`].
+  Future<void> startCall({required String chat});
+
   Future<Uint8List> sticker({required PlatformInt64 id});
 
   /// The stickers kept on this device, the last used first.
@@ -281,6 +297,76 @@ enum AppUpdate {
 
   /// A message could not be saved. It stays on the relay and is tried again.
   notSaved,
+
+  /// The call: see [`Tacita::current_call`].
+  call,
+}
+
+/// The call of this moment, or the last one if it has ended.
+class CallInfo {
+  final String chat;
+  final bool outgoing;
+  final CallPhase phase;
+
+  /// The other side has not been heard for a while.
+  final bool weak;
+
+  /// How long they have been talking, in seconds.
+  final int talked;
+
+  /// Why it could not start.
+  final Problem? problem;
+
+  const CallInfo({
+    required this.chat,
+    required this.outgoing,
+    required this.phase,
+    required this.weak,
+    required this.talked,
+    this.problem,
+  });
+
+  @override
+  int get hashCode =>
+      chat.hashCode ^
+      outgoing.hashCode ^
+      phase.hashCode ^
+      weak.hashCode ^
+      talked.hashCode ^
+      problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CallInfo &&
+          runtimeType == other.runtimeType &&
+          chat == other.chat &&
+          outgoing == other.outgoing &&
+          phase == other.phase &&
+          weak == other.weak &&
+          talked == other.talked &&
+          problem == other.problem;
+}
+
+enum CallOutcome { unanswered, declined, busy, answered }
+
+enum CallPhase {
+  /// Looking for the other person's phone.
+  reaching,
+  ringing,
+  talking,
+
+  /// The others are ways to end.
+  hungUp,
+  unanswered,
+  declined,
+  busy,
+
+  /// The network was missing for too long.
+  lost,
+
+  /// See `problem`.
+  failed,
 }
 
 class ChatFile {
@@ -363,6 +449,9 @@ class ChatMessage {
   /// An invite to a group, instead of a message.
   final GroupInvite? invite;
   final ChatFile? file;
+
+  /// A call, instead of a message.
+  final PastCall? call;
   final bool outgoing;
 
   /// Not yet with the relay.
@@ -377,6 +466,7 @@ class ChatMessage {
     this.event,
     this.invite,
     this.file,
+    this.call,
     required this.outgoing,
     required this.waiting,
     required this.time,
@@ -389,6 +479,7 @@ class ChatMessage {
       event.hashCode ^
       invite.hashCode ^
       file.hashCode ^
+      call.hashCode ^
       outgoing.hashCode ^
       waiting.hashCode ^
       time.hashCode;
@@ -403,6 +494,7 @@ class ChatMessage {
           event == other.event &&
           invite == other.invite &&
           file == other.file &&
+          call == other.call &&
           outgoing == other.outgoing &&
           waiting == other.waiting &&
           time == other.time;
@@ -902,6 +994,27 @@ class GroupMember {
           admin == other.admin;
 }
 
+/// A call in the history.
+class PastCall {
+  final CallOutcome outcome;
+
+  /// How long it lasted, in seconds.
+  final int talked;
+
+  const PastCall({required this.outcome, required this.talked});
+
+  @override
+  int get hashCode => outcome.hashCode ^ talked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PastCall &&
+          runtimeType == other.runtimeType &&
+          outcome == other.outcome &&
+          talked == other.talked;
+}
+
 /// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
 class Picture {
   final int width;
@@ -986,6 +1099,12 @@ enum Problem {
 
   /// Companies cannot be in groups.
   noCompanies,
+
+  /// This chat cannot have calls.
+  noCalls,
+
+  /// There is already a call.
+  inCall,
 
   /// The key does not open the database.
   locked,

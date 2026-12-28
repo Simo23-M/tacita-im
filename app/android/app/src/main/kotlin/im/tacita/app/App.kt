@@ -14,6 +14,18 @@ class App : Application() {
     val bridge by lazy { Bridge(this) }
     private lateinit var player: Player
     private lateinit var recorder: Recorder
+    private var calls: Calls? = null
+
+    /** Whether a call covers the app. */
+    val callCovers get() = calls?.covers ?: false
+
+    fun answerCall() {
+        calls?.answer()
+    }
+
+    fun declineCall() {
+        calls?.decline()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -26,6 +38,7 @@ class App : Application() {
             bridge.attach(it.dartExecutor.binaryMessenger)
             player = Player(this, it)
             recorder = Recorder(this, it.dartExecutor.binaryMessenger)
+            calls = Calls(this, it.dartExecutor.binaryMessenger)
             it.dartExecutor.executeDartEntrypoint(DartEntrypoint.createDefault())
         }
     }

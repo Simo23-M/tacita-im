@@ -32,3 +32,4 @@ add a new record that supersedes the old one.
 | [0025](0025-voices-and-videos.md) | Voices and videos | Accepted for development |
 | [0026](0026-first-messages.md) | Writing before the other person joins | Accepted for development |
 | [0027](0027-public-ids.md) | Public ids and requests | Accepted for development |
+| [0028](0028-calls.md) | Voice calls | Accepted for development |

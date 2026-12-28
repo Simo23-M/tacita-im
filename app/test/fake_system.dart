@@ -29,6 +29,9 @@ class FakeSystem {
 
   final names = <String, String>{};
 
+  /// The chats whose notification says that a call was missed.
+  final missed = <String>{};
+
   /// The texts passed to other apps.
   final shared = <String>[];
 
@@ -45,10 +48,12 @@ class FakeSystem {
       _handle,
     );
     media.attach(tester);
+    calls.attach(tester);
     return System();
   }
 
   final media = FakeMedia();
+  final calls = FakeCalls();
 
   /// Calls Dart from the system's side.
   Future<void> call(WidgetTester tester, String method) async {
@@ -95,6 +100,10 @@ class FakeSystem {
         }) {
           text = (title, body);
         }
+        final missedCall = call.arguments['missedCall'] as bool;
+        (missedCall ? missed.add : missed.remove)(
+          call.arguments['chat'] as String,
+        );
         if (call.arguments['alert'] as bool) alerts++;
         return null;
       case 'cancel':
@@ -180,5 +189,66 @@ class FakeMedia {
     if (!recording) return null;
     recording = false;
     return Uint8List.fromList([1, 2, 3]);
+  }
+}
+
+/// Answers as `Calls.kt` and `calls.cc` do.
+class FakeCalls {
+  static const _name = 'im.tacita.app/calls';
+
+  /// Whether the person allows the microphone, and whether it then opens.
+  bool allowed = true;
+  bool microphone = true;
+
+  /// Whether the person unlocks the phone when asked.
+  bool unlocks = true;
+
+  /// What the device is doing: nothing, `ring`, `start` or `talk`.
+  String? doing;
+
+  /// Who is calling, if it is told outside of the app.
+  String? notice;
+  bool loud = false;
+  bool covers = false;
+
+  /// Everything that was asked, except what is told again without a change.
+  final asked = <String>[];
+
+  void attach(WidgetTester tester) => tester.binding.defaultBinaryMessenger
+      .setMockMethodCallHandler(const MethodChannel(_name), _handle);
+
+  /// A button of the notification.
+  Future<void> press(WidgetTester tester, String button) async {
+    await _call(tester, _name, button);
+    await tester.pump();
+  }
+
+  Future<Object?> _handle(MethodCall call) async {
+    if (asked.lastOrNull != call.method) asked.add(call.method);
+    switch (call.method) {
+      case 'allow':
+        return allowed;
+      case 'unlock':
+        return unlocks;
+      case 'ring':
+        doing = 'ring';
+        notice = call.arguments['notice'] as bool
+            ? call.arguments['name'] as String
+            : null;
+      case 'start':
+        doing = 'start';
+        notice = null;
+      case 'talk':
+        if (microphone) doing = 'talk';
+        return microphone;
+      case 'loud':
+        loud = call.arguments as bool;
+      case 'stop':
+        doing = null;
+        notice = null;
+      case 'cover':
+        covers = call.arguments as bool;
+    }
+    return null;
   }
 }

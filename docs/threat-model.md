@@ -32,7 +32,8 @@ drop, delay, reorder or replay messages. They must not read contents, forge
 messages, or silently add a device to a conversation.
 
 **A network observer.** Sees that a device connects to Tacita, when, and how much
-data it exchanges. Must not learn contents or queue addresses.
+data it exchanges. Can recognise a call by its steady traffic. Must not learn contents
+or queue addresses.
 
 **A malicious contact or group member.** Can leak whatever they receive. Must not
 impersonate others, crash the app with crafted input, read messages sent before
@@ -79,6 +80,7 @@ These limits must be stated plainly to users.
 | Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
+| Your relay, during a call | Which two IP addresses are in the same room, when, and for how long. Not what they say, or who is speaking ([ADR 0028](adr/0028-calls.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
 | A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |
@@ -119,7 +121,8 @@ protocol. We accept it and will not claim otherwise.
    only, for at most a day ([ADR 0017](adr/0017-relay-limits.md)).
 6. All parsing of remote input, pictures included, happens in memory-safe code and is
    fuzzed. Voices and videos are the exception: the system's decoders read them, and only
-   after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)).
+   after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)). So is the voice of a
+   call, once it is answered ([ADR 0028](adr/0028-calls.md)).
 7. Files leave without what the phone hides in them: place, date, device
    ([ADR 0024](adr/0024-files.md)).
 8. No analytics or crash reporting without opt-in.

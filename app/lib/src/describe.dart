@@ -1,5 +1,6 @@
 import '../l10n/strings.dart';
 import 'file_view.dart';
+import 'playback.dart';
 import 'rust/api.dart';
 
 /// What to write for a message in the list of chats.
@@ -10,6 +11,9 @@ String describePreview(ChatMessage message, Strings strings) {
   if (message.invite case final invite?) {
     return describeInvite(invite, strings, sent: message.outgoing);
   }
+  if (message.call case final call?) {
+    return describeCall(call, strings, outgoing: message.outgoing);
+  }
   final text = switch (message) {
     ChatMessage(:final file?, text: '') => describeFile(file.kind, strings),
     _ => message.text,
@@ -18,6 +22,19 @@ String describePreview(ChatMessage message, Strings strings) {
   final author = message.author;
   return author == null ? text : strings.previewFrom(author, text);
 }
+
+String describeCall(PastCall call, Strings strings, {required bool outgoing}) =>
+    switch (call.outcome) {
+      // It is still going on, or the app was stopped before it ended.
+      CallOutcome.answered when call.talked == 0 => strings.pastCallAnswered,
+      CallOutcome.answered => strings.pastCall(
+        describeDuration(Duration(seconds: call.talked)),
+      ),
+      CallOutcome.unanswered when outgoing => strings.pastCallNoAnswer,
+      CallOutcome.unanswered => strings.pastCallMissed,
+      CallOutcome.declined => strings.pastCallDeclined,
+      CallOutcome.busy => strings.pastCallBusy,
+    };
 
 String describeInvite(
   GroupInvite invite,

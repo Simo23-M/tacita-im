@@ -71,6 +71,15 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    /// Without waiting for the end of movements: a call never stops counting.
+    Future<void> waitForIcon(IconData icon) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (find.byIcon(icon).hitTestable().evaluate().isEmpty) {
+        if (DateTime.now().isAfter(end)) fail('never appeared: $icon');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
     // Alice uses the app, Bob the same bridge without a screen.
     final bob = await open('bob');
     final system = System();
@@ -407,6 +416,43 @@ void main() {
     }
     final talk = await carla.messages(chat: asked, limit: 10);
     expect(talk.map((it) => it.text), ['eccomi', 'ti ho trovata']);
+
+    // They call each other. Nobody answers, because this computer may have no microphone.
+    Future<void> waitForCall(CallPhase phase) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while ((await carla.currentCall())?.phase != phase) {
+        if (DateTime.now().isAfter(end)) fail('Carla never saw: $phase');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<void> tapInCall(IconData icon) async {
+      await waitForIcon(icon);
+      await tester.tap(find.byIcon(icon));
+      await tester.pump();
+    }
+
+    await carla.startCall(chat: asked);
+    // The green button is there only while it rings.
+    await waitForIcon(Icons.call);
+    await waitForCall(CallPhase.ringing);
+    await tapInCall(Icons.call_end);
+    await waitForCall(CallPhase.declined);
+    await waitFor(find.byIcon(Icons.call_received));
+
+    await tapInCall(Icons.call_outlined);
+    await waitForCall(CallPhase.ringing);
+    carla.hangUp();
+    await waitFor(find.byIcon(Icons.call_made));
+    final calls = await carla.messages(chat: asked, limit: 2);
+    expect(calls.map((it) => it.call?.outcome), [
+      CallOutcome.declined,
+      CallOutcome.declined,
+    ]);
+    expect(calls.map((it) => it.outgoing), [false, true]);
+    // The end stays on the screen for a moment.
+    await waitFor(find.byType(TextField).hitTestable());
+
     carla.dispose();
     bob.dispose();
   });

@@ -31,6 +31,9 @@ does not link MLS.
 encrypted on the device; the key travels inside the MLS message. Parts are erased once
 collected, or expire ([ADR 0024](adr/0024-files.md)).
 
+**Rooms.** Part of the relay too, in memory only. Two connections meet in each, and it
+passes the packets of a call between them ([ADR 0028](adr/0028-calls.md)).
+
 **Directory.** A separate service with a separate database, used only by people
 who choose a username or phone number.
 
@@ -115,6 +118,16 @@ inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids
 
 Delivery is at least once, so the core must discard duplicates.
 
+## A call
+
+1. The caller enters a new room on the relay, then sends its address and a key in the chat.
+2. The other device enters the same room, sees that the caller is there, and rings.
+3. Once answered, both send a packet every 20 ms, encrypted with that key. The system's side
+   of the app opens the microphone and the speaker, and `voice/` does the rest.
+4. The last packet says that it is over, and the chat remembers how it went.
+
+See [ADR 0028](adr/0028-calls.md).
+
 ## Transports
 
 Internet and, later, Bluetooth implement the same interface: carry opaque
@@ -128,7 +141,8 @@ core/      Rust: protocol, storage, sync
 media/     Rust: prepares voices and videos, prepares and reads pictures
 net/       Rust: connections to relays
 qr/        Rust: draws and reads QR codes
-server/    Rust: delivery, attachments, directory
+server/    Rust: delivery, attachments, rooms for calls, directory
+voice/     Rust: the sound of calls
 cli/       Rust: command-line client for development
 app/       Flutter: Android and Linux
 docs/      Design documents and decisions

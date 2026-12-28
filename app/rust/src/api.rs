@@ -2,7 +2,7 @@
 //! run `flutter_rust_bridge_codegen generate` in `app` after changing it.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::SystemTime;
 
 use flutter_rust_bridge::frb;
@@ -11,17 +11,19 @@ use tacita_core::client::files;
 use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
-use tacita_core::content::{Content, Note, clean_name};
+use tacita_core::content::{self, Content, Note, clean_name};
 use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::{Domain, record_value};
 use tacita_core::invite::{Code, Invite, PublicId};
 use tacita_core::media;
 use tacita_core::store::{Secret, Store};
 use tacita_media::Frames;
-use tacita_net::messenger::{self, Messenger, Update};
+use tacita_net::call::{Ending, Phase};
+use tacita_net::messenger::{self, CallStatus, Messenger, Update};
 use tacita_net::{dns, relay};
 
 use crate::frb_generated::StreamSink;
+use crate::sound;
 use crate::updates::{Updates, lock};
 
 /// What went wrong, in the terms of someone using the app.
@@ -67,6 +69,10 @@ pub enum Problem {
     AlreadyTalking,
     /// Companies cannot be in groups.
     NoCompanies,
+    /// This chat cannot have calls.
+    NoCalls,
+    /// There is already a call.
+    InCall,
     /// The key does not open the database.
     Locked,
     /// Written by a later version of the app.
@@ -86,6 +92,8 @@ pub enum AppUpdate {
     WrongRelay,
     /// A message could not be saved. It stays on the relay and is tried again.
     NotSaved,
+    /// The call: see [`Tacita::current_call`].
+    Call,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +132,51 @@ pub struct ChatSummary {
     /// How many messages nobody has looked at yet.
     pub unread: u32,
     pub last: Option<ChatMessage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallPhase {
+    /// Looking for the other person's phone.
+    Reaching,
+    Ringing,
+    Talking,
+    /// The others are ways to end.
+    HungUp,
+    Unanswered,
+    Declined,
+    Busy,
+    /// The network was missing for too long.
+    Lost,
+    /// See `problem`.
+    Failed,
+}
+
+/// The call of this moment, or the last one if it has ended.
+pub struct CallInfo {
+    pub chat: String,
+    pub outgoing: bool,
+    pub phase: CallPhase,
+    /// The other side has not been heard for a while.
+    pub weak: bool,
+    /// How long they have been talking, in seconds.
+    pub talked: u32,
+    /// Why it could not start.
+    pub problem: Option<Problem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallOutcome {
+    Unanswered,
+    Declined,
+    Busy,
+    Answered,
+}
+
+/// A call in the history.
+pub struct PastCall {
+    pub outcome: CallOutcome,
+    /// How long it lasted, in seconds.
+    pub talked: u32,
 }
 
 /// Someone who has written to this device's public id.
@@ -171,6 +224,8 @@ pub struct ChatMessage {
     /// An invite to a group, instead of a message.
     pub invite: Option<GroupInvite>,
     pub file: Option<ChatFile>,
+    /// A call, instead of a message.
+    pub call: Option<PastCall>,
     pub outgoing: bool,
     /// Not yet with the relay.
     pub waiting: bool,
@@ -391,8 +446,9 @@ pub struct QrCode {
 /// The running messenger. The app has one, open as long as it runs.
 #[frb(opaque)]
 pub struct Tacita {
-    messenger: Messenger,
+    messenger: Arc<Messenger>,
     updates: Arc<Mutex<Updates>>,
+    call: Arc<Mutex<Option<CallStatus>>>,
 }
 
 impl Tacita {
@@ -403,20 +459,33 @@ impl Tacita {
         let store = Store::open(Path::new(&path), &Secret::Key(key)).map_err(from_core)?;
         let client = Client::open(store).map_err(from_core)?;
         let updates = Arc::new(Mutex::new(Updates::default()));
-        let sender = updates.clone();
+        let call = Arc::new(Mutex::default());
+        let (sender, last_call) = (updates.clone(), call.clone());
+        // It must first exist.
+        let itself = Arc::new(OnceLock::<Weak<Messenger>>::new());
+        let known = itself.clone();
         let messenger = Messenger::start(client, move |update| {
             lock(&sender).send(match update {
                 Update::Received(Event::Refused(_)) => return,
-                Update::Received(_) | Update::Sent => AppUpdate::Chats,
+                Update::Received(_) | Update::Sent | Update::MissedCall(_) => AppUpdate::Chats,
                 Update::Online => AppUpdate::Online,
                 Update::Offline(relay::Error::WrongKey) => AppUpdate::WrongRelay,
                 Update::Offline(_) => AppUpdate::Offline,
                 Update::NotSaved(_) => AppUpdate::NotSaved,
+                Update::Voice(number, packet) => return sound::arrived(number, packet),
+                Update::Call(status) => {
+                    sound::follow(&status, known.get().unwrap_or(&Weak::new()));
+                    *lock(&last_call) = Some(status);
+                    AppUpdate::Call
+                }
             });
         });
+        let messenger = Arc::new(messenger.map_err(from_messenger)?);
+        let _ = itself.set(Arc::downgrade(&messenger));
         Ok(Tacita {
-            messenger: messenger.map_err(from_messenger)?,
+            messenger,
             updates,
+            call,
         })
     }
 
@@ -547,6 +616,46 @@ impl Tacita {
         self.messenger
             .send_file(&conversation, about, &draft.data)
             .map_err(from_messenger)
+    }
+
+    /// Calls the other person. What follows arrives as [`AppUpdate::Call`].
+    pub fn start_call(&self, chat: String) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::NoCalls)?;
+        self.messenger.call(&conversation).map_err(from_messenger)
+    }
+
+    /// The call of this moment, or the last one if it has ended. `None` if there has been
+    /// none since the app started, or its chat has been deleted.
+    pub fn current_call(&self) -> Result<Option<CallInfo>, Problem> {
+        let chats = self.with_client(Client::chats)?;
+        let call = lock(&self.call);
+        Ok(call.as_ref().and_then(|status| {
+            let with = Some(&status.conversation);
+            let chat = chats.iter().find(|it| it.conversation.as_ref() == with)?;
+            Some(CallInfo {
+                chat: hex(&chat.queue.to_bytes()),
+                outgoing: status.outgoing,
+                phase: call_phase(status.state.phase),
+                weak: status.state.weak,
+                talked: u32::try_from(status.state.talked.as_secs()).unwrap_or(u32::MAX),
+                problem: status.problem.as_ref().map(from_relay),
+            })
+        }))
+    }
+
+    /// Answers whoever is calling. The microphone must be allowed.
+    pub fn answer_call(&self) {
+        self.messenger.answer();
+    }
+
+    /// Ends the call, or declines it.
+    pub fn hang_up(&self) {
+        self.messenger.hang_up();
+    }
+
+    /// The other person hears silence.
+    pub fn mute_call(&self, muted: bool) {
+        sound::mute(muted);
     }
 
     /// Asks for a file that was not fetched alone, or tries again.
@@ -1082,6 +1191,7 @@ impl Tacita {
             event: None,
             invite: None,
             file: None,
+            call: None,
             outgoing: message.outgoing,
             waiting: message.waiting,
             time: seconds(message.time),
@@ -1099,6 +1209,15 @@ impl Tacita {
                     group: hex(group.as_bytes()),
                     name: clean_name(&name),
                 });
+            }
+            Content::CallRecord(outcome) => {
+                let (outcome, talked) = match outcome {
+                    content::CallOutcome::Unanswered => (CallOutcome::Unanswered, 0),
+                    content::CallOutcome::Declined => (CallOutcome::Declined, 0),
+                    content::CallOutcome::Busy => (CallOutcome::Busy, 0),
+                    content::CallOutcome::Answered(talked) => (CallOutcome::Answered, talked),
+                };
+                shown.call = Some(PastCall { outcome, talked });
             }
             Content::Note(note) => {
                 let me = self.with_client(Client::identity)?;
@@ -1178,6 +1297,22 @@ fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> C
         duration: media.about.duration,
         size: i64::try_from(media.size()).unwrap_or(i64::MAX),
         preview: media.about.preview,
+    }
+}
+
+fn call_phase(phase: Phase) -> CallPhase {
+    match phase {
+        Phase::Reaching => CallPhase::Reaching,
+        Phase::Ringing => CallPhase::Ringing,
+        Phase::Talking => CallPhase::Talking,
+        Phase::Ended(ending) => match ending {
+            Ending::HungUp => CallPhase::HungUp,
+            Ending::Unanswered => CallPhase::Unanswered,
+            Ending::Declined => CallPhase::Declined,
+            Ending::Busy => CallPhase::Busy,
+            Ending::Lost => CallPhase::Lost,
+            Ending::Failed => CallPhase::Failed,
+        },
     }
 }
 
@@ -1332,14 +1467,21 @@ fn unhex(text: &str) -> Result<Vec<u8>, Problem> {
 fn from_messenger(error: messenger::Error) -> Problem {
     match error {
         messenger::Error::Core(error) => from_core(error),
-        messenger::Error::Relay(relay::Error::WrongKey) => Problem::WrongRelay,
-        messenger::Error::Relay(relay::Error::TooOld) => Problem::OldRelay,
-        messenger::Error::Relay(error) if error.is_refusal() => Problem::RelayBusy,
-        messenger::Error::Relay(_) => Problem::RelayUnreachable,
+        messenger::Error::Relay(error) => from_relay(&error),
         messenger::Error::Dns(dns::Error::NoRecord) => Problem::NoRecord,
         messenger::Error::Dns(dns::Error::NotSigned) => Problem::NotSigned,
         messenger::Error::Dns(dns::Error::Unreachable) => Problem::DnsUnreachable,
+        messenger::Error::InCall => Problem::InCall,
         messenger::Error::Closed => Problem::Storage,
+    }
+}
+
+fn from_relay(error: &relay::Error) -> Problem {
+    match error {
+        relay::Error::WrongKey => Problem::WrongRelay,
+        relay::Error::TooOld => Problem::OldRelay,
+        error if error.is_refusal() => Problem::RelayBusy,
+        _ => Problem::RelayUnreachable,
     }
 }
 
@@ -1358,6 +1500,7 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::MustWait => Problem::MustWait,
         Error::AlreadyTalking => Problem::AlreadyTalking,
         Error::NoCompanies => Problem::NoCompanies,
+        Error::NoCalls | Error::NotConnected => Problem::NoCalls,
         Error::TooLong => Problem::MessageTooLong,
         Error::NoFile => Problem::NoFile,
         Error::WrongKey => Problem::Locked,

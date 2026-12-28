@@ -27,6 +27,14 @@ bool Pipeline::Reach(GstState state) {
   }
 }
 
+bool Pipeline::HasComplained() {
+  g_autoptr(GstBus) bus = gst_element_get_bus(element_);
+  g_autoptr(GstMessage) complaint = gst_bus_pop_filtered(
+      bus,
+      static_cast<GstMessageType>(GST_MESSAGE_WARNING | GST_MESSAGE_ERROR));
+  return complaint != nullptr;
+}
+
 bool Pipeline::WaitForAnnouncement() {
   g_autoptr(GstBus) bus = gst_element_get_bus(element_);
   g_autoptr(GstMessage) message = gst_bus_timed_pop_filtered(
@@ -37,7 +45,7 @@ bool Pipeline::WaitForAnnouncement() {
 }
 
 void Pipeline::Announce() {
-  GstMessage* message = gst_message_new_application(
+  GstMessage *message = gst_message_new_application(
       GST_OBJECT(element_), gst_structure_new_empty("announcement"));
   gst_element_post_message(element_, message);
 }
@@ -48,8 +56,8 @@ void Pipeline::Watch(OnMessage on_message) {
   watch_ = gst_bus_add_watch(bus, OnBusMessage, this);
 }
 
-gboolean Pipeline::OnBusMessage(GstBus* bus, GstMessage* message,
+gboolean Pipeline::OnBusMessage(GstBus *bus, GstMessage *message,
                                 gpointer self) {
-  static_cast<Pipeline*>(self)->on_message_(message);
+  static_cast<Pipeline *>(self)->on_message_(message);
   return G_SOURCE_CONTINUE;
 }

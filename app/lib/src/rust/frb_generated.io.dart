@@ -90,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  CallInfo dco_decode_box_autoadd_call_info(dynamic raw);
+
+  @protected
   ChatFile dco_decode_box_autoadd_chat_file(dynamic raw);
 
   @protected
@@ -108,13 +111,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite dco_decode_box_autoadd_group_invite(dynamic raw);
 
   @protected
+  PastCall dco_decode_box_autoadd_past_call(dynamic raw);
+
+  @protected
   Picture dco_decode_box_autoadd_picture(dynamic raw);
+
+  @protected
+  Problem dco_decode_box_autoadd_problem(dynamic raw);
 
   @protected
   QrCode dco_decode_box_autoadd_qr_code(dynamic raw);
 
   @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw);
+
+  @protected
+  CallInfo dco_decode_call_info(dynamic raw);
+
+  @protected
+  CallOutcome dco_decode_call_outcome(dynamic raw);
+
+  @protected
+  CallPhase dco_decode_call_phase(dynamic raw);
 
   @protected
   ChatFile dco_decode_chat_file(dynamic raw);
@@ -222,6 +240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  CallInfo? dco_decode_opt_box_autoadd_call_info(dynamic raw);
+
+  @protected
   ChatFile? dco_decode_opt_box_autoadd_chat_file(dynamic raw);
 
   @protected
@@ -237,10 +258,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite? dco_decode_opt_box_autoadd_group_invite(dynamic raw);
 
   @protected
+  PastCall? dco_decode_opt_box_autoadd_past_call(dynamic raw);
+
+  @protected
+  Problem? dco_decode_opt_box_autoadd_problem(dynamic raw);
+
+  @protected
   QrCode? dco_decode_opt_box_autoadd_qr_code(dynamic raw);
 
   @protected
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw);
+
+  @protected
+  PastCall dco_decode_past_call(dynamic raw);
 
   @protected
   Picture dco_decode_picture(dynamic raw);
@@ -332,6 +362,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CallInfo sse_decode_box_autoadd_call_info(SseDeserializer deserializer);
+
+  @protected
   ChatFile sse_decode_box_autoadd_chat_file(SseDeserializer deserializer);
 
   @protected
@@ -350,13 +383,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite sse_decode_box_autoadd_group_invite(SseDeserializer deserializer);
 
   @protected
+  PastCall sse_decode_box_autoadd_past_call(SseDeserializer deserializer);
+
+  @protected
   Picture sse_decode_box_autoadd_picture(SseDeserializer deserializer);
+
+  @protected
+  Problem sse_decode_box_autoadd_problem(SseDeserializer deserializer);
 
   @protected
   QrCode sse_decode_box_autoadd_qr_code(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(SseDeserializer deserializer);
+
+  @protected
+  CallInfo sse_decode_call_info(SseDeserializer deserializer);
+
+  @protected
+  CallOutcome sse_decode_call_outcome(SseDeserializer deserializer);
+
+  @protected
+  CallPhase sse_decode_call_phase(SseDeserializer deserializer);
 
   @protected
   ChatFile sse_decode_chat_file(SseDeserializer deserializer);
@@ -466,6 +514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CallInfo? sse_decode_opt_box_autoadd_call_info(SseDeserializer deserializer);
+
+  @protected
   ChatFile? sse_decode_opt_box_autoadd_chat_file(SseDeserializer deserializer);
 
   @protected
@@ -487,12 +538,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PastCall? sse_decode_opt_box_autoadd_past_call(SseDeserializer deserializer);
+
+  @protected
+  Problem? sse_decode_opt_box_autoadd_problem(SseDeserializer deserializer);
+
+  @protected
   QrCode? sse_decode_opt_box_autoadd_qr_code(SseDeserializer deserializer);
 
   @protected
   SafetyCodes? sse_decode_opt_box_autoadd_safety_codes(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PastCall sse_decode_past_call(SseDeserializer deserializer);
 
   @protected
   Picture sse_decode_picture(SseDeserializer deserializer);
@@ -595,6 +655,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_call_info(
+    CallInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_chat_file(
     ChatFile self,
     SseSerializer serializer,
@@ -625,7 +691,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_past_call(
+    PastCall self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_picture(Picture self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_problem(Problem self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_qr_code(QrCode self, SseSerializer serializer);
@@ -635,6 +710,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SafetyCodes self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_call_info(CallInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_call_outcome(CallOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_call_phase(CallPhase self, SseSerializer serializer);
 
   @protected
   void sse_encode_chat_file(ChatFile self, SseSerializer serializer);
@@ -767,6 +851,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_call_info(
+    CallInfo? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_chat_file(
     ChatFile? self,
     SseSerializer serializer,
@@ -797,6 +887,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_past_call(
+    PastCall? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_problem(
+    Problem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_qr_code(
     QrCode? self,
     SseSerializer serializer,
@@ -807,6 +909,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SafetyCodes? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_past_call(PastCall self, SseSerializer serializer);
 
   @protected
   void sse_encode_picture(Picture self, SseSerializer serializer);

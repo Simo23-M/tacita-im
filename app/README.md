@@ -10,6 +10,7 @@ Flutter screens on top of the Rust core, for Android and Linux.
 | `lib/src/model.dart` | What the screens show, read again at every change |
 | `lib/src/media_image.dart` | Pictures, read by Rust ([ADR 0024](../docs/adr/0024-files.md)) |
 | `lib/src/player.dart`, `recorder.dart` | Voices and videos ([ADR 0025](../docs/adr/0025-voices-and-videos.md)) |
+| `lib/src/calls.dart`, `rust/src/sound.rs` | Calls, and the way of their sound ([ADR 0028](../docs/adr/0028-calls.md)) |
 | `lib/src/system.dart` | What Dart asks the system: notifications, running in the background |
 | `android/app/src/main/kotlin` | Android's side of it, and the background service ([ADR 0015](../docs/adr/0015-notifications.md)) |
 | `linux/runner` | The Linux side, with the window ([ADR 0019](../docs/adr/0019-linux-app.md)) |
@@ -23,7 +24,8 @@ Flutter screens on top of the Rust core, for Android and Linux.
 
 ## Try it on a phone
 
-You need Flutter 3.50, the Android SDK with NDK, Rust, a C compiler, `make` and Perl.
+You need Flutter 3.50, the Android SDK with NDK, Rust, a C compiler, CMake, `make` and
+Perl.
 
 ```bash
 rustup target add aarch64-linux-android

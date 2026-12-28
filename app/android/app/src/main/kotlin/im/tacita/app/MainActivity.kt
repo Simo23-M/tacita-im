@@ -24,6 +24,8 @@ class MainActivity : FlutterActivity() {
             setRecentsScreenshotEnabled(false)
         }
         app.activity = this
+        // It may have been opened by a call, on a locked phone.
+        showWhenLocked(app.callCovers)
         BackgroundService.startIfOn(this)
         // Not when Android recreates the window: that tap was handled long ago.
         if (savedInstanceState == null) openChat(intent)
@@ -45,6 +47,19 @@ class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context): FlutterEngine = app.engine
 
     override fun shouldDestroyEngineWithHost() = false
+
+    /** Whether a locked phone shows this window. Only for calls: chats must stay hidden. */
+    fun showWhenLocked(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(flags) else window.clearFlags(flags)
+        }
+    }
 
     /** Asks for a permission, unless there is one, then tells [done] whether there is. */
     fun askFor(permission: String, done: (Boolean) -> Unit) {
@@ -116,6 +131,8 @@ class MainActivity : FlutterActivity() {
     private fun openChat(intent: Intent) {
         // The chat may come from any app. Dart ignores those that do not exist.
         intent.getStringExtra(Notices.CHAT)?.let(app.bridge::open)
+        // Any app can open this window, but only the notification may open the microphone.
+        if (intent.getStringExtra(Notices.ANSWER) == Notices.secret) app.answerCall()
     }
 
     private val app get() = application as App

@@ -81,6 +81,7 @@ class Bridge(private val app: App) {
                     name = call.argument<String>("name")!!,
                     unread = call.argument<Int>("unread")!!,
                     alert = call.argument<Boolean>("alert")!!,
+                    missedCall = call.argument<Boolean>("missedCall")!!,
                 )
                 result.success(null)
             }

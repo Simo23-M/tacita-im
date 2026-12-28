@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'badge.dart';
+import 'calls.dart';
 import 'rust/api.dart';
 import 'system.dart';
 
@@ -23,6 +24,7 @@ class AppModel extends ChangeNotifier {
       onStateChange: (state) {
         final back = state.isAttended && !_attended;
         _attended = state.isAttended;
+        calls.setAttended(_attended);
         // Chats that are open are now being read.
         if (back) notifyListeners();
         if (state.isVisible != _onScreen) {
@@ -33,6 +35,9 @@ class AppModel extends ChangeNotifier {
       },
     );
     unawaited(_setOnScreen(_onScreen));
+    calls = Calls(tacita, system, nameOf: (id) => chat(id)?.title ?? '')
+      ..setAttended(_attended)
+      ..addListener(notifyListeners);
     _updates = tacita.updates().listen(_onUpdate);
     _events = system?.events.listen((event) {
       if (event == SystemEvent.refresh) unawaited(_quietly(tacita.refresh()));
@@ -44,6 +49,7 @@ class AppModel extends ChangeNotifier {
 
   /// Null where notifications and sharing are not available.
   final System? system;
+  late final Calls calls;
   late final StreamSubscription<AppUpdate> _updates;
   late final StreamSubscription<SystemEvent>? _events;
   late final AppLifecycleListener _lifecycle;
@@ -74,8 +80,8 @@ class AppModel extends ChangeNotifier {
   final _known = <String, int>{};
   int? _knownRequests;
 
-  /// Whether someone is looking at the app, so that what it shows has been read.
-  bool get attended => _attended;
+  /// Whether someone is looking at the chats, so that what they show has been read.
+  bool get attended => _attended && !calls.shown;
 
   ChatSummary? chat(String id) =>
       chats?.where((chat) => chat.id == id).firstOrNull;
@@ -85,6 +91,9 @@ class AppModel extends ChangeNotifier {
       case AppUpdate.chats:
         storageFailing = false;
         unawaited(reload());
+        return;
+      case AppUpdate.call:
+        unawaited(_followCall());
         return;
       case AppUpdate.online:
         connection = ConnectionStatus.online;
@@ -122,6 +131,12 @@ class AppModel extends ChangeNotifier {
     } finally {
       _reading = false;
     }
+  }
+
+  /// The history changes too.
+  Future<void> _followCall() async {
+    await calls.update();
+    if (!_disposed) await reload();
   }
 
   Future<void> markRead(String chat) async {
@@ -173,6 +188,8 @@ class AppModel extends ChangeNotifier {
       await system.cancel(id);
     }
     for (final chat in chats) {
+      // Until it ends nobody knows whether it will be missed.
+      if (calls.incoming && calls.info?.chat == chat.id) continue;
       final known = _known[chat.id];
       _known[chat.id] = chat.unread;
       if (chat.unread == 0) {
@@ -186,6 +203,7 @@ class AppModel extends ChangeNotifier {
           chat: chat.id,
           name: chat.title,
           unread: chat.unread,
+          missedCall: chat.last?.isMissedCall ?? false,
           // The first time these are old messages: show them again, silently.
           alert: !first,
         );
@@ -237,6 +255,7 @@ class AppModel extends ChangeNotifier {
     unawaited(_updates.cancel());
     unawaited(_events?.cancel());
     _lifecycle.dispose();
+    calls.dispose();
     super.dispose();
   }
 }

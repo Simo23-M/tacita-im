@@ -16,6 +16,10 @@ tacita-core = { path = "../../core" }
 tacita-media = { path = "../../media" }
 tacita-net = { path = "../../net" }
 tacita-qr = { path = "../../qr" }
+tacita-voice = { path = "../../voice" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(frb_expand)"] }
