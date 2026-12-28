@@ -27,6 +27,10 @@ impl ActiveCall {
 /// How late the notice of a call that crossed ours can be, after ours has ended.
 const LATE: Duration = Duration::from_secs(10);
 
+/// How many calls can arrive at once. Each needs its own threads, and a contact could leave
+/// thousands of false ones for a device to find when it comes back.
+const MOST: usize = 16;
+
 /// An answered call of this device that has ended.
 pub(super) struct PastCall {
     conversation: ConversationId,
@@ -39,6 +43,8 @@ pub(super) struct Calls {
     pub active: Option<ActiveCall>,
     /// The last one.
     past: Option<PastCall>,
+    /// Every call that is arriving holds a copy.
+    arriving: Arc<()>,
 }
 
 impl Calls {
@@ -144,10 +150,18 @@ impl Shared {
             secret,
         } = incoming;
         let room = secret.room();
+        let turn = lock(&self.call).arriving.clone();
+        // Besides this one and the original.
+        if Arc::strong_count(&turn) - 2 >= MOST {
+            (self.on_update)(Update::MissedCall(conversation));
+            return Ok(());
+        }
         let on_event = move |call: &Call, event| match event {
             call::Event::Joined | call::Event::Failed(_) => {}
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(number, voice)),
             call::Event::Phase(state) => {
+                // Kept until the call no longer needs this.
+                let _ = &turn;
                 // It happens once.
                 if state.phase == Phase::Ringing
                     && !self.let_ring(call, &conversation, room, record)
@@ -293,5 +307,67 @@ fn outcome(ending: Ending, status: &CallStatus) -> CallOutcome {
         Ending::Busy if status.outgoing => CallOutcome::Busy,
         // This device was in another call: its owner should know.
         Ending::Busy | Ending::Unanswered | Ending::Failed => CallOutcome::Unanswered,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tacita_core::store::Store;
+
+    use super::*;
+
+    fn relay() -> RelayAddress {
+        RelayAddress::new([1; 32], "relay.example").unwrap()
+    }
+
+    fn chats() -> [ConversationId; 2] {
+        let open = || Client::open(Store::in_memory().unwrap()).unwrap();
+        let mut client = open();
+        [open(), open()].map(|mut other| {
+            let invite = other.invite(&relay()).unwrap();
+            client.accept(&invite, &relay()).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_new_call_from_someone_who_has_disappeared_does_not_cross_ours() {
+        let [alice, bob] = chats();
+        let secret = CallSecret::new().unwrap();
+        let room = secret.room();
+        let mut ours = ActiveCall {
+            call: Call::start(relay(), secret, Side::Caller, |_, _| {}).unwrap(),
+            conversation: alice.clone(),
+            outgoing: true,
+            room,
+            state: State::new(Phase::Ringing),
+            record: None,
+        };
+        assert!(ours.crosses(&alice) && !ours.crosses(&bob));
+        ours.state.phase = Phase::Talking;
+        assert!(ours.crosses(&alice), "the notice may be late");
+        ours.state.weak = true;
+        assert!(!ours.crosses(&alice));
+        ours.state.weak = false;
+        ours.outgoing = false;
+        assert!(!ours.crosses(&alice));
+    }
+
+    #[test]
+    fn only_the_room_that_was_left_counts_as_replaced() {
+        let [alice, bob] = chats();
+        let mut rooms = [(); 3].map(|()| CallSecret::new().unwrap().room());
+        rooms.sort();
+        let [low, ours, high] = rooms;
+        let mut calls = Calls::default();
+        assert!(!calls.has_replaced(&alice, high));
+        calls.past = Some(PastCall {
+            conversation: alice.clone(),
+            room: ours,
+            ended: Instant::now(),
+        });
+        // Both sides prefer the lower one.
+        assert!(calls.has_replaced(&alice, high));
+        assert!(!calls.has_replaced(&alice, low));
+        assert!(!calls.has_replaced(&bob, high));
     }
 }

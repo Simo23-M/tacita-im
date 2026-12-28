@@ -129,8 +129,6 @@ impl Talk {
         if matches!(self.phase, Phase::Reaching | Phase::Ringing) {
             self.phase = Phase::Talking;
             self.answered = Some(now);
-            // It counts as heard: the time to lose each other starts here.
-            self.heard = Some(now);
         }
     }
 
@@ -509,6 +507,13 @@ fn start_writing(writer: line::Writer) -> SyncSender<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use tacita_relay::files::Files;
+    use tacita_relay::limits::{Clients, Limits};
+    use tacita_relay::store::Store;
+    use tacita_relay::tls::{RelayKey, TlsListener};
+    use tokio::net::TcpListener;
+    use tokio::runtime::Runtime;
+
     use super::*;
 
     fn seconds(seconds: u64) -> Duration {
@@ -662,5 +667,110 @@ mod tests {
         let (_, mut callee) = talking(now);
         callee.find_nobody();
         assert_eq!(callee.phase, Phase::Talking);
+    }
+
+    fn running(relay: RelayAddress, secret: CallSecret) -> Running {
+        Running {
+            cipher: secret.cipher(Side::Caller).unwrap(),
+            relay,
+            secret,
+            talk: Talk::new(Side::Caller, Instant::now()),
+            told: (Phase::Reaching, false),
+            on_event: Box::new(|_, _| {}),
+            itself: Call(mpsc::channel().0),
+            attempt: 2,
+            joined: true,
+            line: None,
+            retry: None,
+        }
+    }
+
+    #[test]
+    fn the_end_of_an_old_line_does_not_count() {
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let mut running = running(relay, CallSecret::new().unwrap());
+        // The relay closes the old one because the new one takes its place.
+        running.obey(Command::Ended(1));
+        running.obey(Command::Joined(1, Ok(None)));
+        assert!(running.retry.is_none() && running.talk.phase == Phase::Reaching);
+        running.obey(Command::Ended(2));
+        assert!(running.retry.is_some());
+    }
+
+    #[test]
+    fn a_silent_line_is_replaced() {
+        let (_runtime, relay) = start_relay();
+        let mut running = running(relay, CallSecret::new().unwrap());
+        let room = running.secret.room();
+        let line = line::join(&running.relay, room, Side::Caller).unwrap();
+        let (mut reader, writer) = line.unwrap();
+        let now = Instant::now();
+        running.line = Some(Line {
+            cutter: writer.cutter(),
+            packets: start_writing(writer),
+            since: now,
+        });
+        running.look_around(now + SUSPICIOUS);
+        assert!(running.line.is_some(), "a caller who is alone hears nobody");
+        running.talk.hear(WAITS, now);
+        running.look_around(now + SUSPICIOUS / 2);
+        assert!(running.line.is_some());
+        running.look_around(now + SUSPICIOUS);
+        assert!(running.line.is_none() && running.attempt == 3);
+        assert!(reader.receive().is_err());
+    }
+
+    /// Runs a relay until the returned runtime is dropped.
+    fn start_relay() -> (Runtime, RelayAddress) {
+        let runtime = Runtime::new().unwrap();
+        let tcp = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        let host = tcp.local_addr().unwrap().to_string();
+        let (key, clients) = (
+            RelayKey::generate().unwrap(),
+            Clients::new(Limits::default()),
+        );
+        let app = tacita_relay::app(Store::in_memory(), Files::in_memory(), clients.clone());
+        let listener = TlsListener::new(tcp, &key, clients).unwrap();
+        runtime.spawn(tacita_relay::serve(listener, app));
+        (runtime, RelayAddress::new(key.public(), &host).unwrap())
+    }
+
+    #[test]
+    fn nothing_is_heard_before_an_answer_even_by_a_modified_caller() {
+        let (_runtime, relay) = start_relay();
+        let secret = CallSecret::new().unwrap();
+        // The caller writes whatever it wants.
+        let mut cipher = secret.cipher(Side::Caller).unwrap();
+        let line = line::join(&relay, secret.room(), Side::Caller).unwrap();
+        let (mut reader, writer) = line.unwrap();
+        let (sender, events) = mpsc::channel();
+        let callee = Call::start(relay, secret, Side::Callee, move |_, event| {
+            let _ = sender.send(event);
+        });
+        let callee = callee.unwrap();
+        let mut hear = |cipher: &mut Cipher| cipher.open(&reader.receive().unwrap()).unwrap().1;
+        assert_eq!(hear(&mut cipher), [WAITS]);
+
+        for says in [&[WAITS][..], b"\x01too early"] {
+            writer.write(&cipher.seal(says).unwrap()).unwrap();
+        }
+        let ringing = |event| matches!(event, Event::Phase(state) if state.phase == Phase::Ringing);
+        assert!(events.iter().any(ringing));
+        callee.speak(b"private".to_vec());
+        // Told again after a second: by now it has read everything.
+        assert_eq!(hear(&mut cipher), [WAITS]);
+        assert_eq!(hear(&mut cipher), [WAITS]);
+        callee.answer();
+        callee.speak(b"hello".to_vec());
+        assert_eq!(hear(&mut cipher), [TALKS]);
+        assert_eq!(hear(&mut cipher), b"\x01hello");
+        for says in [&[TALKS][..], b"\x01hi"] {
+            writer.write(&cipher.seal(says).unwrap()).unwrap();
+        }
+        let voice = events.iter().find_map(|event| match event {
+            Event::Voice(_, voice) => Some(voice),
+            _ => None,
+        });
+        assert_eq!(voice.unwrap(), b"hi");
     }
 }

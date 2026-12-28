@@ -59,6 +59,9 @@ opens only after an answer.
 client, 1,000 rooms, 32 KiB each second, and packets of at most 1,200 bytes. A connection
 that says nothing for 30 seconds is closed.
 
+**A device looks for at most 16 callers at once.** Each search needs its own threads, and a
+contact could leave thousands of false calls. The others become missed calls.
+
 ## Alternatives
 
 - **WebRTC:** complete, but a very large library in C++. It looks for direct connections,

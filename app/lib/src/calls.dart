@@ -137,9 +137,9 @@ class Calls extends ChangeNotifier {
     if (_stage == _Stage.ringing) unawaited(_do(_ring));
   }
 
-  /// Calls the person of a chat. Fails if it cannot start at all.
+  /// Calls the person of a chat. Fails if it cannot start at all, also because there is
+  /// already a call.
   Future<void> start(String chat) async {
-    if (active) throw Problem.inCall;
     if (!(await _device?.allow() ?? false)) throw MediaProblem.noMicrophone;
     await _tacita.startCall(chat: chat);
   }
@@ -291,16 +291,23 @@ class Calls extends ChangeNotifier {
     _hiding = null;
     if (shown == _shown || _disposed) return;
     _shown = shown;
-    unawaited(_device?.cover(shown && active));
+    unawaited(_device?.cover(shown));
     notifyListeners();
   }
 
-  Future<void> _do(Future<void> Function() change) {
-    final done = _work.then((_) => _disposed ? null : change());
-    // An error must not stop the changes that follow.
-    _work = done.catchError((_) {});
-    return done;
-  }
+  Future<void> _do(Future<void> Function() change) => _work = _work.then((
+    _,
+  ) async {
+    if (_disposed) return;
+    try {
+      await change();
+    } catch (error, stack) {
+      // If the ringtone cannot be played one can still answer.
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack, library: 'tacita'),
+      );
+    }
+  });
 
   @override
   void dispose() {

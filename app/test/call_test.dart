@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
@@ -280,6 +283,46 @@ void main() {
     expect(tacita.callChanges, ['hang up', 'hang up']);
     await change(tester, tacita, CallPhase.hungUp);
     expect(find.textContaining('cannot use the microphone'), findsOne);
+
+    // The next call has nothing to do with it, and can be put aside.
+    calls.microphone = true;
+    await change(tester, tacita, CallPhase.talking);
+    expect(find.textContaining('cannot use the microphone'), findsNothing);
+    await tap(tester, button('Hang up'));
+    await change(tester, tacita, CallPhase.hungUp);
+    await change(tester, tacita, CallPhase.talking);
+    await tap(tester, find.text('Back to the chats'));
+    expect(find.text('On a call with Bob'), findsOne);
+    await change(tester, tacita, CallPhase.hungUp);
+  });
+
+  testWidgets('they can give up while the phone asks for the microphone', (
+    tester,
+  ) async {
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.ringing, outgoing: false);
+    final asking = calls.asking = Completer();
+    await tap(tester, button('Answer'));
+    await change(tester, tacita, CallPhase.unanswered, outgoing: false);
+    // Someone else calls in the meantime, and must not be answered.
+    await change(
+      tester,
+      tacita,
+      CallPhase.ringing,
+      chat: 'Marta',
+      outgoing: false,
+    );
+    asking.complete();
+    await settle(tester);
+    expect(tacita.callChanges, isEmpty);
+    expect(calls.doing, 'ring');
+    await change(
+      tester,
+      tacita,
+      CallPhase.unanswered,
+      chat: 'Marta',
+      outgoing: false,
+    );
   });
 
   testWidgets('the app can be used during a call', (tester) async {
@@ -287,6 +330,9 @@ void main() {
     await tap(tester, find.text('Bob'));
     await tester.enterText(find.byType(TextField), 'half a');
     await tap(tester, find.byTooltip('Call'));
+    // The keyboard does not write in the chat below.
+    final field = tester.state<EditableTextState>(find.byType(EditableText));
+    expect(field.widget.focusNode.hasFocus, isFalse);
     await change(tester, tacita, CallPhase.talking, talked: 5);
     // A locked phone shows the call and nothing else.
     calls.unlocks = false;
@@ -315,10 +361,70 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
+  testWidgets('a device that fails does not stop the call', (tester) async {
+    final tacita = await open(tester);
+    calls.broken = 'ring';
+    await change(tester, tacita, CallPhase.ringing, outgoing: false);
+    expect(tester.takeException(), isA<PlatformException>());
+    calls.broken = 'start';
+    await tap(tester, button('Answer'));
+    expect(tester.takeException(), isA<PlatformException>());
+    expect(tacita.callChanges, ['answer']);
+    await change(tester, tacita, CallPhase.talking, outgoing: false);
+    expect(calls.doing, 'talk');
+    await change(tester, tacita, CallPhase.hungUp, outgoing: false, talked: 1);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('a call stops a voice message', (tester) async {
+    final tacita = await open(tester, messages: [fileMessage(FileKind.voice)]);
+    await tap(tester, find.text('Bob'));
+    await tap(tester, find.byTooltip('Play'));
+    expect(system.media.playing, isNotNull);
+    await change(tester, tacita, CallPhase.ringing, outgoing: false);
+    await tap(tester, button('Answer'));
+    expect(system.media.playing, isNull);
+    await change(tester, tacita, CallPhase.unanswered, outgoing: false);
+  });
+
+  testWidgets('a call ends what is being recorded', (tester) async {
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    await tap(tester, find.byTooltip('Record a voice message'));
+    expect(system.media.recording, isTrue);
+    await change(
+      tester,
+      tacita,
+      CallPhase.ringing,
+      chat: 'Marta',
+      outgoing: false,
+    );
+    // Until they answer it can go on.
+    expect(system.media.recording, isTrue);
+    await tap(tester, button('Answer'));
+    expect(system.media.recording, isFalse);
+    await change(tester, tacita, CallPhase.unanswered, outgoing: false);
+  });
+
+  testWidgets('what arrives behind a call has not been read', (tester) async {
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    await change(tester, tacita, CallPhase.talking);
+    tacita.messageLists['Bob']!.add('are you there?'.from(outgoing: false));
+    tacita.unread['Bob'] = 1;
+    tacita.update(AppUpdate.chats);
+    await settle(tester);
+    expect(tacita.unread, {'Bob': 1});
+    await tap(tester, find.text('Back to the chats'));
+    expect(tacita.unread, isEmpty);
+    await change(tester, tacita, CallPhase.hungUp);
+  });
+
   testWidgets('one call takes the place of another', (tester) async {
     final tacita = await open(tester);
     await change(tester, tacita, CallPhase.talking);
     await tap(tester, button('Mute'));
+    await tap(tester, button('Speaker'));
     // Bob's phone has started again, and calls.
     await change(tester, tacita, CallPhase.ringing, outgoing: false);
     expect(calls.asked, containsAllInOrder(['talk', 'stop', 'ring']));
@@ -326,6 +432,9 @@ void main() {
     await tap(tester, button('Answer'));
     await change(tester, tacita, CallPhase.talking, outgoing: false);
     expect(find.text('Muted'), findsNothing);
+    // The device has started from nothing too.
+    await tap(tester, button('Speaker'));
+    expect(calls.loud, isTrue);
     await change(tester, tacita, CallPhase.hungUp, outgoing: false, talked: 1);
     await tester.pump(const Duration(seconds: 3));
   });

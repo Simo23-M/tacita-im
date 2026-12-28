@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tacita/src/system.dart';
@@ -200,6 +202,12 @@ class FakeCalls {
   bool allowed = true;
   bool microphone = true;
 
+  /// What the device fails to do.
+  String? broken;
+
+  /// If present, the person thinks about it until it completes.
+  Completer<void>? asking;
+
   /// Whether the person unlocks the phone when asked.
   bool unlocks = true;
 
@@ -225,8 +233,10 @@ class FakeCalls {
 
   Future<Object?> _handle(MethodCall call) async {
     if (asked.lastOrNull != call.method) asked.add(call.method);
+    if (call.method == broken) throw PlatformException(code: 'broken');
     switch (call.method) {
       case 'allow':
+        await asking?.future;
         return allowed;
       case 'unlock':
         return unlocks;

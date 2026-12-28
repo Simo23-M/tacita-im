@@ -49,20 +49,21 @@ impl Client {
                 return Err(Error::NoCalls);
             }
             enqueue(db, conversation, &Content::Call(secret.clone()))?;
-            let message = add_record(db, conversation, Author::Me)?;
-            set_outcome(db, message, CallOutcome::Unanswered, true)?;
-            Ok(message)
+            add_record(db, conversation, Author::Me)
         })
     }
 
     /// Notes how a call went. Has no effect if its chat has been deleted.
     pub fn call_ended(&mut self, record: i64, outcome: CallOutcome) -> Result<()> {
         self.store.transaction(|db| {
-            // Someone who did not answer should find out, as with a message.
-            let sql = "SELECT count(*) FROM messages WHERE number = ?1 AND NOT outgoing";
-            let received: bool = db.sql.query_row(sql, [record], |row| row.get(0))?;
-            let missed = received && outcome == CallOutcome::Unanswered;
-            set_outcome(db, record, outcome, !missed)
+            // Whoever did not answer should find out, as with a message.
+            let known = outcome != CallOutcome::Unanswered;
+            let content = Content::CallRecord(outcome).encode();
+            db.sql.execute(
+                "UPDATE messages SET content = ?2, note = ?3 WHERE number = ?1",
+                params![record, content, known],
+            )?;
+            Ok(())
         })
     }
 
@@ -106,12 +107,4 @@ fn may_call(db: &Transaction, conversation: &ConversationId) -> Result<bool> {
 fn add_record(db: &Transaction, conversation: &ConversationId, author: Author) -> Result<i64> {
     let content = Content::CallRecord(CallOutcome::Unanswered);
     record(db, conversation, author, &content)
-}
-
-/// `note` if nobody needs to look at it.
-fn set_outcome(db: &Transaction, record: i64, outcome: CallOutcome, note: bool) -> Result<()> {
-    let sql = "UPDATE messages SET content = ?2, note = ?3 WHERE number = ?1";
-    let content = Content::CallRecord(outcome).encode();
-    db.sql.execute(sql, params![record, content, note])?;
-    Ok(())
 }

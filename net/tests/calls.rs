@@ -7,7 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{User, connect, start_limited_relay, start_old_relay, start_relay, start_relay_with};
-use tacita_core::client::Client;
+use tacita_core::call::CallSecret;
+use tacita_core::client::{Client, Event};
 use tacita_core::content::{CallOutcome, Content};
 use tacita_net::call::{Ending, Phase};
 use tacita_net::messenger::{CallStatus, Error, Update};
@@ -206,7 +207,14 @@ fn two_people_who_call_each_other_at_once_talk() {
         check_voice(&alice, &bob, b"you too?");
         alice.messenger.hang_up();
         for user in [&alice, &bob] {
-            assert_eq!(wait_end(user).0, Ending::HungUp);
+            user.wait(|update| match update {
+                // The notice that crossed ours can arrive as late as now.
+                Update::MissedCall(_) => panic!("nobody missed anything"),
+                Update::Call(status) => {
+                    (status.state.phase == Phase::Ended(Ending::HungUp)).then_some(())
+                }
+                _ => None,
+            });
         }
         // Each has one call for both, which only one of them made.
         let histories = || (history(&alice, 0), history(&bob, 0));
@@ -221,6 +229,37 @@ fn two_people_who_call_each_other_at_once_talk() {
         assert!(ours.iter().chain(&theirs).all(answered));
         assert_ne!(ours[count - 1].0, theirs[count - 1].0);
     }
+}
+
+#[test]
+fn a_notice_that_crossed_a_call_can_arrive_after_its_end() {
+    let (_runtime, alice, bob) = two_users();
+    call(&alice, 0).unwrap();
+    wait_phase(&bob, Phase::Ringing);
+    bob.messenger.answer();
+    wait_phase(&alice, Phase::Talking);
+    alice.messenger.hang_up();
+    wait_end(&alice);
+    // Among so many rooms the highest is above theirs, which is the one they chose.
+    let secrets = (0..10_000).map(|_| CallSecret::new().unwrap());
+    let secret = secrets.max_by_key(CallSecret::room).unwrap();
+    let conversation = bob.chats()[0].conversation.clone().unwrap();
+    let start = |client: &mut Client| client.start_call(&conversation, &secret);
+    bob.messenger.with_client(start).unwrap();
+    bob.send(0, "hello");
+    let text = alice.wait(|update| match update {
+        Update::MissedCall(_) => panic!("nobody missed anything"),
+        Update::Received(Event::Message(_, Content::Text(text))) => Some(text),
+        _ => None,
+    });
+    assert_eq!(text, "hello");
+    // Until it has looked in the room, the call is in the history.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while history(&alice, 0).len() > 1 {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(answered(&history(&alice, 0)[0]));
 }
 
 #[test]
@@ -282,4 +321,34 @@ fn a_blocked_person_cannot_call() {
     let error = call(&alice, 0).err().unwrap();
     assert!(matches!(error, Error::Core(tacita_core::Error::Closed)));
     drop(bob);
+}
+
+#[test]
+fn false_calls_keep_only_a_few_threads_busy() {
+    // A relay that lets nobody into a room: whoever is called insists for a while.
+    let limits = Limits {
+        calls: 0,
+        ..Limits::default()
+    };
+    let key = RelayKey::generate().unwrap();
+    let (_runtime, relay) = start_limited_relay("127.0.0.1:0", &key, Store::in_memory(), limits);
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    let conversation = alice.chats()[0].conversation.clone().unwrap();
+    for _ in 0..20 {
+        let secret = CallSecret::new().unwrap();
+        let start = |client: &mut Client| client.start_call(&conversation, &secret);
+        alice.messenger.with_client(start).unwrap();
+    }
+    alice.messenger.send(&conversation, "hello").unwrap();
+    // It has room for 16, and does not even look for the others.
+    let start = Instant::now();
+    for _ in 0..4 {
+        wait_missed(&bob);
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+    wait_missed(&bob);
+    assert!(start.elapsed() > Duration::from_secs(5));
+    // They are all in the history.
+    assert_eq!(history(&bob, 0).len(), 20);
 }

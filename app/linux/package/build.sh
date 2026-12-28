@@ -44,7 +44,7 @@ Section: net
 Priority: optional
 Homepage: https://github.com/Simo23-M/tacita-im
 Description: experimental private messenger
- End-to-end encrypted messages through a relay that anyone can run and that learns
+ End-to-end encrypted messages and calls through a relay that anyone can run and that learns
  as little as possible. Nobody has audited it yet.
 CONTROL
 
