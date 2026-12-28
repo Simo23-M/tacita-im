@@ -16,6 +16,14 @@ use crate::{Error, Result};
 pub struct RoomId([u8; 16]);
 
 impl RoomId {
+    pub fn new() -> Result<Self> {
+        random_bytes().map(Self)
+    }
+
+    pub(crate) fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
     pub fn to_bytes(self) -> [u8; 16] {
         self.0
     }
@@ -56,7 +64,7 @@ pub struct CallSecret {
 impl CallSecret {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            room: RoomId(random_bytes()?),
+            room: RoomId::new()?,
             key: random_bytes()?,
         })
     }
@@ -157,7 +165,7 @@ impl Cipher {
     }
 }
 
-fn nonce(number: u64) -> [u8; 12] {
+pub(crate) fn nonce(number: u64) -> [u8; 12] {
     let mut nonce = [0; 12];
     nonce[4..].copy_from_slice(&number.to_be_bytes());
     nonce

@@ -10,7 +10,8 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::{
-    Author, Client, Event, company, destination, enqueue, ensure_same_relay, keep, now, record,
+    Author, Client, Event, calls, company, destination, enqueue, ensure_same_relay, keep, now,
+    record,
 };
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, Note, clean_name};
@@ -364,6 +365,10 @@ impl Membership {
         Ok(group)
     }
 
+    pub fn relay(&self) -> &RelayAddress {
+        self.mailbox.address().relay()
+    }
+
     fn queue(&self) -> QueueId {
         self.mailbox.address().queue()
     }
@@ -552,6 +557,10 @@ impl Membership {
                 keep(db, &self.id, Author::Member(&author), &content)?;
                 Event::Message(self.id.clone(), content)
             }
+            Content::GroupCall(room) => {
+                let call = calls::opened(db, &self.id, Author::Member(&author), room)?;
+                Event::GroupCall(self.id.clone(), call)
+            }
             Content::Closed => {
                 self.leaving(db, device, &before, &author)?;
                 Event::Group(self.id.clone())
@@ -563,6 +572,7 @@ impl Membership {
             | Content::Company(..)
             | Content::Call(_)
             | Content::CallRecord(_)
+            | Content::GroupCallRecord(_)
             | Content::Note(_) => Event::Refused(Error::Rejected),
         }))
     }

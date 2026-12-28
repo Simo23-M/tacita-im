@@ -116,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PastCall dco_decode_box_autoadd_past_call(dynamic raw);
 
   @protected
+  PastGroupCall dco_decode_box_autoadd_past_group_call(dynamic raw);
+
+  @protected
   Picture dco_decode_box_autoadd_picture(dynamic raw);
 
   @protected
@@ -132,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CallOutcome dco_decode_call_outcome(dynamic raw);
+
+  @protected
+  CallPerson dco_decode_call_person(dynamic raw);
 
   @protected
   CallPhase dco_decode_call_phase(dynamic raw);
@@ -206,6 +212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<CallPerson> dco_decode_list_call_person(dynamic raw);
+
+  @protected
   List<ChatMessage> dco_decode_list_chat_message(dynamic raw);
 
   @protected
@@ -263,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PastCall? dco_decode_opt_box_autoadd_past_call(dynamic raw);
 
   @protected
+  PastGroupCall? dco_decode_opt_box_autoadd_past_group_call(dynamic raw);
+
+  @protected
   Problem? dco_decode_opt_box_autoadd_problem(dynamic raw);
 
   @protected
@@ -272,7 +284,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw);
 
   @protected
+  List<CallPerson>? dco_decode_opt_list_call_person(dynamic raw);
+
+  @protected
   PastCall dco_decode_past_call(dynamic raw);
+
+  @protected
+  PastGroupCall dco_decode_past_group_call(dynamic raw);
 
   @protected
   Picture dco_decode_picture(dynamic raw);
@@ -388,6 +406,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PastCall sse_decode_box_autoadd_past_call(SseDeserializer deserializer);
 
   @protected
+  PastGroupCall sse_decode_box_autoadd_past_group_call(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Picture sse_decode_box_autoadd_picture(SseDeserializer deserializer);
 
   @protected
@@ -404,6 +427,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CallOutcome sse_decode_call_outcome(SseDeserializer deserializer);
+
+  @protected
+  CallPerson sse_decode_call_person(SseDeserializer deserializer);
 
   @protected
   CallPhase sse_decode_call_phase(SseDeserializer deserializer);
@@ -478,6 +504,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<CallPerson> sse_decode_list_call_person(SseDeserializer deserializer);
+
+  @protected
   List<ChatMessage> sse_decode_list_chat_message(SseDeserializer deserializer);
 
   @protected
@@ -543,6 +572,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PastCall? sse_decode_opt_box_autoadd_past_call(SseDeserializer deserializer);
 
   @protected
+  PastGroupCall? sse_decode_opt_box_autoadd_past_group_call(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Problem? sse_decode_opt_box_autoadd_problem(SseDeserializer deserializer);
 
   @protected
@@ -554,7 +588,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<CallPerson>? sse_decode_opt_list_call_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PastCall sse_decode_past_call(SseDeserializer deserializer);
+
+  @protected
+  PastGroupCall sse_decode_past_group_call(SseDeserializer deserializer);
 
   @protected
   Picture sse_decode_picture(SseDeserializer deserializer);
@@ -699,6 +741,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_past_group_call(
+    PastGroupCall self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_picture(Picture self, SseSerializer serializer);
 
   @protected
@@ -718,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_call_outcome(CallOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_call_person(CallPerson self, SseSerializer serializer);
 
   @protected
   void sse_encode_call_phase(CallPhase self, SseSerializer serializer);
@@ -796,6 +847,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_call_person(
+    List<CallPerson> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_chat_message(
@@ -895,6 +952,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_past_group_call(
+    PastGroupCall? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_problem(
     Problem? self,
     SseSerializer serializer,
@@ -913,7 +976,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_call_person(
+    List<CallPerson>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_past_call(PastCall self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_past_group_call(PastGroupCall self, SseSerializer serializer);
 
   @protected
   void sse_encode_picture(Picture self, SseSerializer serializer);

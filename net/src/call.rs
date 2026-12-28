@@ -1,22 +1,21 @@
 //! A call between two people, from the first ring to the end. See ADR 0028.
 //!
 //! [`Talk`] holds the rules and knows nothing of threads or networks. [`Call`] runs them:
-//! one thread decides, and for each line to the relay one reads and one writes.
+//! one thread decides, and each line to the relay has its own: see [`link`].
 //!
 //! Every packet says what its sender is doing, so losing one, or the whole line for a
 //! while, does not leave the two sides in disagreement.
 
-use std::collections::VecDeque;
-use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tacita_core::address::RelayAddress;
 use tacita_core::call::{CallSecret, Cipher, Side};
 
-use crate::line::{self, Cutter};
+use crate::line::{self, Place};
+use crate::link::{self, Happened, Line, lock};
 use crate::relay::Error;
 use crate::video::{self, Assembler, Order, Pace, Picture};
 
@@ -36,11 +35,6 @@ const SUSPICIOUS: Duration = Duration::from_secs(4);
 const RETRY: Duration = Duration::from_secs(1);
 /// How often to look at the clock.
 const TICK: Duration = Duration::from_millis(200);
-/// Packets of voice that can wait to leave: a fifth of a second of voice. What comes later is lost,
-/// which is better than hearing everything late.
-const WAITING: usize = 10;
-/// The same for pictures: two of the largest. [`Pace`] stops much earlier.
-const WAITING_PICTURES: usize = 256;
 
 /// What this side of a call is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,9 +242,7 @@ enum Command {
     StartAgain,
     Picture(Vec<u8>),
     /// From the line with this number.
-    Joined(u32, Result<Option<Line>, Error>),
-    Packet(u32, Vec<u8>),
-    Ended(u32),
+    Line(u32, Happened),
 }
 
 /// A call that is running. Copies are of the same call.
@@ -350,85 +342,6 @@ impl Call {
     pub fn start_again(&self) {
         let _ = self.commands.send(Command::StartAgain);
     }
-}
-
-/// A connection to the room.
-struct Line {
-    leaving: Arc<Leaving>,
-    cutter: Cutter,
-    since: Instant,
-    /// What the relay lets this side send: see [`Pace::allow`].
-    rate: Option<u32>,
-}
-
-impl Drop for Line {
-    fn drop(&mut self) {
-        lock(&self.leaving.packets).ended = true;
-        self.leaving.changed.notify_one();
-    }
-}
-
-/// What waits to leave on a line. It is encrypted only when it goes, because numbers must
-/// grow and the voice goes first.
-#[derive(Default)]
-struct Leaving {
-    packets: Mutex<Packets>,
-    changed: Condvar,
-}
-
-#[derive(Default)]
-struct Packets {
-    voice: VecDeque<Vec<u8>>,
-    pictures: VecDeque<Vec<u8>>,
-    /// The line ends after the last word. Pictures are not waited for.
-    ended: bool,
-}
-
-impl Leaving {
-    fn say(&self, packet: Vec<u8>) {
-        let mut packets = lock(&self.packets);
-        if packets.voice.len() < WAITING {
-            packets.voice.push_back(packet);
-            self.changed.notify_one();
-        }
-    }
-
-    /// The last word, which is never lost.
-    fn say_goodbye(&self, packet: Vec<u8>) {
-        lock(&self.packets).voice.push_back(packet);
-        self.changed.notify_one();
-    }
-
-    /// All the pieces or none.
-    fn show(&self, pieces: Vec<Vec<u8>>) {
-        let mut packets = lock(&self.packets);
-        if packets.pictures.len() + pieces.len() <= WAITING_PICTURES {
-            packets.pictures.extend(pieces);
-            self.changed.notify_one();
-        }
-    }
-
-    /// Waits for the next to go. `None` once the line has ended.
-    fn next(&self) -> Option<Vec<u8>> {
-        let mut packets = lock(&self.packets);
-        loop {
-            if let Some(packet) = packets.voice.pop_front() {
-                return Some(packet);
-            }
-            if packets.ended {
-                return None;
-            }
-            if let Some(packet) = packets.pictures.pop_front() {
-                return Some(packet);
-            }
-            let changed = self.changed.wait(packets);
-            packets = changed.unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the other side says about pictures.
@@ -534,7 +447,8 @@ impl Running {
             Command::Answer => self.talk.answer(now),
             Command::HangUp => self.talk.hang_up(),
             Command::Refuse => self.talk.end(Ending::Busy),
-            Command::Joined(attempt, line) if attempt == self.attempt => match line {
+            Command::Line(attempt, Happened::Joined(line)) if attempt == self.attempt => match line
+            {
                 Ok(Some(line)) => {
                     lock(&self.itself.pace).allow(line.rate);
                     self.line = Some(line);
@@ -554,15 +468,15 @@ impl Running {
                 }
                 Err(_) => self.retry = Some(now + RETRY),
             },
-            Command::Packet(attempt, packet) if attempt == self.attempt => {
+            Command::Line(attempt, Happened::Packet(packet)) if attempt == self.attempt => {
                 return self.hear(&packet, now);
             }
-            Command::Ended(attempt) if attempt == self.attempt => {
+            Command::Line(attempt, Happened::Ended) if attempt == self.attempt => {
                 self.line = None;
                 self.retry = Some(now + RETRY);
             }
             // From a line that does not count any more.
-            Command::Joined(_, Ok(Some(line))) => line.cutter.cut(),
+            Command::Line(_, Happened::Joined(Ok(Some(line)))) => line.cutter.cut(),
             _ => {}
         }
         false
@@ -664,29 +578,11 @@ impl Running {
         let (attempt, commands) = (self.attempt, self.itself.commands.clone());
         let (relay, room, side) = (self.relay.clone(), self.secret.room(), self.talk.side);
         let cipher = self.cipher.clone();
-        thread::spawn(move || {
-            let joined = line::join(&relay, room, side).map(|joined| {
-                joined.map(|joined| {
-                    let line = Line {
-                        cutter: joined.writer.cutter(),
-                        leaving: start_writing(joined.writer, cipher),
-                        since: Instant::now(),
-                        rate: joined.rate,
-                    };
-                    (joined.reader, line)
-                })
-            });
-            let (reader, line) = match joined {
-                Ok(Some((reader, line))) => (Some(reader), Ok(Some(line))),
-                Ok(None) => (None, Ok(None)),
-                Err(error) => (None, Err(error)),
-            };
-            let _ = commands.send(Command::Joined(attempt, line));
-            if let Some(reader) = reader {
-                let _ = read(reader, attempt, &commands);
-                let _ = commands.send(Command::Ended(attempt));
-            }
-        });
+        link::join(
+            move || line::join(&relay, room, Place::Pair(side)),
+            move |packet| lock(&cipher).seal(packet).ok(),
+            move |happened| commands.send(Command::Line(attempt, happened)).is_ok(),
+        );
     }
 
     /// Tells the other side what this one is doing, with a piece of sound if there is one.
@@ -728,33 +624,6 @@ impl Running {
     }
 }
 
-/// Passes packets on until the line ends, or nobody wants them any more.
-fn read(mut reader: line::Reader, attempt: u32, commands: &Sender<Command>) -> io::Result<()> {
-    loop {
-        let packet = reader.receive()?;
-        if commands.send(Command::Packet(attempt, packet)).is_err() {
-            return Ok(());
-        }
-    }
-}
-
-/// Writes what is put in the result until the [`Line`] is dropped.
-fn start_writing(writer: line::Writer, cipher: Arc<Mutex<Cipher>>) -> Arc<Leaving> {
-    let leaving = Arc::new(Leaving::default());
-    let packets = leaving.clone();
-    thread::spawn(move || {
-        while let Some(packet) = packets.next() {
-            // Encrypting never fails with a good key, and the call would end by itself.
-            let sealed = lock(&cipher).seal(&packet);
-            if sealed.is_ok_and(|packet| writer.write(&packet).is_err()) {
-                writer.cutter().cut();
-                return;
-            }
-        }
-    });
-    leaving
-}
-
 #[cfg(test)]
 mod tests {
     use tacita_relay::files::Files;
@@ -765,6 +634,7 @@ mod tests {
     use tokio::runtime::Runtime;
 
     use super::*;
+    use crate::link::Leaving;
 
     fn seconds(seconds: u64) -> Duration {
         Duration::from_secs(seconds)
@@ -948,10 +818,10 @@ mod tests {
         let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
         let mut running = running(relay, CallSecret::new().unwrap());
         // The relay closes the old one because the new one takes its place.
-        running.obey(Command::Ended(1));
-        running.obey(Command::Joined(1, Ok(None)));
+        running.obey(Command::Line(1, Happened::Ended));
+        running.obey(Command::Line(1, Happened::Joined(Ok(None))));
         assert!(running.retry.is_none() && running.talk.phase == Phase::Reaching);
-        running.obey(Command::Ended(2));
+        running.obey(Command::Line(2, Happened::Ended));
         assert!(running.retry.is_some());
     }
 
@@ -960,14 +830,14 @@ mod tests {
         let (_runtime, relay) = start_relay();
         let mut running = running(relay, CallSecret::new().unwrap());
         let room = running.secret.room();
-        let line = line::join(&running.relay, room, Side::Caller).unwrap();
+        let line = line::join(&running.relay, room, Place::Pair(Side::Caller)).unwrap();
         let line::Joined {
             mut reader, writer, ..
         } = line.unwrap();
         let now = Instant::now();
         running.line = Some(Line {
             cutter: writer.cutter(),
-            leaving: start_writing(writer, running.cipher.clone()),
+            leaving: link::start_writing(writer, |packet| Some(packet.to_vec())),
             since: now,
             rate: None,
         });
@@ -988,7 +858,7 @@ mod tests {
         let mut other = secret.cipher(Side::Callee).unwrap();
         let mut running = running(relay, secret);
         let room = running.secret.room();
-        let line = line::join(&running.relay, room, Side::Caller).unwrap();
+        let line = line::join(&running.relay, room, Place::Pair(Side::Caller)).unwrap();
         // Nothing leaves, to see what would.
         let leaving = Arc::new(Leaving::default());
         running.line = Some(Line {
@@ -1000,7 +870,10 @@ mod tests {
         let said = || std::mem::take(&mut lock(&leaving.packets).voice);
         let shown = || std::mem::take(&mut lock(&leaving.packets).pictures).len();
         let mut hear = |running: &mut Running, packet: &[u8]| {
-            running.obey(Command::Packet(2, other.seal(packet).unwrap()))
+            running.obey(Command::Line(
+                2,
+                Happened::Packet(other.seal(packet).unwrap()),
+            ))
         };
         let piece = |number, picture: &[u8], index: usize| {
             [&[SHOWS], &video::split(number, picture).unwrap()[index][..]].concat()
@@ -1054,29 +927,6 @@ mod tests {
         assert_eq!(said(), [[SEES, 0, 0, 0, 4, LOOKS | WANTS_KEY]]);
     }
 
-    #[test]
-    fn the_voice_goes_before_the_pictures() {
-        let leaving = Leaving::default();
-        leaving.show(vec![vec![1], vec![2]]);
-        leaving.say(vec![3]);
-        assert_eq!(leaving.next(), Some(vec![3]));
-        assert_eq!(leaving.next(), Some(vec![1]));
-        // What cannot leave in time is not worth sending, but never part of a picture.
-        leaving.show(vec![vec![4]; WAITING_PICTURES]);
-        leaving.show(vec![vec![5]; WAITING_PICTURES - 1]);
-        for _ in 0..=WAITING {
-            leaving.say(vec![6]);
-        }
-        leaving.say_goodbye(vec![7]);
-        lock(&leaving.packets).ended = true;
-        for _ in 0..WAITING {
-            assert_eq!(leaving.next(), Some(vec![6]));
-        }
-        assert_eq!(leaving.next(), Some(vec![7]));
-        assert_eq!(leaving.next(), None, "pictures are not waited for");
-        assert_eq!(lock(&leaving.packets).pictures.len(), WAITING_PICTURES);
-    }
-
     /// Runs a relay until the returned runtime is dropped.
     fn start_relay() -> (Runtime, RelayAddress) {
         let runtime = Runtime::new().unwrap();
@@ -1098,7 +948,7 @@ mod tests {
         let secret = CallSecret::new().unwrap();
         // The caller writes whatever it wants.
         let mut cipher = secret.cipher(Side::Caller).unwrap();
-        let line = line::join(&relay, secret.room(), Side::Caller).unwrap();
+        let line = line::join(&relay, secret.room(), Place::Pair(Side::Caller)).unwrap();
         let line::Joined {
             mut reader, writer, ..
         } = line.unwrap();

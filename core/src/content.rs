@@ -4,7 +4,7 @@
 //! then points out `encode` and `client.rs`; `decode` needs a new arm too. Never
 //! reuse a number.
 
-use crate::call::CallSecret;
+use crate::call::{CallSecret, RoomId};
 use crate::device::{ConversationId, Identity};
 use crate::domain::Domain;
 use crate::mailbox::Destination;
@@ -24,9 +24,12 @@ const CALL: u8 = 8;
 const NOTE: u8 = 128;
 /// The same.
 const CALL_RECORD: u8 = 129;
+/// The same.
+pub(crate) const GROUP_CALL_RECORD: u8 = 130;
 
-/// The first byte of a call. Others are for later, such as calls with video.
-const VOICE: u8 = 0;
+/// The first byte of a call: between two people, or in a group.
+const PAIR: u8 = 0;
+const GROUP: u8 = 1;
 
 /// Longest name, in characters.
 const MAX_NAME: usize = 60;
@@ -53,8 +56,13 @@ pub enum Content {
     /// The sender is calling, and waits for the recipient in the room of the call. See
     /// ADR 0028.
     Call(CallSecret),
+    /// The sender has started a call in this group, and whoever wants can enter its room.
+    /// See ADR 0031.
+    GroupCall(RoomId),
     /// How a call went. Never sent: each device writes its own.
     CallRecord(CallOutcome),
+    /// The same for a call in a group.
+    GroupCallRecord(PastGroupCall),
     /// Something that happened in a group. Never sent: each device writes its own.
     Note(Note),
 }
@@ -85,6 +93,35 @@ pub enum CallOutcome {
     Answered(u32),
 }
 
+/// What a device knows of a call in a group.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PastGroupCall {
+    pub room: RoomId,
+    /// Nobody is there any more. Until then one can still enter.
+    pub over: bool,
+    /// For how many seconds this device took part, all together. Zero if never.
+    pub talked: u32,
+}
+
+impl PastGroupCall {
+    fn encode(self) -> Vec<u8> {
+        let talked = self.talked.to_be_bytes();
+        [&self.room.to_bytes()[..], &[u8::from(self.over)], &talked].concat()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let (room, rest) = bytes.split_first_chunk().ok_or(Error::Malformed)?;
+        let &[over @ (0 | 1), a, b, c, d] = rest else {
+            return Err(Error::Malformed);
+        };
+        Ok(Self {
+            room: RoomId::from_bytes(*room),
+            over: over == 1,
+            talked: u32::from_be_bytes([a, b, c, d]),
+        })
+    }
+}
+
 impl Content {
     pub fn encode(&self) -> Vec<u8> {
         let (kind, data) = match self {
@@ -98,8 +135,10 @@ impl Content {
                 (COMPANY, prefixed(domain.to_string().as_bytes(), proof))
             }
             Self::Media(media) => (MEDIA, media.encode()),
-            Self::Call(secret) => (CALL, [&[VOICE], secret.encode().as_slice()].concat()),
+            Self::Call(secret) => (CALL, [&[PAIR], secret.encode().as_slice()].concat()),
+            Self::GroupCall(room) => (CALL, [&[GROUP][..], &room.to_bytes()].concat()),
             Self::CallRecord(outcome) => (CALL_RECORD, outcome.encode()),
+            Self::GroupCallRecord(call) => (GROUP_CALL_RECORD, call.encode()),
             Self::Note(note) => (NOTE, note.encode()),
         };
         [&[kind], data.as_slice()].concat()
@@ -128,11 +167,16 @@ impl Content {
             }
             MEDIA => Media::decode(data).map(Self::Media),
             CALL => match data.split_first() {
-                Some((&VOICE, secret)) => CallSecret::decode(secret).map(Self::Call),
+                Some((&PAIR, secret)) => CallSecret::decode(secret).map(Self::Call),
+                Some((&GROUP, room)) => {
+                    let room = room.try_into().map_err(|_| Error::Malformed)?;
+                    Ok(Self::GroupCall(RoomId::from_bytes(room)))
+                }
                 Some(_) => Err(Error::Unsupported),
                 None => Err(Error::Malformed),
             },
             CALL_RECORD => CallOutcome::decode(data).map(Self::CallRecord),
+            GROUP_CALL_RECORD => PastGroupCall::decode(data).map(Self::GroupCallRecord),
             NOTE => Ok(Self::Note(Note::decode(data)?)),
             _ => Err(Error::Unsupported),
         }
@@ -275,6 +319,15 @@ mod tests {
         let (media, _) = Media::new(crate::media::photo(), 5, false).unwrap();
         check(Content::Media(media));
         check(Content::Call(CallSecret::new().unwrap()));
+        let room = RoomId::new().unwrap();
+        check(Content::GroupCall(room));
+        for (over, talked) in [(false, 0), (true, 70_000)] {
+            check(Content::GroupCallRecord(PastGroupCall {
+                room,
+                over,
+                talked,
+            }));
+        }
         for outcome in [
             CallOutcome::Unanswered,
             CallOutcome::Declined,
@@ -327,8 +380,12 @@ mod tests {
         assert_eq!(error(&[COMPANY, 1, b'a']), Some(Error::InvalidDomain));
         assert_eq!(error(&[MEDIA, 0]), Some(Error::Malformed));
         assert_eq!(error(&[CALL]), Some(Error::Malformed));
-        assert_eq!(error(&[CALL, VOICE, 1]), Some(Error::Malformed));
-        assert_eq!(error(&[CALL, 1, 1]), Some(Error::Unsupported));
+        assert_eq!(error(&[CALL, PAIR, 1]), Some(Error::Malformed));
+        assert_eq!(error(&[CALL, GROUP, 1]), Some(Error::Malformed));
+        assert_eq!(error(&[CALL, 2, 1]), Some(Error::Unsupported));
+        assert_eq!(error(&[GROUP_CALL_RECORD, 1]), Some(Error::Malformed));
+        let odd = [&[GROUP_CALL_RECORD][..], &[0; 16], &[2, 0, 0, 0, 0]].concat();
+        assert_eq!(error(&odd), Some(Error::Malformed));
         assert_eq!(error(&[CALL_RECORD, 3, 1]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE, 99]), Some(Error::Unsupported));

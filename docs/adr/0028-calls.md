@@ -44,8 +44,9 @@ muted microphone sends silence, of the same size.
 **The two calls of people who call each other at once become one.** Both choose the room
 with the lower number.
 
-**Who can call:** two people with an open chat. Not groups yet, and not companies, whose
-writing is limited too ([ADR 0023](0023-badges.md)).
+**Who can call:** two people with an open chat. Groups have calls of their own
+([ADR 0031](0031-group-calls.md)). Companies have none, as their writing is limited too
+([ADR 0023](0023-badges.md)).
 
 **The devices belong to the system, the sound to Rust.** Kotlin and C++ open the microphone
 and the speaker, and exchange samples with [`tacita-voice`](../../voice/src/lib.rs) without

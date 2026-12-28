@@ -31,8 +31,9 @@ does not link MLS.
 encrypted on the device; the key travels inside the MLS message. Parts are erased once
 collected, or expire ([ADR 0024](adr/0024-files.md)).
 
-**Rooms.** Part of the relay too, in memory only. Two connections meet in each, and it
-passes the packets of a call between them ([ADR 0028](adr/0028-calls.md)).
+**Rooms.** Part of the relay too, in memory only. Two connections meet in each, or those of
+a group, and it passes the packets of a call between them ([ADR 0028](adr/0028-calls.md),
+[ADR 0031](adr/0031-group-calls.md)).
 
 **Directory.** A separate service with a separate database, used only by people
 who choose a username or phone number.
@@ -128,7 +129,11 @@ Delivery is at least once, so the core must discard duplicates.
    that arrive, and `net/` decides how many can go without delaying the voice.
 5. The last packet says that it is over, and the chat remembers how it went.
 
-See [ADR 0028](adr/0028-calls.md) and [ADR 0029](adr/0029-video-calls.md).
+In a group there is no caller: whoever wants enters the room, with a key that comes from the
+group itself.
+
+See [ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md) and
+[ADR 0031](adr/0031-group-calls.md).
 
 ## Transports
 

@@ -288,7 +288,7 @@ fn show_received(content: &Content) {
                 println!("> {}", printable(&media.about.caption));
             }
         }
-        Content::CallRecord(_) => show_call(),
+        Content::CallRecord(_) | Content::GroupCallRecord(_) => show_call(),
         _ => {}
     }
 }

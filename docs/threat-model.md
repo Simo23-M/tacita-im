@@ -80,7 +80,7 @@ These limits must be stated plainly to users.
 | Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
-| Your relay, during a call | Which two IP addresses are in the same room, when, for how long, and how much their pictures move. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md)) |
+| Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
 | A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |

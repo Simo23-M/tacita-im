@@ -10,7 +10,7 @@ There are no dates. A phase ends when its exit criterion is met.
 | **3. Core features** | Groups, photos, files, voice notes | Stable closed beta |
 | **4. Finding people** | Usernames, optional phone number, anti-spam | Bulk lookups are blocked |
 | **5. Launch** | Web, external audit, reproducible builds, GDPR work | Serious audit findings are fixed |
-| **6. Later** | Bluetooth mesh, third-party relays, advertising section, group calls | Each has its own design |
+| **6. Later** | Bluetooth mesh, third-party relays, advertising section | Each has its own design |
 
 ## Current status
 
@@ -26,7 +26,7 @@ There are no dates. A phase ends when its exit criterion is met.
 - **Phase 4, in advance:** [writing before the other person joins](adr/0026-first-messages.md)
   and [public ids](adr/0027-public-ids.md), without a directory.
 - **Phase 6, in advance:** [voice](adr/0028-calls.md) and [video calls](adr/0029-video-calls.md)
-  between two people.
+  between two people, and [voice calls in groups](adr/0031-group-calls.md).
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 
@@ -39,8 +39,8 @@ there it can only be relied on with the app open.
 contact running a relay cannot learn anyone's IP address
 ([ADR 0007](adr/0007-ip-addresses.md)).
 
-**Group calls.** Always through the relay, like
-[those between two people](adr/0028-calls.md), because direct calls reveal IP addresses.
+**Video in group calls.** Always through the relay, like
+[the voice](adr/0031-group-calls.md), because direct calls reveal IP addresses.
 
 **Advertising.** A separate section, off by default. People choose their own
 categories, which stay on the device. The app downloads the whole catalogue and

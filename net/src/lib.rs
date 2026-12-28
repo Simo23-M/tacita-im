@@ -6,7 +6,9 @@ pub mod dns;
 #[path = "../tests/common/dns.rs"]
 #[allow(dead_code, reason = "shared with other tests")]
 mod fake_dns;
+pub mod group_call;
 mod line;
+mod link;
 pub mod messenger;
 pub mod relay;
 mod tls;

@@ -331,6 +331,24 @@ void main() {
     });
     await bob.renameGroup(group: group, name: 'Mare');
     await waitFor(find.widgetWithText(AppBar, 'Mare'));
+
+    // Bob calls the group. Alice refuses, and could still enter while he is there.
+    await bob.startCall(chat: group, video: false);
+    await waitForIcon(Icons.call);
+    await tester.tap(find.byIcon(Icons.call_end));
+    await untilBob(() async {
+      final call = await bob.currentCall();
+      return call?.phase == CallPhase.talking && call!.people!.isEmpty
+          ? true
+          : null;
+    });
+    final openCall = await bob.messages(chat: group, limit: 1);
+    expect(openCall.single.groupCall?.over, false);
+    await bob.hangUp();
+    await untilBob(() async {
+      final last = await bob.messages(chat: group, limit: 1);
+      return last.single.groupCall!.over ? true : null;
+    });
     await bob.deleteChat(chat: group);
     await untilBob(() async => inGroup.evaluate().isEmpty ? true : null);
     await tester.dragUntilVisible(

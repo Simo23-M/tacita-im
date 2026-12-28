@@ -54,13 +54,13 @@ class ChatScreen extends StatelessWidget {
             ),
           if (chat
               case ChatSummary(
-                group: false,
+                :final group,
                 company: null,
                 state: ChatState.ready,
               )
               when model.system != null)
             for (final (video, name, icon) in [
-              (true, strings.callVideo, Icons.videocam_outlined),
+              if (!group) (true, strings.callVideo, Icons.videocam_outlined),
               (false, strings.call, Icons.call_outlined),
             ])
               IconButton(
@@ -551,6 +551,8 @@ class _ConversationState extends State<_Conversation> {
                       _Event(describeEvent(event, message.author, strings))
                     else if (message.call case final call?)
                       _PastCall(message, call)
+                    else if (message.groupCall case final call?)
+                      _GroupCall(widget.id, message, call)
                     else if (message.invite case final invite?)
                       _GroupInvite(message, invite)
                     else
@@ -816,6 +818,7 @@ bool _sameAuthor(List<ChatMessage> messages, int index) {
   final before = messages[index + 1];
   return before.event == null &&
       before.call == null &&
+      before.groupCall == null &&
       before.outgoing == messages[index].outgoing &&
       before.author == messages[index].author;
 }
@@ -963,14 +966,115 @@ class _PastCall extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return _CallLine(
+      message,
+      describeCall(call, Strings.of(context), outgoing: message.outgoing),
+    );
+  }
+}
+
+/// A call of this group. While it goes on one can enter.
+class _GroupCall extends StatefulWidget {
+  const _GroupCall(this.chat, this.message, this.call);
+
+  final String chat;
+  final ChatMessage message;
+  final PastGroupCall call;
+
+  @override
+  State<_GroupCall> createState() => _GroupCallState();
+}
+
+class _GroupCallState extends State<_GroupCall> {
+  /// Only the relay knows whether someone is still there.
+  static const _checkEvery = Duration(seconds: 20);
+
+  Timer? _checking;
+
+  @override
+  void initState() {
+    super.initState();
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(_GroupCall old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  void _follow() {
+    if (widget.call.over) {
+      _checking?.cancel();
+      _checking = null;
+    } else if (_checking == null) {
+      _check();
+      _checking = Timer.periodic(_checkEvery, (_) => _check());
+    }
+  }
+
+  void _check() => unawaited(
+    ModelScope.read(context).tacita
+        .checkGroupCalls(chat: widget.chat)
+        .catchError(
+          // Without storage the banner says so.
+          (_) {},
+          test: (error) => error is Problem,
+        ),
+  );
+
+  @override
+  void dispose() {
+    _checking?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = ModelScope.of(context);
+    final strings = Strings.of(context);
+    final message = widget.message;
+    final line = _CallLine(
+      message,
+      describeGroupCall(widget.call, strings, outgoing: message.outgoing),
+      open: !widget.call.over,
+    );
+    if (widget.call.over || model.system == null) return line;
+    final chat = model.chat(widget.chat);
+    final canEnter = chat?.state == ChatState.ready && !model.calls.active;
+    return Column(
+      children: [
+        line,
+        FilledButton.icon(
+          onPressed: canEnter
+              ? () => unawaited(
+                  attempt(context, () => model.calls.start(widget.chat)),
+                )
+              : null,
+          icon: const Icon(Icons.call_outlined),
+          label: Text(strings.callJoin),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+class _CallLine extends StatelessWidget {
+  const _CallLine(this.message, this.text, {this.open = false});
+
+  final ChatMessage message;
+  final String text;
+
+  /// It is still going on.
+  final bool open;
+
+  @override
+  Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context).toString();
     final time = DateFormat.Hm(locale).format(_time(message));
-    final text = describeCall(
-      call,
-      Strings.of(context),
-      outgoing: message.outgoing,
-    );
-    final color = message.isMissedCall
+    final missed = message.isMissedCall && !open;
+    final color = missed
         ? Theme.of(context).colorScheme.error
         : Palette.of(context).muted;
     return Padding(
@@ -980,7 +1084,8 @@ class _PastCall extends StatelessWidget {
         children: [
           Icon(
             switch (message) {
-              ChatMessage(isMissedCall: true) => Icons.call_missed,
+              _ when open => Icons.call,
+              _ when missed => Icons.call_missed,
               ChatMessage(outgoing: true) => Icons.call_made,
               _ => Icons.call_received,
             },

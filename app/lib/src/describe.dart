@@ -14,6 +14,9 @@ String describePreview(ChatMessage message, Strings strings) {
   if (message.call case final call?) {
     return describeCall(call, strings, outgoing: message.outgoing);
   }
+  if (message.groupCall case final call?) {
+    return describeGroupCall(call, strings, outgoing: message.outgoing);
+  }
   final text = switch (message) {
     ChatMessage(:final file?, text: '') => describeFile(file.kind, strings),
     _ => message.text,
@@ -35,6 +38,17 @@ String describeCall(PastCall call, Strings strings, {required bool outgoing}) =>
       CallOutcome.declined => strings.pastCallDeclined,
       CallOutcome.busy => strings.pastCallBusy,
     };
+
+String describeGroupCall(
+  PastGroupCall call,
+  Strings strings, {
+  required bool outgoing,
+}) => switch (call) {
+  PastGroupCall(over: false) => strings.groupCallOpen,
+  PastGroupCall(talked: 0) when !outgoing => strings.pastCallMissed,
+  PastGroupCall(talked: 0) => strings.pastCallNoAnswer,
+  _ => strings.pastGroupCall(describeDuration(Duration(seconds: call.talked))),
+};
 
 String describeInvite(
   GroupInvite invite,

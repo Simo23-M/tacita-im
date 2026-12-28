@@ -8,7 +8,7 @@
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 use tacita_net::call::{Call, Phase};
-use tacita_net::messenger::{CallStatus, Messenger};
+use tacita_net::messenger::{AnyCall, CallStatus, Messenger};
 use tacita_voice::{Sound, Tone};
 
 /// The call that the devices serve now.
@@ -20,7 +20,7 @@ struct CallSound {
 }
 
 impl CallSound {
-    fn call(&self) -> Option<Call> {
+    fn call(&self) -> Option<AnyCall> {
         self.messenger.upgrade()?.active_call()
     }
 }
@@ -30,9 +30,9 @@ fn current() -> Option<Arc<CallSound>> {
     current.clone()
 }
 
-/// The call that the devices serve now.
+/// The call that the devices serve now, if it can have pictures.
 pub fn call() -> Option<Call> {
-    current()?.call()
+    current()?.call()?.pair()
 }
 
 fn replace(sound: Option<Arc<CallSound>>) {
@@ -67,13 +67,22 @@ pub fn follow(status: &CallStatus, messenger: &Weak<Messenger>) {
             Phase::Ringing => Some(Tone::Ringing),
             _ => None,
         });
+        if let Some(people) = &status.people {
+            let present: Vec<_> = people.iter().map(|it| it.tag.to_number()).collect();
+            current.sound.keep(&present);
+        }
     }
 }
 
-pub fn arrived(number: u64, packet: Vec<u8>) {
+pub fn arrived(from: u64, number: u64, packet: Vec<u8>) {
     if let Some(current) = current() {
-        current.sound.arrived(number, packet);
+        current.sound.arrived(from, number, packet);
     }
+}
+
+/// Who is speaking now.
+pub fn speaking() -> Vec<u64> {
+    current().map_or_else(Vec::new, |current| current.sound.speaking())
 }
 
 pub fn mute(muted: bool) {

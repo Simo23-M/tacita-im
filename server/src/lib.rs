@@ -34,7 +34,7 @@ use tokio::sync::Notify;
 
 use files::Files;
 use limits::Clients;
-use rooms::Rooms;
+use rooms::{Kind, Rooms, Seat};
 use store::{Error, Id, Store, today};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
@@ -170,6 +170,10 @@ pub fn app(store: Store, files: Files, clients: Clients) -> Router {
         .route("/q/{queue}/{envelope}", delete(confirm))
         .route("/s/{slot}", get(read_slot).put(claim))
         .route("/c/{room}/{side}", get(join_call))
+        .route(
+            "/g/{room}/{seat}",
+            get(join_group_call).put(start_group_call),
+        )
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
         .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
         .layer(middleware::from_fn_with_state(clients.clone(), limit))
@@ -355,20 +359,58 @@ async fn erase_part(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Turns the connection into one side of a call: see [`rooms`]. Side 0 creates the room,
-/// and side 1 enters only if someone is there.
+/// Enters a call between two. Side 0 creates the room, and side 1 enters only if someone
+/// is there.
 async fn join_call(
     State(relay): State<Relay>,
     ConnectInfo(Peer(client)): ConnectInfo<Peer>,
     Path((room, side)): Path<(String, String)>,
-    mut request: Request,
+    request: Request,
 ) -> Result<Response, StatusCode> {
-    let room = parse_id(&room)?;
     let side = match side.as_str() {
         "0" => 0,
         "1" => 1,
         _ => return Err(StatusCode::BAD_REQUEST),
     };
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Pair, room, [side; 16], side == 0);
+    enter(&relay, client, &room, request, Kind::Pair, sit)
+}
+
+/// Enters a call of a group, if someone is there. Each chooses a seat at random, and keeps
+/// it if the connection is lost.
+async fn join_group_call(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, seat)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let seat = parse_id(&seat)?;
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, false);
+    enter(&relay, client, &room, request, Kind::Group, sit)
+}
+
+/// The same, and creates the room if it does not exist.
+async fn start_group_call(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, seat)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let seat = parse_id(&seat)?;
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, true);
+    enter(&relay, client, &room, request, Kind::Group, sit)
+}
+
+/// Turns the connection into a seat of a room: see [`rooms`].
+fn enter(
+    relay: &Relay,
+    client: SocketAddr,
+    room: &str,
+    mut request: Request,
+    kind: Kind,
+    sit: impl FnOnce(&Rooms, Id) -> Result<Seat, StatusCode>,
+) -> Result<Response, StatusCode> {
+    let room = parse_id(room)?;
     let wanted = request.headers().get(header::UPGRADE);
     if wanted.is_none_or(|protocol| protocol != rooms::PROTOCOL) {
         return Err(StatusCode::UPGRADE_REQUIRED);
@@ -379,7 +421,7 @@ async fn join_call(
         .ok_or(StatusCode::UPGRADE_REQUIRED)?;
     let open = relay.clients.join_call(client.ip());
     let open = open.ok_or(StatusCode::TOO_MANY_REQUESTS)?;
-    let seat = relay.rooms.join(room, side)?;
+    let seat = sit(&relay.rooms, room)?;
     tokio::spawn(async move {
         let _open = open;
         if let Ok(connection) = connection.await {
@@ -391,7 +433,7 @@ async fn join_call(
         (header::UPGRADE, HeaderValue::from_static(rooms::PROTOCOL)),
         (
             HeaderName::from_static(rooms::RATE),
-            relay.rooms.rate.into(),
+            relay.rooms.rate(kind).into(),
         ),
     ];
     Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())

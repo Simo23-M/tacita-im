@@ -30,7 +30,7 @@ use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
 use crate::{Error, Result};
 
-use calls::IncomingCall;
+use calls::{IncomingCall, OpenCall};
 use company::Company;
 use files::FileState;
 use groups::Membership;
@@ -59,6 +59,9 @@ pub enum Event {
     /// The other side is calling, or was: only the room of the call can tell. It is in the
     /// history as unanswered until [`Client::call_ended`].
     Call(ConversationId, IncomingCall),
+    /// A member of this group has started a call. Whether it is still going on is for its
+    /// room to say.
+    GroupCall(ConversationId, OpenCall),
     /// Someone has written to the public id: see [`Client::strangers`].
     Request,
     /// The envelope was invalid, or from a newer version of Tacita.
@@ -622,7 +625,10 @@ fn process(
             groups::accepted(db, &device, &conversation, &group, key_package)?
         }
         Content::Call(secret) => calls::arrived(db, mailbox, &conversation, secret)?,
-        Content::Note(_) | Content::CallRecord(_) => Event::Refused(Error::Rejected),
+        Content::GroupCall(_)
+        | Content::Note(_)
+        | Content::CallRecord(_)
+        | Content::GroupCallRecord(_) => Event::Refused(Error::Rejected),
         Content::Text(_) | Content::Media(_) => {
             keep(db, &conversation, Author::Peer, &content)?;
             // A company may have been waiting for this.

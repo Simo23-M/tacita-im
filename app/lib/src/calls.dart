@@ -140,6 +140,9 @@ class Calls extends ChangeNotifier {
   /// Whether this device is ringing.
   bool get incoming => active && _wantsRing(info!);
 
+  /// Who is speaking in the call of a group, as in [CallPerson.id].
+  Set<String> get speaking => _tacita.speaking().toSet();
+
   Duration get talked =>
       Duration(seconds: info?.talked ?? 0) +
       (info?.phase == CallPhase.talking ? _read.elapsed : Duration.zero);
@@ -167,7 +170,7 @@ class Calls extends ChangeNotifier {
     unawaited(_do(() async => _device?.watch(_watched)));
   }
 
-  /// Calls the person of a chat. Fails if it cannot start at all, also because there is
+  /// Calls the person of a chat, or enters the call of a group. Fails if it cannot start at all, also because there is
   /// already a call. Without a camera a video call becomes the usual one.
   Future<void> start(String chat, {bool video = false}) async {
     if (!(await _device?.allow() ?? false)) throw MediaProblem.noMicrophone;
@@ -368,7 +371,9 @@ extension CallPhases on CallPhase {
 
 extension PastCalls on ChatMessage {
   /// Whether it is a call that this device's owner did not answer.
-  bool get isMissedCall => !outgoing && call?.outcome == CallOutcome.unanswered;
+  bool get isMissedCall =>
+      !outgoing &&
+      (call?.outcome == CallOutcome.unanswered || groupCall?.talked == 0);
 }
 
 /// For what is shown outside of the app.

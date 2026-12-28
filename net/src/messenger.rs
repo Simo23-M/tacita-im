@@ -5,10 +5,11 @@
 //! threads of its own while it lasts: see [`crate::call`].
 
 mod calls;
+mod group_calls;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,8 +28,11 @@ use tacita_core::media::About;
 
 use crate::call::{self, Call, Ending, Phase, State};
 use crate::dns;
+use crate::group_call::Attendee;
+use crate::link::lock;
 use crate::relay::{self, Connection};
 use crate::video::Picture;
+pub use calls::AnyCall;
 
 /// How long a request for new envelopes stays open. Short enough to soon notice a
 /// connection that died in silence.
@@ -74,9 +78,12 @@ pub enum Update {
     Call(CallStatus),
     /// Someone has called while this device's owner did not or could not answer.
     MissedCall(ConversationId),
-    /// Sound from the other side of the call, with a number that grows. Some may be
-    /// missing. It comes many times a second, so do not take long.
-    Voice(u64, Vec<u8>),
+    /// Sound of the call: who it is from, a number that grows, and the sound. Some may be
+    /// missing. It comes many times a second, so do not take long. In a call between two it
+    /// is always from zero, and in a group see [`Tag::to_number`].
+    ///
+    /// [`Tag::to_number`]: tacita_core::group_call::Tag::to_number
+    Voice(u64, u64, Vec<u8>),
     /// What the camera of the other side sees. The same.
     Picture(Picture),
 }
@@ -88,6 +95,8 @@ pub struct CallStatus {
     /// Started by this device.
     pub outgoing: bool,
     pub state: State,
+    /// Who else is in the call, if it is of a group.
+    pub people: Option<Vec<Attendee>>,
     /// Why the relay cannot be used, with [`Ending::Failed`].
     pub problem: Option<relay::Error>,
 }
@@ -336,6 +345,29 @@ impl Messenger {
         self.0.call(conversation, films)
     }
 
+    /// Enters the call of a group, or starts one if there is none. The rest is as with
+    /// [`Messenger::call`], but it goes on also if this device leaves.
+    pub fn call_group(&self, group: &ConversationId) -> Result<()> {
+        self.0.call_group(group)
+    }
+
+    /// Finds out, in the background, whether the calls of a group that seem to be going on
+    /// are over. Call it when they are on the screen.
+    pub fn check_group_calls(&self, group: &ConversationId) {
+        let (shared, group) = (self.0.clone(), group.clone());
+        thread::spawn(move || shared.check_group_calls(&group));
+    }
+
+    /// Tells the others in a call of a group that this device is silent on purpose.
+    pub fn mute(&self, muted: bool) {
+        if let Some(active) = &mut lock(&self.0.call).active {
+            active.muted = muted;
+            if let AnyCall::Group(call) = &active.call {
+                call.mute(muted);
+            }
+        }
+    }
+
     /// Answers whoever is calling.
     pub fn answer(&self) {
         if let Some(call) = self.active_call() {
@@ -344,7 +376,7 @@ impl Messenger {
     }
 
     /// The call of this moment. While someone is calling it has not been answered yet.
-    pub fn active_call(&self) -> Option<Call> {
+    pub fn active_call(&self) -> Option<AnyCall> {
         let calls = lock(&self.0.call);
         calls.active.as_ref().map(|active| active.call.clone())
     }
@@ -359,6 +391,15 @@ impl Messenger {
     /// Deletes a chat, or an invite, from this device at once. The relay and the other
     /// side learn it as soon as the relay can be reached.
     pub fn delete_chat(&self, queue: QueueId) -> Result<()> {
+        let chats = self.with_client(Client::chats)?;
+        let chat = chats.into_iter().find(|chat| chat.queue == queue);
+        let calls = lock(&self.0.call);
+        if let (Some(chat), Some(call)) = (chat, &calls.active)
+            && chat.conversation.as_ref() == Some(&call.conversation)
+        {
+            call.call.hang_up();
+        }
+        drop(calls);
         self.with_client(|client| client.delete_chat(queue))?;
         self.0.alarm.ring();
         Ok(())
@@ -630,10 +671,17 @@ impl Shared {
                 let event = self.with_client(|client| client.slot_holds(&task, held.as_deref()))?;
                 self.now_online();
                 if let Some(event) = event {
-                    (self.on_update)(Update::Received(event));
+                    self.received(event);
                 }
             }
         }
+    }
+
+    fn received(&self, event: Event) {
+        if let Event::Group(group) = &event {
+            self.follow_group(group);
+        }
+        (self.on_update)(Update::Received(event));
     }
 
     /// Deletes from the relay the queues of deleted chats.
@@ -712,6 +760,13 @@ impl Shared {
         let _ = connection.confirm(queue, key, id);
         if let Some(Event::Call(conversation, incoming)) = event {
             self.clone().receive_call(conversation, incoming)?;
+        } else if let Some(Event::GroupCall(group, call)) = event {
+            // It may ask the relay, and the queue of the group must not wait.
+            let shared = self.clone();
+            thread::spawn(move || {
+                let received = shared.receive_group_call(&group, call);
+                shared.report_if_failed(received);
+            });
         } else if let Some(event) = event {
             if matches!(
                 event,
@@ -721,7 +776,7 @@ impl Shared {
                 // be fetched.
                 self.alarm.ring();
             }
-            (self.on_update)(Update::Received(event));
+            self.received(event);
         }
         Ok(true)
     }
@@ -813,10 +868,6 @@ impl Retry {
         self.0 = (now * 2).min(LAST_RETRY);
         now
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

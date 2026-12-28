@@ -1,4 +1,4 @@
-//! One side's connection to the room of a call on the relay. See ADR 0028.
+//! A connection to the room of a call on the relay. See ADR 0028.
 //!
 //! It starts as an HTTPS request like the others and then carries packets both ways, each
 //! preceded by its length. A packet that cannot leave at once is of no use later, so ureq,
@@ -32,8 +32,20 @@ pub struct Joined {
     pub rate: Option<u32>,
 }
 
-/// Enters the room as `side`. `None` if nobody is there: only the caller can be the first.
-pub fn join(relay: &RelayAddress, room: RoomId, side: Side) -> Result<Option<Joined>, Error> {
+/// Which place to take in a room.
+#[derive(Clone, Copy)]
+pub enum Place {
+    Pair(Side),
+    /// A random number, always the same for one participation in a call.
+    Group {
+        seat: [u8; 16],
+        /// Whether to be there also if nobody else is.
+        create: bool,
+    },
+}
+
+/// Enters the room. `None` if nobody is there, and this place cannot be the first.
+pub fn join(relay: &RelayAddress, room: RoomId, place: Place) -> Result<Option<Joined>, Error> {
     let (connection, socket) = connect(relay)?;
     let line = Arc::new(Line {
         connection: Mutex::new(connection),
@@ -44,21 +56,30 @@ pub fn join(relay: &RelayAddress, room: RoomId, side: Side) -> Result<Option<Joi
         waiting: Vec::new(),
     };
     let writer = Writer(line);
+    let id = |bytes| format!("{:032x}", u128::from_be_bytes(bytes));
+    let room = id(room.to_bytes());
+    let (method, path) = match place {
+        Place::Pair(Side::Caller) => ("GET", format!("/c/{room}/0")),
+        Place::Pair(Side::Callee) => ("GET", format!("/c/{room}/1")),
+        Place::Group { seat, create } => {
+            let method = if create { "PUT" } else { "GET" };
+            (method, format!("/g/{room}/{}", id(seat)))
+        }
+    };
     let request = format!(
-        "GET /c/{:032x}/{} HTTP/1.1\r\nHost: {}\r\nUser-Agent: tacita\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: tacita\r\n\
          Connection: Upgrade\r\nUpgrade: tacita-call\r\n\r\n",
-        u128::from_be_bytes(room.to_bytes()),
-        match side {
-            Side::Caller => 0,
-            Side::Callee => 1,
-        },
         relay.host(),
     );
     writer.send(request.as_bytes()).map_err(unreachable)?;
+    let first = matches!(
+        place,
+        Place::Pair(Side::Caller) | Place::Group { create: true, .. }
+    );
     let answer = reader.read_answer()?;
     match answer.status {
         101 => {}
-        404 if side == Side::Callee => return Ok(None),
+        404 if !first => return Ok(None),
         404 => return Err(Error::TooOld),
         429 => return Err(Error::TooMuch),
         status => return Err(Error::Refused(status)),

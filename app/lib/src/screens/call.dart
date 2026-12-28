@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -139,7 +140,7 @@ class _VoiceCall extends StatelessWidget {
                         const _Back(),
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 32),
-                          child: _About(),
+                          child: Column(children: [_About(), _People()]),
                         ),
                         ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 112),
@@ -428,9 +429,11 @@ class _About extends StatelessWidget {
       CallPhase.reaching => strings.callReaching,
       CallPhase.ringing when info.outgoing => strings.callRinging,
       CallPhase.ringing when info.films => strings.callIncomingVideo,
+      CallPhase.ringing when info.people != null => strings.callIncomingGroup,
       CallPhase.ringing => strings.callIncoming,
       CallPhase.talking when info.weak => strings.callWeak,
       CallPhase.talking when calls.muted => strings.callMuted,
+      CallPhase.talking when info.people?.isEmpty ?? false => strings.callAlone,
       CallPhase.talking => '',
       CallPhase.hungUp => strings.callEnded,
       CallPhase.unanswered => strings.callNoAnswer,
@@ -439,6 +442,90 @@ class _About extends StatelessWidget {
       CallPhase.lost => strings.callLost,
       CallPhase.failed => strings.callFailed,
     };
+  }
+}
+
+/// Who else is in the call of a group, and who is speaking.
+class _People extends StatefulWidget {
+  const _People();
+
+  @override
+  State<_People> createState() => _PeopleState();
+}
+
+class _PeopleState extends State<_People> {
+  late final Timer _timer;
+  Set<String> _speaking = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      final calls = ModelScope.read(context).calls;
+      if (calls.info?.people == null) return;
+      final speaking = calls.speaking;
+      if (!setEquals(speaking, _speaking)) setState(() => _speaking = speaking);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = ModelScope.of(context).calls.info!;
+    final people = info.people ?? const [];
+    if (info.phase.over || people.isEmpty) return const SizedBox.shrink();
+    final strings = Strings.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final muted = Palette.of(context).muted;
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        children: [
+          for (final person in people)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      person.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 17),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // Always as wide, so that the names stay where they are.
+                  SizedBox.square(
+                    dimension: 20,
+                    child: person.muted
+                        ? Icon(
+                            Icons.mic_off_outlined,
+                            size: 20,
+                            color: muted,
+                            semanticLabel: strings.callMuted,
+                          )
+                        : _speaking.contains(person.id)
+                        ? Icon(
+                            Icons.graphic_eq,
+                            size: 20,
+                            color: colors.primary,
+                            semanticLabel: strings.callSpeaking,
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -529,6 +616,7 @@ class _Buttons extends StatelessWidget {
 
   List<Widget> _talking(Strings strings) {
     final video = calls.video;
+    final group = calls.info!.people != null;
     return [
       _Button(
         icon: calls.muted ? Icons.mic_off : Icons.mic_none,
@@ -537,17 +625,18 @@ class _Buttons extends StatelessWidget {
         toggled: calls.muted,
         onPressed: () => calls.setMuted(!calls.muted),
       ),
-      _Button(
-        icon: video.wanted
-            ? Icons.videocam_outlined
-            : Icons.videocam_off_outlined,
-        label: strings.callCamera,
-        kind: video.wanted ? _Kind.on : _Kind.off,
-        toggled: video.wanted,
-        onPressed: video.possible
-            ? () => unawaited(video.setWanted(!video.wanted))
-            : null,
-      ),
+      if (!group)
+        _Button(
+          icon: video.wanted
+              ? Icons.videocam_outlined
+              : Icons.videocam_off_outlined,
+          label: strings.callCamera,
+          kind: video.wanted ? _Kind.on : _Kind.off,
+          toggled: video.wanted,
+          onPressed: video.possible
+              ? () => unawaited(video.setWanted(!video.wanted))
+              : null,
+        ),
       // During a video the voice is loud anyway.
       if (!isDesktop && video.own != null)
         _Button(
@@ -566,7 +655,7 @@ class _Buttons extends StatelessWidget {
         ),
       _Button(
         icon: Icons.call_end,
-        label: strings.callHangUp,
+        label: group ? strings.callLeave : strings.callHangUp,
         kind: _Kind.end,
         onPressed: calls.hangUp,
       ),

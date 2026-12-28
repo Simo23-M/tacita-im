@@ -22,7 +22,9 @@ use super::{
     encode, welcome_error,
 };
 use crate::address::RelayAddress;
+use crate::call::RoomId;
 use crate::content::clean_name;
+use crate::group_call::{GroupKey, KEY_LEN};
 use crate::mailbox::{Destination, Mailbox};
 use crate::{Error, Result};
 
@@ -421,6 +423,20 @@ impl Device<'_> {
         );
         let secret = secret.map_err(|_| Error::Crypto("find slot"))?;
         Mailbox::from_secret(relay, secret.as_slice())
+    }
+
+    /// What protects a call of the group in this epoch.
+    pub fn call_key(&self, id: &ConversationId, room: RoomId) -> Result<GroupKey> {
+        let group = self.group(id)?;
+        let crypto = self.provider.crypto();
+        let key = group.export_secret(crypto, "tacita call", &room.to_bytes(), KEY_LEN);
+        let key = key.map_err(|_| Error::Crypto("find the key of a call"))?;
+        let members = read_roster(&group)?.members.into_iter();
+        Ok(GroupKey {
+            epoch: group.epoch().as_u64(),
+            key: key.as_slice().try_into().map_err(|_| Error::Damaged)?,
+            members: members.map(|member| member.identity).collect(),
+        })
     }
 
     /// Encrypts a message once for all the members.

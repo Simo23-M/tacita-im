@@ -157,9 +157,11 @@ class FakeTacita implements Tacita {
     int talked = 0,
     bool films = false,
     bool sees = false,
+    List<CallPerson>? people,
     Problem? problem,
   }) {
     call = CallInfo(
+      people: people,
       chat: chat,
       outgoing: outgoing,
       phase: phase,
@@ -177,6 +179,21 @@ class FakeTacita implements Tacita {
     _answer(null);
     callChanges.add(video ? 'video call $chat' : 'call $chat');
     setCall(chat, CallPhase.reaching);
+  }
+
+  /// Who is speaking.
+  List<String> voices = const [];
+
+  @override
+  List<String> speaking() => voices;
+
+  /// For which groups the core was asked whether their calls are over.
+  final checkedCalls = <String>[];
+
+  @override
+  Future<void> checkGroupCalls({required String chat}) async {
+    _answer(null);
+    checkedCalls.add(chat);
   }
 
   @override
@@ -781,6 +798,18 @@ ChatMessage pastCall(
 }) => ChatMessage(
   text: '',
   call: PastCall(outcome: outcome, talked: talked),
+  outgoing: outgoing,
+  waiting: false,
+  time: 1_700_000_000,
+);
+
+ChatMessage pastGroupCall({
+  bool over = true,
+  bool outgoing = false,
+  int talked = 0,
+}) => ChatMessage(
+  text: '',
+  groupCall: PastGroupCall(over: over, talked: talked),
   outgoing: outgoing,
   waiting: false,
   time: 1_700_000_000,

@@ -1,8 +1,8 @@
-//! Where the two sides of a call meet. See ADR 0028.
+//! Where those who take part in a call meet. See ADR 0028 and 0031.
 //!
-//! A room exists while at least one side is in it, and only in memory. The relay passes
-//! packets from one side to the other without knowing what they are, or when the call
-//! starts and ends. It never keeps a packet for later: if a side is slow, or missing, it
+//! A room exists while at least one of them is in it, and only in memory. The relay passes
+//! packets from each to all the others without knowing what they are, or when the call
+//! starts and ends. It never keeps a packet for later: whoever is slow, or missing,
 //! loses them.
 //!
 //! Each packet is preceded by its length in two bytes.
@@ -28,31 +28,57 @@ pub const PROTOCOL: &str = "tacita-call";
 const MAX_PACKET: usize = 1200;
 /// Tells whoever joins how many bytes it can send in a second.
 pub const RATE: &str = "tacita-rate";
-/// How many packets can wait for a slow side: a second of pictures.
-const WAITING: usize = 150;
-/// A side that is silent for longer has gone.
+/// Whoever is silent for longer has gone.
 const SILENCE: Duration = Duration::from_secs(30);
 /// How long a packet can take to leave.
 const SLOWNESS: Duration = Duration::from_secs(10);
 /// More would fill the network for messages too.
 const MAX_ROOMS: usize = 1000;
+/// Bytes each can send in a second to a group: twice what a voice needs.
+const GROUP_RATE: u32 = 16 * 1024;
+
+/// Who a room is for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Pair,
+    Group,
+}
+
+impl Kind {
+    /// How many can be in it. A group has no more members.
+    fn seats(self) -> usize {
+        match self {
+            Self::Pair => 2,
+            Self::Group => 32,
+        }
+    }
+
+    /// How many packets can wait for someone slow: about a second of pictures, or of the
+    /// voices of a group.
+    fn waiting(self) -> usize {
+        match self {
+            Self::Pair => 150,
+            Self::Group => 800,
+        }
+    }
+}
 
 /// Copies share the same rooms.
 #[derive(Clone)]
 pub struct Rooms {
     state: Arc<Mutex<State>>,
-    /// Bytes each side can send in a second.
-    pub rate: u32,
+    /// Bytes each side of a call between two can send in a second.
+    rate: u32,
 }
 
 #[derive(Default)]
 struct State {
-    rooms: HashMap<Id, [Option<Place>; 2]>,
+    rooms: HashMap<(Kind, Id), HashMap<Id, Place>>,
     /// Tells apart those who take the same place one after the other.
     joined: u64,
 }
 
-/// How to reach one side.
+/// How to reach someone.
 struct Place {
     number: u64,
     packets: Sender<Bytes>,
@@ -66,28 +92,37 @@ impl Rooms {
         }
     }
 
-    /// Takes the place of `side` in a room. Whoever had it is sent away: it is the same
-    /// device, whose old connection was lost.
-    pub fn join(&self, room: Id, side: usize) -> Result<Seat, StatusCode> {
+    /// How many bytes each can send in a second. In a group each is heard by many, so there
+    /// is only room for the voice.
+    pub fn rate(&self, kind: Kind) -> u32 {
+        match kind {
+            Kind::Pair => self.rate,
+            Kind::Group => self.rate.min(GROUP_RATE),
+        }
+    }
+
+    /// Takes a seat in a room, which must exist unless `create`. Whoever had that seat is
+    /// sent away: it is the same device, whose old connection was lost.
+    pub fn join(&self, kind: Kind, room: Id, seat: Id, create: bool) -> Result<Seat, StatusCode> {
         let mut state = lock(&self.state);
-        if !state.rooms.contains_key(&room) {
-            if side != 0 {
-                return Err(StatusCode::NOT_FOUND);
-            }
-            if state.rooms.len() >= MAX_ROOMS {
+        match state.rooms.get(&(kind, room)) {
+            None if !create => return Err(StatusCode::NOT_FOUND),
+            None if state.rooms.len() >= MAX_ROOMS => return Err(StatusCode::TOO_MANY_REQUESTS),
+            Some(places) if places.len() >= kind.seats() && !places.contains_key(&seat) => {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
             }
+            _ => {}
         }
         state.joined += 1;
         let number = state.joined;
-        let (packets, arriving) = mpsc::channel(WAITING);
-        let places = state.rooms.entry(room).or_default();
-        places[side] = Some(Place { number, packets });
+        let (packets, arriving) = mpsc::channel(kind.waiting());
+        let places = state.rooms.entry((kind, room)).or_default();
+        places.insert(seat, Place { number, packets });
         Ok(Seat {
             place: Taken {
                 rooms: self.clone(),
-                room,
-                side,
+                room: (kind, room),
+                seat,
                 number,
             },
             arriving,
@@ -95,21 +130,22 @@ impl Rooms {
     }
 }
 
-/// The place of one side, until dropped.
+/// A seat of someone, until dropped.
 struct Taken {
     rooms: Rooms,
-    room: Id,
-    side: usize,
+    room: (Kind, Id),
+    seat: Id,
     number: u64,
 }
 
 impl Taken {
-    /// Gives a packet to the other side, if it is there and not too slow.
-    fn pass_on(&self, packet: Bytes) {
+    /// Gives a packet to the others, except those who are too slow.
+    fn pass_on(&self, packet: &Bytes) {
         let state = lock(&self.rooms.state);
-        let places = state.rooms.get(&self.room);
-        if let Some(other) = places.and_then(|places| places[1 - self.side].as_ref()) {
-            let _ = other.packets.try_send(packet);
+        for (seat, place) in state.rooms.get(&self.room).into_iter().flatten() {
+            if *seat != self.seat {
+                let _ = place.packets.try_send(packet.clone());
+            }
         }
     }
 }
@@ -120,18 +156,20 @@ impl Drop for Taken {
         let Some(places) = state.rooms.get_mut(&self.room) else {
             return;
         };
-        let place = &mut places[self.side];
         // Unless someone else has it by now.
-        if place.as_ref().is_some_and(|it| it.number == self.number) {
-            *place = None;
+        if places
+            .get(&self.seat)
+            .is_some_and(|it| it.number == self.number)
+        {
+            places.remove(&self.seat);
         }
-        if places.iter().all(Option::is_none) {
+        if places.is_empty() {
             state.rooms.remove(&self.room);
         }
     }
 }
 
-/// One side of a call.
+/// One of those in a call.
 pub struct Seat {
     place: Taken,
     arriving: Receiver<Bytes>,
@@ -150,7 +188,7 @@ impl Seat {
 }
 
 async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<()> {
-    let mut allowance = Allowance::new(place.rooms.rate, Instant::now());
+    let mut allowance = Allowance::new(place.rooms.rate(place.room.0), Instant::now());
     loop {
         let read = async {
             let length = usize::from(reader.read_u16().await?);
@@ -163,12 +201,12 @@ async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<(
         };
         let packet = timeout(SILENCE, read).await??;
         if allowance.take(packet.len(), Instant::now()) {
-            place.pass_on(packet.into());
+            place.pass_on(&packet.into());
         }
     }
 }
 
-/// Ends when nobody can write to this side any more: its place has been taken.
+/// Ends when nobody can write here any more: the seat has been taken.
 async fn write(
     mut writer: impl AsyncWrite + Unpin,
     mut arriving: Receiver<Bytes>,
@@ -186,7 +224,7 @@ async fn write(
     Ok(())
 }
 
-/// How much one side can still send now. It comes back evenly, up to a second's worth.
+/// How much someone can still send now. It comes back evenly, up to a second's worth.
 struct Allowance {
     rate: f64,
     left: f64,
@@ -229,8 +267,12 @@ mod tests {
     }
 
     /// Joins, and returns the other end of the connection.
-    fn join(rooms: &Rooms, side: usize) -> Result<DuplexStream, StatusCode> {
-        let seat = rooms.join(ROOM, side)?;
+    fn join(rooms: &Rooms, side: u8) -> Result<DuplexStream, StatusCode> {
+        sit(rooms, Kind::Pair, side, side == 0)
+    }
+
+    fn sit(rooms: &Rooms, kind: Kind, seat: u8, new: bool) -> Result<DuplexStream, StatusCode> {
+        let seat = rooms.join(kind, ROOM, [seat; 16], new)?;
         let (ours, theirs) = duplex(64 * 1024);
         tokio::spawn(seat.pass_on(theirs));
         Ok(ours)
@@ -298,7 +340,7 @@ mod tests {
         let rooms = rooms();
         let mut caller = join(&rooms, 0).unwrap();
         let mut callee = join(&rooms, 1).unwrap();
-        for _ in 0..WAITING {
+        for _ in 0..Kind::Pair.waiting() {
             send(&mut caller, &[0; MAX_PACKET]).await;
         }
         let mut arrived = 0;
@@ -335,20 +377,52 @@ mod tests {
             sleep(Duration::from_millis(20)).await;
         }
         // It was sent away for being slow.
-        let places = |state: &State| state.rooms[&ROOM].each_ref().map(Option::is_some);
-        assert_eq!(places(&lock(&rooms.state)), [true, false]);
+        let state = lock(&rooms.state);
+        let places: Vec<_> = state.rooms[&(Kind::Pair, ROOM)].keys().collect();
+        assert_eq!(places, [&[0; 16]]);
     }
 
     #[test]
     fn there_is_a_limit_to_the_rooms() {
         let rooms = rooms();
         let id = |n: usize| (n as u128).to_be_bytes();
-        let mut seats: Vec<_> = (0..MAX_ROOMS).map(|n| rooms.join(id(n), 0)).collect();
-        let full = rooms.join(id(MAX_ROOMS), 0).err();
+        let join = |room, seat| rooms.join(Kind::Pair, id(room), id(seat), true);
+        let mut seats: Vec<_> = (0..MAX_ROOMS).map(|n| join(n, 0)).collect();
+        let full = join(MAX_ROOMS, 0).err();
         assert_eq!(full, Some(StatusCode::TOO_MANY_REQUESTS));
-        assert!(rooms.join(id(0), 1).is_ok(), "no new room is needed");
+        let second = join(0, 1);
+        assert!(second.is_ok(), "no new room is needed");
+        assert_eq!(join(0, 2).err(), Some(StatusCode::TOO_MANY_REQUESTS));
+        assert!(join(0, 1).is_ok(), "it comes back");
         seats.pop();
-        assert!(rooms.join(id(MAX_ROOMS), 0).is_ok());
+        assert!(join(MAX_ROOMS, 0).is_ok());
+    }
+
+    #[tokio::test]
+    async fn in_a_group_everyone_hears_all_the_others() {
+        let rooms = rooms();
+        let sit = |seat, new| sit(&rooms, Kind::Group, seat, new);
+        assert_eq!(sit(0, false).err(), Some(StatusCode::NOT_FOUND));
+        let mut first = sit(0, true).unwrap();
+        let mut others = [1, 2].map(|seat| sit(seat, false).unwrap());
+        send(&mut first, b"one").await;
+        for other in &mut others {
+            assert_eq!(receive(other).await.unwrap(), b"one");
+        }
+        send(&mut others[0], b"two").await;
+        assert_eq!(receive(&mut first).await.unwrap(), b"two");
+        assert_eq!(receive(&mut others[1]).await.unwrap(), b"two");
+        // Whoever started it can leave.
+        drop(first);
+        send(&mut others[1], b"three").await;
+        assert_eq!(receive(&mut others[0]).await.unwrap(), b"three");
+        let more: Vec<_> = (3..33).map(|seat| sit(seat, false)).collect();
+        assert!(more.iter().all(Result::is_ok));
+        assert_eq!(sit(40, true).err(), Some(StatusCode::TOO_MANY_REQUESTS));
+        drop((others, more));
+        gone(&rooms).await;
+        assert_eq!(rooms.rate(Kind::Group), GROUP_RATE);
+        assert_eq!(Rooms::new(100).rate(Kind::Group), 100);
     }
 
     #[test]

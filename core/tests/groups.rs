@@ -3,10 +3,11 @@
 use std::collections::{HashMap, VecDeque};
 
 use tacita_core::address::{QueueAddress, QueueId, RelayAddress};
+use tacita_core::call::RoomId;
 use tacita_core::client::files::{Direction, Outcome, Work};
 use tacita_core::client::groups::{Group, GroupChange, Person, SlotTask};
-use tacita_core::client::{Client, Event};
-use tacita_core::content::{Content, Note};
+use tacita_core::client::{Client, Event, Message};
+use tacita_core::content::{Content, Note, PastGroupCall};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::device::{ConversationId, Identity};
 use tacita_core::media::{About, Format, Kind};
@@ -182,6 +183,12 @@ impl World {
             _ => None,
         };
         history.into_iter().filter_map(note).collect()
+    }
+
+    fn unread(&mut self, person: usize, group: &ConversationId) -> u32 {
+        let mut chats = self.clients[person].chats().unwrap().into_iter();
+        let chat = chats.find(|chat| chat.conversation.as_ref() == Some(group));
+        chat.unwrap().unread
     }
 
     fn closed(&mut self, person: usize, group: &ConversationId) -> bool {
@@ -810,4 +817,96 @@ fn everyone_ends_up_with_the_same_group_whatever_the_order() {
             threads.spawn(move || run(seed));
         }
     });
+}
+
+#[test]
+fn members_enter_a_call_with_a_key_that_changes_with_the_group() {
+    let (mut world, group) = group_of(4);
+    let (room, outsider) = (RoomId::new().unwrap(), 3);
+    let enter = |world: &mut World, person: usize| {
+        let entered = world.clients[person].enter_group_call(&group, room);
+        entered.map(|(at, cipher)| {
+            assert_eq!(at, relay());
+            cipher
+        })
+    };
+    let ours = world.clients[0].start_group_call(&group, room).unwrap();
+    world.run();
+    let mut ciphers: Vec<_> = (0..4).map(|n| enter(&mut world, n).unwrap()).collect();
+    for person in 1..4 {
+        let calls = world.clients[person].open_group_calls(&group).unwrap();
+        assert!(calls.len() == 1 && calls[0].room == room);
+        assert_eq!(world.unread(person, &group), 1);
+    }
+    let hello = ciphers[0].seal(b"ciao", true).unwrap();
+    let anna = world.me(0);
+    for cipher in &mut ciphers[1..] {
+        let opened = cipher.open(&hello).unwrap();
+        assert!(opened.who == anna && opened.payload == b"ciao");
+    }
+
+    let dario = world.me(outsider);
+    world.change(0, &group, GroupChange::Remove(dario)).unwrap();
+    world.run();
+    for (client, cipher) in world.clients.iter_mut().zip(&mut ciphers).take(3) {
+        let key = client.group_call_key(&group, room).unwrap();
+        cipher.renew(key);
+    }
+    let secret = ciphers[0].seal(b"segreto", true).unwrap();
+    assert!(ciphers[1].open(&secret).is_ok());
+    assert_eq!(ciphers[outsider].open(&secret), Err(Error::Rejected));
+    let client = &mut world.clients[outsider];
+    assert_eq!(client.start_group_call(&group, room), Err(Error::Closed));
+    let key = client.group_call_key(&group, room);
+    assert_eq!(key.err(), Some(Error::Closed));
+    assert_eq!(enter(&mut world, outsider).err(), Some(Error::Closed));
+
+    // What remains of it.
+    world.clients[0].left_group_call(ours, 60).unwrap();
+    world.clients[0].left_group_call(ours, 5).unwrap();
+    let theirs = world.clients[1].open_group_calls(&group).unwrap()[0].record;
+    assert_eq!(world.clients[0].open_group_calls(&group).unwrap().len(), 1);
+    for (person, record, talked) in [(0, ours, 65), (1, theirs, 0)] {
+        world.clients[person].group_call_over(record).unwrap();
+        assert!(
+            world.clients[person]
+                .open_group_calls(&group)
+                .unwrap()
+                .is_empty()
+        );
+        let history = world.clients[person].history(&group, 100).unwrap();
+        let expected = PastGroupCall {
+            room,
+            over: true,
+            talked,
+        };
+        let found = |message: &Message| message.content == Content::GroupCallRecord(expected);
+        assert!(history.iter().any(found));
+        assert_eq!(
+            world.unread(person, &group),
+            usize::from(person == 1) as u32
+        );
+    }
+    let queue = world.queue(1, &group);
+    world.clients[1].delete_chat(queue).unwrap();
+    world.clients[1].group_call_over(theirs).unwrap();
+}
+
+#[test]
+fn a_call_is_either_for_two_or_for_a_group() {
+    let (mut world, group) = group_of(2);
+    let chat = world.chat(0, 1);
+    let room = RoomId::new().unwrap();
+    let anna = &mut world.clients[0];
+    assert_eq!(anna.start_group_call(&chat, room), Err(Error::NoCalls));
+    assert_eq!(
+        anna.enter_group_call(&chat, room).err(),
+        Some(Error::NoCalls)
+    );
+    assert_eq!(anna.call_relay(&group), Err(Error::NoCalls));
+    for _ in 0..6 {
+        anna.start_group_call(&group, RoomId::new().unwrap())
+            .unwrap();
+    }
+    assert_eq!(anna.open_group_calls(&group).unwrap().len(), 4);
 }

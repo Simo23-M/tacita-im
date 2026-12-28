@@ -14,6 +14,8 @@ mod echo;
 mod tone;
 mod waiting;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use opusic_c::{Application, Bitrate, Channels, Decoder, Encoder, SampleRate};
@@ -51,12 +53,25 @@ struct Microphone {
 }
 
 struct Speaker {
-    decoder: Decoder,
-    waiting: Waiting,
+    /// Everyone else in the call who has spoken.
+    voices: HashMap<u64, Voice>,
     tone: Option<Playing>,
     /// Decoded and not played yet: less than a packet.
     samples: Vec<f32>,
 }
+
+/// What comes from one person.
+struct Voice {
+    decoder: Decoder,
+    waiting: Waiting,
+    /// For how many packets more they count as speaking.
+    speaking: u32,
+}
+
+/// How loud someone speaks at least, on average, from 0 to 1.
+const AUDIBLE: f32 = 0.01;
+/// A pause this long, in packets, is still part of what someone is saying: 300 ms.
+const PAUSE: u32 = 15;
 
 impl Sound {
     /// `cancel_echo` if neither the system nor the devices do it.
@@ -69,7 +84,6 @@ impl Sound {
             .set_bitrate(Bitrate::Value(bits))
             .and_then(|()| encoder.set_vbr(false))
             .map_err(|error| Error(error.message()))?;
-        let decoder = Decoder::new(Channels::Mono, rate).map_err(|error| Error(error.message()))?;
         Ok(Self {
             microphone: Mutex::new(Microphone {
                 encoder,
@@ -77,8 +91,7 @@ impl Sound {
                 muted: false,
             }),
             speaker: Mutex::new(Speaker {
-                decoder,
-                waiting: Waiting::default(),
+                voices: HashMap::new(),
                 tone: None,
                 samples: Vec::with_capacity(FRAME),
             }),
@@ -107,9 +120,41 @@ impl Sound {
         lock(&self.microphone).muted = muted;
     }
 
-    /// Takes a packet of the other side. Numbers grow, and tell which are missing.
-    pub fn arrived(&self, number: u64, packet: Vec<u8>) {
-        lock(&self.speaker).waiting.arrived(number, packet);
+    /// Takes a packet of someone. The numbers of each grow, and tell which are missing.
+    pub fn arrived(&self, from: u64, number: u64, packet: Vec<u8>) {
+        let mut speaker = lock(&self.speaker);
+        let voice = match speaker.voices.entry(from) {
+            Entry::Occupied(voice) => voice.into_mut(),
+            Entry::Vacant(place) => {
+                // It fails only without memory, and the next packet tries again.
+                let Ok(decoder) = Decoder::new(Channels::Mono, SampleRate::Hz48000) else {
+                    return;
+                };
+                place.insert(Voice {
+                    decoder,
+                    waiting: Waiting::default(),
+                    speaking: 0,
+                })
+            }
+        };
+        voice.waiting.arrived(number, packet);
+    }
+
+    /// Forgets those who are no longer in the call.
+    pub fn keep(&self, present: &[u64]) {
+        lock(&self.speaker)
+            .voices
+            .retain(|from, _| present.contains(from));
+    }
+
+    /// Who is speaking now.
+    pub fn speaking(&self) -> Vec<u64> {
+        let speaker = lock(&self.speaker);
+        let voices = speaker.voices.iter();
+        voices
+            .filter(|(_, voice)| voice.speaking > 0)
+            .map(|(from, _)| *from)
+            .collect()
     }
 
     /// Plays a tone in place of the voice, or stops it.
@@ -151,27 +196,46 @@ impl Microphone {
 }
 
 impl Speaker {
-    /// The next packet, decoded.
+    /// The next packet of everyone, decoded and mixed.
     fn next(&mut self) -> Vec<f32> {
-        let mut samples = vec![0.0; FRAME];
+        let mut mixed = vec![0.0; FRAME];
         if let Some(tone) = &mut self.tone {
-            tone.fill(&mut samples);
-            return samples;
+            tone.fill(&mut mixed);
+            return mixed;
         }
+        for voice in self.voices.values_mut() {
+            if let Some(samples) = voice.next() {
+                for (sum, sample) in mixed.iter_mut().zip(samples) {
+                    *sum += sample;
+                }
+            }
+        }
+        mixed
+    }
+}
+
+impl Voice {
+    fn next(&mut self) -> Option<Vec<f32>> {
+        self.speaking = self.speaking.saturating_sub(1);
         let packet = match self.waiting.next() {
             Next::Packet(packet) => packet,
             // Decoding nothing continues the last sound, more and more quietly.
             Next::Missing => Vec::new(),
-            Next::Silence => return samples,
+            Next::Silence => return None,
         };
+        let mut samples = vec![0.0; FRAME];
         let decoded = self
             .decoder
             .decode_float_to_slice(&packet, &mut samples, false);
         if decoded != Ok(FRAME) {
             // Not a packet of this program. The rest of the call may still be good.
-            samples.fill(0.0);
+            return None;
         }
-        samples
+        let sum: f32 = samples.iter().map(|sample| sample * sample).sum();
+        if (sum / FRAME as f32).sqrt() >= AUDIBLE {
+            self.speaking = PAUSE;
+        }
+        Some(samples)
     }
 }
 
@@ -214,7 +278,7 @@ mod tests {
         // Devices do not use the size of our packets.
         for (number, piece) in voice.chunks(441).enumerate() {
             for (n, packet) in from.record(piece).into_iter().enumerate() {
-                to.arrived((number * 10 + n) as u64, packet);
+                to.arrived(0, (number * 10 + n) as u64, packet);
             }
             let mut samples = vec![0; piece.len()];
             to.play(&mut samples);
@@ -265,14 +329,14 @@ mod tests {
         let sound = Sound::new(false).unwrap();
         for number in 0..200_u64 {
             let bytes = (0..number).map(|n| (n * number * 37 % 251) as u8);
-            sound.arrived(number, bytes.collect());
+            sound.arrived(0, number, bytes.collect());
             let mut samples = [0; FRAME];
             sound.play(&mut samples);
         }
         // What follows is heard.
         let other = Sound::new(false).unwrap();
         for (n, packet) in other.record(&wave(440.0, RATE)).into_iter().enumerate() {
-            sound.arrived(1000 + n as u64, packet);
+            sound.arrived(0, 1000 + n as u64, packet);
             sound.play(&mut [0; FRAME]);
         }
         let mut samples = [0; FRAME];
@@ -310,14 +374,14 @@ mod tests {
             let mut back = Vec::new();
             for (number, piece) in voice.chunks(FRAME).enumerate() {
                 for packet in far.record(piece) {
-                    near.arrived(number as u64, packet);
+                    near.arrived(0, number as u64, packet);
                 }
                 let mut played = [0; FRAME];
                 near.play(&mut played);
                 air.extend(played.map(|sample| sample / 3));
                 let heard: Vec<i16> = air.drain(..FRAME).collect();
                 for packet in near.record(&heard) {
-                    far.arrived(number as u64, packet);
+                    far.arrived(0, number as u64, packet);
                 }
                 far.play(&mut played);
                 back.extend(played);
@@ -348,5 +412,48 @@ mod tests {
         let heard = talk(&alice, &bob, &vowel);
         let ratio = loudness(&heard[RATE..]) / loudness(&vowel[RATE..]);
         assert!((0.4..1.5).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn everyone_is_heard_together() {
+        let people = [440.0, 1000.0].map(|frequency| (Sound::new(false).unwrap(), frequency));
+        let listener = Sound::new(false).unwrap();
+        let mut heard = Vec::new();
+        for number in 0..50 {
+            for (from, (person, frequency)) in people.iter().enumerate() {
+                let voice = wave(*frequency, RATE);
+                let piece = &voice[number * FRAME..][..FRAME];
+                for packet in person.record(piece) {
+                    listener.arrived(from as u64, number as u64, packet);
+                }
+            }
+            let mut samples = vec![0; FRAME];
+            listener.play(&mut samples);
+            heard.extend(samples);
+        }
+        let end = &heard[RATE / 2..];
+        for (_, frequency) in &people {
+            let share = share(end, f64::from(*frequency));
+            assert!((0.4..0.6).contains(&share), "{share}");
+        }
+        let speaking = || {
+            let mut speaking = listener.speaking();
+            speaking.sort();
+            speaking
+        };
+        assert_eq!(speaking(), [0, 1]);
+        listener.keep(&[1]);
+        assert_eq!(speaking(), [1]);
+        // One who only makes silence.
+        let silent = Sound::new(false).unwrap();
+        for number in 0..5 {
+            for packet in silent.record(&[0; FRAME]) {
+                listener.arrived(2, number, packet);
+            }
+        }
+        listener.play(&mut [0; 5 * FRAME]);
+        assert_eq!(speaking(), [1]);
+        listener.play(&mut [0; 30 * FRAME]);
+        assert_eq!(speaking(), [0; 0]);
     }
 }

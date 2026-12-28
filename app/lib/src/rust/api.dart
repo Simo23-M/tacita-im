@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These functions are ignored because they are not marked as `pub`: `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Animation>>
@@ -53,6 +53,10 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// The most recent first.
   Future<List<ChatSummary>> chats();
+
+  /// Finds out whether the calls of a group that seem to be going on are over. If so,
+  /// [`AppUpdate::Chats`] follows.
+  Future<void> checkGroupCalls({required String chat});
 
   /// Missing until someone has joined.
   Future<SafetyCodes?> codes({required String chat});
@@ -157,7 +161,7 @@ abstract class Tacita implements RustOpaqueInterface {
     required int limit,
   });
 
-  /// The other person hears silence.
+  /// The others hear silence. In a group they also see why.
   Future<void> muteCall({required bool muted});
 
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
@@ -279,8 +283,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Notes whether this device's owner has compared the codes with the other person.
   Future<void> setVerified({required String chat, required bool verified});
 
-  /// Calls the other person. What follows arrives as [`AppUpdate::Call`]. With `video` they
-  /// are told that this camera is on.
+  /// Who is speaking in the call of a group. There is no update about it: ask while it is
+  /// on the screen.
+  List<String> speaking();
+
+  /// Calls the other person, or enters the call of a group, starting it if there is none.
+  /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
+  /// camera is on: groups have no pictures.
   Future<void> startCall({required String chat, required bool video});
 
   Future<Uint8List> sticker({required PlatformInt64 id});
@@ -328,6 +337,9 @@ class CallInfo {
   /// The other app can receive pictures. Known only while talking.
   final bool sees;
 
+  /// Who else is in the call, if it is of a group.
+  final List<CallPerson>? people;
+
   /// Why it could not start.
   final Problem? problem;
 
@@ -339,6 +351,7 @@ class CallInfo {
     required this.talked,
     required this.films,
     required this.sees,
+    this.people,
     this.problem,
   });
 
@@ -351,6 +364,7 @@ class CallInfo {
       talked.hashCode ^
       films.hashCode ^
       sees.hashCode ^
+      people.hashCode ^
       problem.hashCode;
 
   @override
@@ -365,10 +379,33 @@ class CallInfo {
           talked == other.talked &&
           films == other.films &&
           sees == other.sees &&
+          people == other.people &&
           problem == other.problem;
 }
 
 enum CallOutcome { unanswered, declined, busy, answered }
+
+/// Someone who takes part in the call of a group.
+class CallPerson {
+  /// As in [`Tacita::speaking`].
+  final String id;
+  final String name;
+  final bool muted;
+
+  const CallPerson({required this.id, required this.name, required this.muted});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ muted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CallPerson &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          muted == other.muted;
+}
 
 enum CallPhase {
   /// Looking for the other person's phone.
@@ -472,6 +509,9 @@ class ChatMessage {
 
   /// A call, instead of a message.
   final PastCall? call;
+
+  /// The same, in a group.
+  final PastGroupCall? groupCall;
   final bool outgoing;
 
   /// Not yet with the relay.
@@ -487,6 +527,7 @@ class ChatMessage {
     this.invite,
     this.file,
     this.call,
+    this.groupCall,
     required this.outgoing,
     required this.waiting,
     required this.time,
@@ -500,6 +541,7 @@ class ChatMessage {
       invite.hashCode ^
       file.hashCode ^
       call.hashCode ^
+      groupCall.hashCode ^
       outgoing.hashCode ^
       waiting.hashCode ^
       time.hashCode;
@@ -515,6 +557,7 @@ class ChatMessage {
           invite == other.invite &&
           file == other.file &&
           call == other.call &&
+          groupCall == other.groupCall &&
           outgoing == other.outgoing &&
           waiting == other.waiting &&
           time == other.time;
@@ -1032,6 +1075,28 @@ class PastCall {
       other is PastCall &&
           runtimeType == other.runtimeType &&
           outcome == other.outcome &&
+          talked == other.talked;
+}
+
+/// A call of a group in the history.
+class PastGroupCall {
+  /// Nobody is there any more. Until then one can still enter.
+  final bool over;
+
+  /// How long this device took part, in seconds. Zero if never.
+  final int talked;
+
+  const PastGroupCall({required this.over, required this.talked});
+
+  @override
+  int get hashCode => over.hashCode ^ talked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PastGroupCall &&
+          runtimeType == other.runtimeType &&
+          over == other.over &&
           talked == other.talked;
 }
 

@@ -64,7 +64,7 @@ fn check_voice(from: &User, to: &User, voice: &[u8]) {
             }
         });
         to.wait(|update| match update {
-            Update::Voice(_, sound) => (sound == voice).then_some(()),
+            Update::Voice(0, _, sound) => (sound == voice).then_some(()),
             _ => None,
         });
         heard.store(true, Ordering::Relaxed);
@@ -139,7 +139,7 @@ fn key_picture(length: usize) -> Vec<u8> {
 fn check_pictures(from: &User, to: &User, length: usize) -> usize {
     let done = AtomicBool::new(false);
     thread::scope(|scope| {
-        let (call, done) = (from.messenger.active_call().unwrap(), &done);
+        let (call, done) = (from.messenger.active_call().unwrap().pair().unwrap(), &done);
         let camera = scope.spawn(move || {
             let mut keys = 0;
             while !done.load(Ordering::Relaxed) {
@@ -181,7 +181,7 @@ fn two_people_see_each_other() {
     alice.messenger.call(&conversation, true).unwrap();
     // Bob knows before he answers.
     assert!(wait_phase(&bob, Phase::Ringing).state.films);
-    let call = |user: &User| user.messenger.active_call().unwrap();
+    let call = |user: &User| user.messenger.active_call().unwrap().pair().unwrap();
     assert_eq!(call(&alice).next_picture(), None, "nobody has answered");
     bob.messenger.answer();
     assert!(!wait_state(&alice, |state| state.sees).films);
@@ -226,8 +226,13 @@ fn pictures_are_as_good_as_the_relay_allows() {
     wait_phase(&bob, Phase::Ringing);
     bob.messenger.answer();
     wait_state(&bob, |state| state.sees);
-    bob.messenger.active_call().unwrap().look(true);
-    let camera = alice.messenger.active_call().unwrap();
+    bob.messenger
+        .active_call()
+        .unwrap()
+        .pair()
+        .unwrap()
+        .look(true);
+    let camera = alice.messenger.active_call().unwrap().pair().unwrap();
     let order = loop {
         if let Some(order) = camera.next_picture() {
             break order;
@@ -245,7 +250,7 @@ fn whoever_looks_again_starts_from_a_whole_picture() {
     alice.messenger.call(&conversation, true).unwrap();
     wait_phase(&bob, Phase::Ringing);
     bob.messenger.answer();
-    let call = |user: &User| user.messenger.active_call().unwrap();
+    let call = |user: &User| user.messenger.active_call().unwrap().pair().unwrap();
     wait_state(&bob, |state| state.sees);
     call(&bob).look(true);
     check_pictures(&alice, &bob, 3000);
@@ -418,7 +423,12 @@ fn a_call_survives_a_break_of_the_network() {
     };
     assert_eq!(alice.wait(weak), Phase::Talking);
     // Nobody can hear this now: he will say it again.
-    bob.messenger.active_call().unwrap().film(true);
+    bob.messenger
+        .active_call()
+        .unwrap()
+        .pair()
+        .unwrap()
+        .film(true);
     let (_runtime, _) = start_relay_with(relay.host(), &key, Store::in_memory());
     check_voice(&alice, &bob, b"after");
     check_voice(&bob, &alice, b"after");

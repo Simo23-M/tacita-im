@@ -19,6 +19,7 @@ use tacita_core::media;
 use tacita_core::store::{Secret, Store};
 use tacita_media::Frames;
 use tacita_net::call::{Ending, Phase};
+use tacita_net::group_call::Attendee;
 use tacita_net::messenger::{self, CallStatus, Messenger, Update};
 use tacita_net::{dns, relay};
 
@@ -164,8 +165,18 @@ pub struct CallInfo {
     pub films: bool,
     /// The other app can receive pictures. Known only while talking.
     pub sees: bool,
+    /// Who else is in the call, if it is of a group.
+    pub people: Option<Vec<CallPerson>>,
     /// Why it could not start.
     pub problem: Option<Problem>,
+}
+
+/// Someone who takes part in the call of a group.
+pub struct CallPerson {
+    /// As in [`Tacita::speaking`].
+    pub id: String,
+    pub name: String,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +185,14 @@ pub enum CallOutcome {
     Declined,
     Busy,
     Answered,
+}
+
+/// A call of a group in the history.
+pub struct PastGroupCall {
+    /// Nobody is there any more. Until then one can still enter.
+    pub over: bool,
+    /// How long this device took part, in seconds. Zero if never.
+    pub talked: u32,
 }
 
 /// A call in the history.
@@ -230,6 +249,8 @@ pub struct ChatMessage {
     pub file: Option<ChatFile>,
     /// A call, instead of a message.
     pub call: Option<PastCall>,
+    /// The same, in a group.
+    pub group_call: Option<PastGroupCall>,
     pub outgoing: bool,
     /// Not yet with the relay.
     pub waiting: bool,
@@ -476,7 +497,9 @@ impl Tacita {
                 Update::Offline(relay::Error::WrongKey) => AppUpdate::WrongRelay,
                 Update::Offline(_) => AppUpdate::Offline,
                 Update::NotSaved(_) => AppUpdate::NotSaved,
-                Update::Voice(number, packet) => return sound::arrived(number, packet),
+                Update::Voice(from, number, packet) => {
+                    return sound::arrived(from, number, packet);
+                }
                 Update::Picture(picture) => return picture::arrived(picture),
                 Update::Call(status) => {
                     sound::follow(&status, known.get().unwrap_or(&Weak::new()));
@@ -633,24 +656,65 @@ impl Tacita {
             .map_err(from_messenger)
     }
 
-    /// Calls the other person. What follows arrives as [`AppUpdate::Call`]. With `video` they
-    /// are told that this camera is on.
+    /// Calls the other person, or enters the call of a group, starting it if there is none.
+    /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
+    /// camera is on: groups have no pictures.
     pub fn start_call(&self, chat: String, video: bool) -> Result<(), Problem> {
-        let conversation = self.find(&chat)?.conversation.ok_or(Problem::NoCalls)?;
-        self.messenger
-            .call(&conversation, video)
-            .map_err(from_messenger)
+        let chat = self.find(&chat)?;
+        let conversation = chat.conversation.ok_or(Problem::NoCalls)?;
+        let started = match chat.group {
+            Some(_) => self.messenger.call_group(&conversation),
+            None => self.messenger.call(&conversation, video),
+        };
+        started.map_err(from_messenger)
+    }
+
+    /// Finds out whether the calls of a group that seem to be going on are over. If so,
+    /// [`AppUpdate::Chats`] follows.
+    pub fn check_group_calls(&self, chat: String) -> Result<(), Problem> {
+        if let Some(group) = self.find(&chat)?.conversation {
+            self.messenger.check_group_calls(&group);
+        }
+        Ok(())
+    }
+
+    /// Who is speaking in the call of a group. There is no update about it: ask while it is
+    /// on the screen.
+    #[frb(sync)]
+    pub fn speaking(&self) -> Vec<String> {
+        sound::speaking().into_iter().map(call_id).collect()
     }
 
     /// The call of this moment, or the last one if it has ended. `None` if there has been
     /// none since the app started, or its chat has been deleted.
     pub fn current_call(&self) -> Result<Option<CallInfo>, Problem> {
         let chats = self.with_client(Client::chats)?;
+        let of = |status: &CallStatus| {
+            let with = Some(&status.conversation);
+            let mut chats = chats.iter();
+            chats.find(|it| it.conversation.as_ref() == with)
+        };
+        // Not while holding the call, which changes wait for.
+        let group = (lock(&self.call).as_ref().and_then(of)).filter(|it| it.group.is_some());
+        let members = match group {
+            Some(chat) => self.with_client(|client| client.group(chat.queue))?.people,
+            None => Vec::new(),
+        };
+        let person = |attendee: &Attendee| {
+            let mut members = members.iter();
+            let member = members.find(|it| it.identity == attendee.who);
+            CallPerson {
+                id: call_id(attendee.tag.to_number()),
+                name: member.map_or_else(|| short_code(&attendee.who), shown),
+                muted: attendee.muted,
+            }
+        };
         let call = lock(&self.call);
         Ok(call.as_ref().and_then(|status| {
-            let with = Some(&status.conversation);
-            let chat = chats.iter().find(|it| it.conversation.as_ref() == with)?;
+            let chat = of(status)?;
+            let people = status.people.as_ref();
             Some(CallInfo {
+                people: people.map(|people| people.iter().map(person).collect()),
                 chat: hex(&chat.queue.to_bytes()),
                 outgoing: status.outgoing,
                 phase: call_phase(status.state.phase),
@@ -673,9 +737,10 @@ impl Tacita {
         self.messenger.hang_up();
     }
 
-    /// The other person hears silence.
+    /// The others hear silence. In a group they also see why.
     pub fn mute_call(&self, muted: bool) {
         sound::mute(muted);
+        self.messenger.mute(muted);
     }
 
     /// Says whether this device's camera is on.
@@ -1222,6 +1287,7 @@ impl Tacita {
             invite: None,
             file: None,
             call: None,
+            group_call: None,
             outgoing: message.outgoing,
             waiting: message.waiting,
             time: seconds(message.time),
@@ -1248,6 +1314,12 @@ impl Tacita {
                     content::CallOutcome::Answered(talked) => (CallOutcome::Answered, talked),
                 };
                 shown.call = Some(PastCall { outcome, talked });
+            }
+            Content::GroupCallRecord(call) => {
+                shown.group_call = Some(PastGroupCall {
+                    over: call.over,
+                    talked: call.talked,
+                });
             }
             Content::Note(note) => {
                 let me = self.with_client(Client::identity)?;
@@ -1434,6 +1506,11 @@ fn shown(person: &Person) -> String {
     let name = names.into_iter().flatten().find(|name| !name.is_empty());
     name.cloned()
         .unwrap_or_else(|| short_code(&person.identity))
+}
+
+/// How the app knows someone in a call. In Dart a number could lose digits.
+fn call_id(number: u64) -> String {
+    format!("{number:016x}")
 }
 
 /// To tell apart people without a name.

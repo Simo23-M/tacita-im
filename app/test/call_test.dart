@@ -68,11 +68,13 @@ void main() {
     int talked = 0,
     bool films = false,
     bool sees = false,
+    List<CallPerson>? people,
     Problem? problem,
   }) async {
     tacita.setCall(
       chat,
       phase,
+      people: people,
       outgoing: outgoing,
       weak: weak,
       talked: talked,
@@ -784,16 +786,139 @@ void main() {
     expect(find.byIcon(Icons.call_missed), findsOne);
   });
 
-  testWidgets('only two people can call each other', (tester) async {
+  CallPerson person(String name, {bool muted = false}) =>
+      CallPerson(id: 'id of $name', name: name, muted: muted);
+
+  testWidgets('a group talks', (tester) async {
+    final tacita = await open(tester);
+    tacita
+      ..addGroup('Friends', groupOf())
+      ..update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    await tap(tester, find.widgetWithText(ListTile, 'Friends'));
+    expect(find.byTooltip('Video call'), findsNothing);
+    await tap(tester, find.byTooltip('Call'));
+    expect(tacita.callChanges, ['call Friends']);
+
+    Future<void> talk(List<CallPerson> people) => change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      chat: 'Friends',
+      people: people,
+    );
+    await talk([]);
+    expect(find.text('Waiting for the others…'), findsOne);
+    expect(find.text('Camera'), findsNothing);
+    await talk([person('Bob'), person('Marta', muted: true)]);
+    expect(find.text('Waiting for the others…'), findsNothing);
+    expect(find.text('Bob'), findsOne);
+    expect(find.byIcon(Icons.mic_off_outlined), findsOne);
+    expect(find.byIcon(Icons.graphic_eq), findsNothing);
+    tacita.voices = ['id of Bob'];
+    await settle(tester);
+    expect(find.bySemanticsLabel('Speaking'), findsOne);
+    tacita.voices = [];
+    await settle(tester);
+    expect(find.bySemanticsLabel('Speaking'), findsNothing);
+    await talk([person('Bob')]);
+    expect(find.text('Marta'), findsNothing);
+
+    await tap(tester, button('Leave'));
+    expect(tacita.callChanges.last, 'hang up');
+    expect(find.byType(CallScreen), findsNothing);
+  });
+
+  testWidgets('a group rings', (tester) async {
+    final tacita = await open(tester);
+    tacita
+      ..addGroup('Friends', groupOf())
+      ..update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    Future<void> ring(List<CallPerson> people) => change(
+      tester,
+      tacita,
+      CallPhase.ringing,
+      chat: 'Friends',
+      outgoing: false,
+      people: people,
+    );
+    await ring([person('Carla')]);
+    expect(find.text('Incoming group call'), findsOne);
+    expect(find.text('Carla'), findsOne);
+    expect(calls.doing, 'ring');
+    // It goes on ringing while others enter.
+    await ring([person('Carla'), person('Dario')]);
+    expect(find.text('Dario'), findsOne);
+    await tap(tester, button('Answer'));
+    expect(tacita.callChanges, ['answer']);
+    await change(
+      tester,
+      tacita,
+      CallPhase.unanswered,
+      chat: 'Friends',
+      outgoing: false,
+      people: [],
+    );
+    expect(find.byType(CallScreen), findsNothing);
+  });
+
+  testWidgets('one can enter later', (tester) async {
+    final tacita = await open(tester);
+    tacita.addGroup('Friends', groupOf());
+    final messages = tacita.messageLists['Friends']!
+      ..insertAll(0, [
+        pastGroupCall(over: false),
+        pastGroupCall(talked: 65),
+        pastGroupCall(outgoing: true),
+        pastGroupCall(),
+      ]);
+    tacita.update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    expect(find.text('Group call in progress'), findsOne, reason: 'preview');
+    await tap(tester, find.widgetWithText(ListTile, 'Friends'));
+    for (final text in [
+      'Group call in progress',
+      'Group call, 1:05',
+      'Call, no answer',
+      'Missed call',
+    ]) {
+      expect(find.textContaining(RegExp('^$text · ')), findsOne, reason: text);
+    }
+    expect(find.byIcon(Icons.call_missed), findsOne);
+    expect(tacita.checkedCalls, ['Friends']);
+    await tester.pump(const Duration(seconds: 20));
+    expect(tacita.checkedCalls, hasLength(2));
+
+    await tap(tester, find.text('Join'));
+    expect(tacita.callChanges, ['call Friends']);
+    await change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      chat: 'Friends',
+      people: [person('Bob')],
+    );
+    await tap(tester, find.text('Back to the chats'));
+    final join = find.widgetWithText(FilledButton, 'Join');
+    expect(tester.widget<FilledButton>(join).onPressed, isNull);
+
+    messages[0] = pastGroupCall(talked: 9);
+    await change(tester, tacita, CallPhase.hungUp, chat: 'Friends', people: []);
+    expect(join, findsNothing);
+    await tester.pump(const Duration(minutes: 1));
+    expect(tacita.checkedCalls, hasLength(2), reason: 'not after the end');
+  });
+
+  testWidgets('only people can call each other', (tester) async {
     final tacita = await open(tester);
     tacita
       ..add('Closed', ChatState.closed)
       ..add('Shop', ChatState.ready)
       ..companies['Shop'] = const Company(domain: 'shop.example', proven: true)
-      ..addGroup('Friends', groupOf())
       ..update(AppUpdate.chats);
     await tester.pumpAndSettle();
-    for (final chat in ['Closed', 'Shop', 'Friends']) {
+    for (final chat in ['Closed', 'Shop']) {
       await tap(tester, find.widgetWithText(ListTile, chat));
       expect(find.byTooltip('Details'), findsOne, reason: chat);
       expect(find.byTooltip('Call'), findsNothing, reason: chat);
