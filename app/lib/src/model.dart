@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'badge.dart';
+import 'browser/link.dart';
 import 'calls.dart';
 import 'journal.dart';
 import 'rust/api.dart';
@@ -38,6 +39,11 @@ class AppModel extends ChangeNotifier {
     calls = Calls(tacita, system, nameOf: (id) => chat(id)?.title ?? '')
       ..setAttended(_attended)
       ..addListener(notifyListeners);
+    browser = BrowserLink(
+      tacita,
+      onChanged: () => unawaited(reload()),
+      connection: () => _online,
+    )..addListener(_followBrowser);
     unawaited(_setOnScreen(_onScreen));
     _updates = tacita.updates().listen(_onUpdate);
     _events = system?.events.listen((event) {
@@ -51,6 +57,8 @@ class AppModel extends ChangeNotifier {
   /// Null where notifications and sharing are not available.
   final System? system;
   late final Calls calls;
+  late final BrowserLink browser;
+  bool _browsing = false;
   late final StreamSubscription<AppUpdate> _updates;
   late final StreamSubscription<SystemEvent>? _events;
   late final AppLifecycleListener _lifecycle;
@@ -87,7 +95,17 @@ class AppModel extends ChangeNotifier {
   ChatSummary? chat(String id) =>
       chats?.where((chat) => chat.id == id).firstOrNull;
 
+  AppUpdate get _online => switch (connection) {
+    ConnectionStatus.online => AppUpdate.online,
+    ConnectionStatus.offline => AppUpdate.offline,
+    ConnectionStatus.wrongRelay => AppUpdate.wrongRelay,
+  };
+
   void _onUpdate(AppUpdate update) {
+    // After reading the chats a browser is told anyway, and calls stay here.
+    if (update case != AppUpdate.chats && != AppUpdate.call) {
+      browser.tell(update);
+    }
     switch (update) {
       case AppUpdate.chats:
         storageFailing = false;
@@ -126,6 +144,7 @@ class AppModel extends ChangeNotifier {
         chats = read;
         this.requests = requests;
         notifyListeners();
+        browser.tell(AppUpdate.chats);
         await _updateNotifications(read, first: first);
         await _notifyRequests(first: first);
       }
@@ -237,10 +256,21 @@ class AppModel extends ChangeNotifier {
     await reload();
   }
 
+  /// Whoever reads in a browser must not wait for this device to wake up.
+  void _followBrowser() {
+    notifyListeners();
+    if (browser.linked == _browsing) return;
+    _browsing = browser.linked;
+    unawaited(_rest());
+  }
+
+  Future<void> _rest() =>
+      _quietly(tacita.setIdle(idle: !_onScreen && !_browsing));
+
   Future<void> _setOnScreen(bool onScreen) async {
     _onScreen = onScreen;
     calls.setVisible(onScreen);
-    await _quietly(tacita.setIdle(idle: !onScreen));
+    await _rest();
     if (!onScreen || _disposed) return;
     await _quietly(tacita.refresh());
   }
@@ -261,6 +291,7 @@ class AppModel extends ChangeNotifier {
     unawaited(_events?.cancel());
     _lifecycle.dispose();
     calls.dispose();
+    browser.dispose();
     super.dispose();
   }
 }

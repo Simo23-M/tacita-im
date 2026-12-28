@@ -30,7 +30,7 @@ void main() {
     final tacita = FakeTacita();
     prepare?.call(tacita);
     final app = TacitaApp(
-      open: () async => tacita,
+      open: () async => tacita.opened,
       system: (system ?? FakeSystem()).attach(tester),
     );
     await tester.pumpWidget(app);
@@ -185,7 +185,7 @@ void main() {
       expect(find.text('Accept'), findsOneWidget);
       expect(camera.open, 0);
       expect(camera.streaming, isFalse);
-    });
+    }, skip: inBrowser);
 
     testWidgets('the camera is released in the background', (tester) async {
       final camera = await scan(tester);
@@ -338,7 +338,7 @@ void main() {
       expect(tacita.idle, isFalse);
       expect(tacita.unread, isEmpty);
       expect(system.shown, isEmpty);
-    });
+    }, skip: inBrowser);
 
     testWidgets('do not appear if turned off', (tester) async {
       final system = FakeSystem();
@@ -492,7 +492,7 @@ void main() {
     await comeBack(tester);
     expect(tacita.refreshes, refreshes + 1);
     expect(tacita.idle, isFalse);
-  });
+  }, skip: inBrowser);
 
   testWidgets('a chat can be renamed and shows both codes', (tester) async {
     await start(tester, (tacita) => tacita.add('Bob', ChatState.ready));

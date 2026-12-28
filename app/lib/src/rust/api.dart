@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -27,22 +27,16 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<String> accept({required String yourName, required String invite});
 
   /// Starts the chat. The other person will see `your_name`. Returns the chat's id.
-  Future<String> acceptRequest({
-    required PlatformInt64 id,
-    required String yourName,
-  });
+  Future<String> acceptRequest({required int id, required String yourName});
 
   /// Adds the sticker in a message to those kept.
-  Future<void> addReceivedSticker({required PlatformInt64 message});
+  Future<void> addReceivedSticker({required int message});
 
   /// Adds a new sticker to those kept.
   Future<void> addSticker({required Draft draft});
 
   /// The same moving, or `None` if it does not.
-  Future<Animation?> animation({
-    required PlatformInt64 message,
-    required int side,
-  });
+  Future<Animation?> animation({required int message, required int side});
 
   /// Answers whoever is calling. The microphone must be allowed.
   Future<void> answerCall();
@@ -61,6 +55,8 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Finds out whether the calls of a group that seem to be going on are over. If so,
   /// [`AppUpdate::Chats`] follows.
   Future<void> checkGroupCalls({required String chat});
+
+  void closeBrowser();
 
   /// Missing until someone has joined.
   Future<SafetyCodes?> codes({required String chat});
@@ -101,15 +97,15 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> deletePublicId();
 
   /// Asks for a file that was not fetched alone, or tries again.
-  Future<void> fetchFile({required PlatformInt64 message});
+  Future<void> fetchFile({required int message});
 
   /// The whole file, to be saved elsewhere.
-  Future<Uint8List> file({required PlatformInt64 message});
+  Future<Uint8List> file({required int message});
 
   /// Says whether this device's camera is on.
   Future<void> filmCall({required bool filming});
 
-  Future<void> forgetSticker({required PlatformInt64 id});
+  Future<void> forgetSticker({required int id});
 
   Future<GroupInfo> group({required String group});
 
@@ -150,6 +146,10 @@ abstract class Tacita implements RustOpaqueInterface {
 
   Future<void> leaveCompany();
 
+  /// Links the page that shows this code, in place of the last one. Whoever is in front of
+  /// it will do what the app answers to its messages.
+  Stream<BrowserEvent> linkBrowser({required String code});
+
   /// Says whether the other person's camera is on the screen. Without, nothing is sent.
   Future<void> lookAtCall({required bool looking});
 
@@ -177,7 +177,7 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> openGroup({required String group, required bool open});
 
   /// The picture in a message, at most `side` pixels long. If it moves, its first moment.
-  Future<Picture> picture({required PlatformInt64 message, required int side});
+  Future<Picture> picture({required int message, required int side});
 
   /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
   /// if it moves, an animation, or a sticker.
@@ -223,6 +223,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The same as [`Tacita::public_id`], for a camera.
   Future<QrCode?> publicIdQr();
 
+  /// Reads what a page shows in order to be linked. Returns the host of its relay, which
+  /// must be one that this device uses.
+  Future<String> readBrowserCode({required String text});
+
   /// Reads an invite or a public id, also from the message that it came with.
   Future<CodeInfo> readCode({required String text});
 
@@ -231,7 +235,7 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Deletes a request without telling who sent it. If `block` is set, they cannot send
   /// another.
-  Future<void> refuseRequest({required PlatformInt64 id, required bool block});
+  Future<void> refuseRequest({required int id, required bool block});
 
   Future<void> removeFromGroup({required String group, required String member});
 
@@ -272,7 +276,7 @@ abstract class Tacita implements RustOpaqueInterface {
     required String caption,
   });
 
-  Future<void> sendSticker({required String chat, required PlatformInt64 id});
+  Future<void> sendSticker({required String chat, required int id});
 
   Future<void> setGroupAdmin({
     required String group,
@@ -296,10 +300,14 @@ abstract class Tacita implements RustOpaqueInterface {
   /// camera is on: groups have no pictures.
   Future<void> startCall({required String chat, required bool video});
 
-  Future<Uint8List> sticker({required PlatformInt64 id});
+  Future<Uint8List> sticker({required int id});
 
   /// The stickers kept on this device, the last used first.
   Future<List<Sticker>> stickers();
+
+  /// Sends a message to the page. Those sent while it is away are lost. Not in the
+  /// background, so that they leave in order.
+  void tellBrowser({required List<int> message});
 
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
@@ -321,6 +329,50 @@ enum AppUpdate {
 
   /// The call: see [`Tacita::current_call`].
   call,
+}
+
+/// From the browser that shows the chats of this device. See ADR 0033.
+class BrowserEvent {
+  final BrowserNews news;
+  final Uint8List message;
+  final Problem? problem;
+
+  const BrowserEvent({required this.news, required this.message, this.problem});
+
+  @override
+  int get hashCode => news.hashCode ^ message.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BrowserEvent &&
+          runtimeType == other.runtimeType &&
+          news == other.news &&
+          message == other.message &&
+          problem == other.problem;
+}
+
+enum BrowserNews {
+  /// The page is there, also again. What it was not told is lost.
+  linked,
+
+  /// With a message from it.
+  message,
+
+  /// It cannot be reached, but may come back.
+  away,
+
+  /// This device has closed it, as after all of the next ones.
+  closed,
+
+  /// The page was not there for too long.
+  gone,
+
+  /// It has lasted enough.
+  expired,
+
+  /// The relay cannot be used, and the problem says why.
+  failed,
 }
 
 /// The call of this moment, or the last one if it has ended.
@@ -432,7 +484,7 @@ enum CallPhase {
 
 class ChatFile {
   /// To pass to the methods about files.
-  final PlatformInt64 message;
+  final int message;
   final FileKind kind;
   final FileFormat format;
   final FileState state;
@@ -448,7 +500,7 @@ class ChatFile {
   final int duration;
 
   /// In bytes.
-  final PlatformInt64 size;
+  final int size;
 
   /// To show until the file is here: see [`Tacita::preview`]. For a voice, how loud it is
   /// over time, from 0 to 255.
@@ -522,7 +574,7 @@ class ChatMessage {
   final bool waiting;
 
   /// Seconds since 1970, by this device's clock.
-  final PlatformInt64 time;
+  final int time;
 
   const ChatMessage({
     required this.text,
@@ -711,14 +763,14 @@ class Company {
 /// Someone who has written to this device's public id.
 class ContactRequest {
   /// To pass to the methods that answer.
-  final PlatformInt64 id;
+  final int id;
 
   /// How they introduce themselves, or empty. Nobody has checked it.
   final String name;
   final String text;
 
   /// Seconds since 1970, by this device's clock.
-  final PlatformInt64 time;
+  final int time;
 
   /// Whether this device's owner has already looked at it.
   final bool seen;
@@ -1168,6 +1220,9 @@ enum Problem {
   /// The only administrator must first choose another.
   lastAdmin,
 
+  /// The page of a relay that this device does not use, and that would see its address.
+  unknownRelay,
+
   /// Not a web domain.
   invalidDomain,
 
@@ -1253,7 +1308,7 @@ class SafetyCodes {
 }
 
 class Sticker {
-  final PlatformInt64 id;
+  final int id;
   final int width;
   final int height;
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,7 @@ import '../layout.dart';
 import '../model.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import 'browser.dart';
 import 'company.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
@@ -55,7 +57,16 @@ class ChatList extends StatelessWidget {
         titleSpacing: 24,
         title: Text(strings.appName),
         actions: [
-          if (model.system != null)
+          if (model.browser.active)
+            IconButton(
+              tooltip: strings.browserOn,
+              icon: Icon(
+                Icons.computer,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              onPressed: () => navigate().open(const BrowserScreen()),
+            ),
+          if (model.system?.canNotify ?? false)
             IconButton(
               tooltip: strings.notifications,
               icon: Icon(
@@ -78,6 +89,8 @@ class ChatList extends StatelessWidget {
               for (final (label, screen) in [
                 (strings.publicId, const PublicIdScreen()),
                 (strings.companyMode, const CompanyScreen()),
+                // Not from a page that is itself linked.
+                if (!kIsWeb) (strings.browser, const BrowserScreen()),
                 (strings.report, ReportScreen(system: model.system)),
               ])
                 MenuItemButton(

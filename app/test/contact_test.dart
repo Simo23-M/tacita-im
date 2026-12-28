@@ -24,7 +24,7 @@ void main() {
     prepare?.call(tacita);
     final attached = (system ?? FakeSystem()).attach(tester);
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: attached),
+      TacitaApp(open: () async => tacita.opened, system: attached),
     );
     await tester.pumpAndSettle();
     return tacita;

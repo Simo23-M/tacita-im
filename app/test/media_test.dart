@@ -31,7 +31,7 @@ void main() {
     addTearDown(tester.view.reset);
     final tacita = FakeTacita()..add('Bob', ChatState.ready, messages);
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: system.attach(tester)),
+      TacitaApp(open: () async => tacita.opened, system: system.attach(tester)),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bob'));

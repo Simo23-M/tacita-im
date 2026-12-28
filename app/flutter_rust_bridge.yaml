@@ -1,3 +1,5 @@
 rust_input: crate::api
 rust_root: rust/
 dart_output: lib/src/rust
+# In a browser the other kind of integer is a class, and these are never that large.
+type_64bit_int: true

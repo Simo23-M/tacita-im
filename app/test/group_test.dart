@@ -20,7 +20,10 @@ void main() {
     final tacita = FakeTacita();
     prepare(tacita);
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: FakeSystem().attach(tester)),
+      TacitaApp(
+        open: () async => tacita.opened,
+        system: FakeSystem().attach(tester),
+      ),
     );
     await tester.pumpAndSettle();
     return tacita;

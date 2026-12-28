@@ -28,7 +28,10 @@ void main() {
       tacita.add(chat, ChatState.ready);
     }
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: system?.attach(tester)),
+      TacitaApp(
+        open: () async => tacita.opened,
+        system: system?.attach(tester),
+      ),
     );
     await tester.pumpAndSettle();
     return tacita;
@@ -206,7 +209,7 @@ void main() {
     expect(system.shown, isEmpty);
     expect(tacita.unread, isEmpty);
     expect(tacita.refreshes, refreshes, reason: 'it was never away');
-  });
+  }, skip: inBrowser);
 
   testWidgets('an open chat is read on coming back', variant: linux, (
     tester,

@@ -28,7 +28,10 @@ void main() {
     final tacita = FakeTacita();
     prepare?.call(tacita);
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: FakeSystem().attach(tester)),
+      TacitaApp(
+        open: () async => tacita.opened,
+        system: FakeSystem().attach(tester),
+      ),
     );
     await tester.pumpAndSettle();
     return tacita;
@@ -113,7 +116,7 @@ void main() {
       expect(find.textContaining('do not write here'), findsNothing);
       expect(tacita.verified, {'Bob'});
       expect(camera.open, 0);
-    });
+    }, skip: inBrowser);
   });
 
   testWidgets('someone verified is marked in groups too', (tester) async {

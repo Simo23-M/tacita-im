@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
@@ -296,7 +295,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
             NameField.yours(_name, strings, autofocus: isDesktop),
             const SizedBox(height: 24),
             Label(strings.inviteLabel),
-            if (defaultTargetPlatform == TargetPlatform.android) ...[
+            if (canScan) ...[
               OutlinedButton(
                 onPressed: busy ? null : _scan,
                 child: Text(strings.scan),

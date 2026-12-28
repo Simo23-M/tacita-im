@@ -4652,6 +4652,7 @@ version = "0.1.0"
 dependencies = [
  "flutter_rust_bridge",
  "jni",
+ "tacita-browser",
  "tacita-core",
  "tacita-media",
  "tacita-net",

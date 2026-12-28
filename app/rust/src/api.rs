@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::SystemTime;
 
 use flutter_rust_bridge::frb;
+use tacita_browser as browser;
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::files;
 use tacita_core::client::groups::{Group, GroupChange, Person};
@@ -18,6 +19,7 @@ use tacita_core::invite::{Code, Invite, PublicId};
 use tacita_core::media;
 use tacita_core::store::{Secret, Store};
 use tacita_media::Frames;
+use tacita_net::browser::{self as link, BrowserLink};
 use tacita_net::call::{Ending, Phase};
 use tacita_net::group_call::Attendee;
 use tacita_net::messenger::{self, CallStatus, Messenger, Update};
@@ -56,6 +58,8 @@ pub enum Problem {
     GroupFull,
     /// The only administrator must first choose another.
     LastAdmin,
+    /// The page of a relay that this device does not use, and that would see its address.
+    UnknownRelay,
     /// Not a web domain.
     InvalidDomain,
     /// The domain does not name this device, or not yet.
@@ -95,6 +99,31 @@ pub enum AppUpdate {
     NotSaved,
     /// The call: see [`Tacita::current_call`].
     Call,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserNews {
+    /// The page is there, also again. What it was not told is lost.
+    Linked,
+    /// With a message from it.
+    Message,
+    /// It cannot be reached, but may come back.
+    Away,
+    /// This device has closed it, as after all of the next ones.
+    Closed,
+    /// The page was not there for too long.
+    Gone,
+    /// It has lasted enough.
+    Expired,
+    /// The relay cannot be used, and the problem says why.
+    Failed,
+}
+
+/// From the browser that shows the chats of this device. See ADR 0033.
+pub struct BrowserEvent {
+    pub news: BrowserNews,
+    pub message: Vec<u8>,
+    pub problem: Option<Problem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,6 +516,7 @@ pub struct Tacita {
     messenger: Arc<Messenger>,
     updates: Arc<Mutex<Updates>>,
     call: Arc<Mutex<Option<CallStatus>>>,
+    browser: Mutex<Option<BrowserLink>>,
 }
 
 impl Tacita {
@@ -527,6 +557,7 @@ impl Tacita {
             messenger,
             updates,
             call,
+            browser: Mutex::default(),
         })
     }
 
@@ -1220,6 +1251,53 @@ impl Tacita {
         self.change_group(&group, &GroupChange::Remove(member))
     }
 
+    /// Reads what a page shows in order to be linked. Returns the host of its relay, which
+    /// must be one that this device uses.
+    pub fn read_browser_code(&self, text: String) -> Result<String, Problem> {
+        let (_, relay) = self.browser_code(&text)?;
+        Ok(relay.host().to_owned())
+    }
+
+    /// Links the page that shows this code, in place of the last one. Whoever is in front of
+    /// it will do what the app answers to its messages.
+    pub fn link_browser(
+        &self,
+        code: String,
+        events: StreamSink<BrowserEvent>,
+    ) -> Result<(), Problem> {
+        let (code, relay) = self.browser_code(&code)?;
+        // The last one must end first, or it could take the events of this one.
+        *lock(&self.browser) = None;
+        let link = BrowserLink::start(relay, &code, move |event| {
+            // Fails only while the app is closing.
+            let _ = events.add(browser_event(event));
+        });
+        *lock(&self.browser) = Some(link.map_err(|_| Problem::Storage)?);
+        Ok(())
+    }
+
+    /// Sends a message to the page. Those sent while it is away are lost. Not in the
+    /// background, so that they leave in order.
+    #[frb(sync)]
+    pub fn tell_browser(&self, message: Vec<u8>) {
+        if let Some(link) = &*lock(&self.browser) {
+            link.send(message);
+        }
+    }
+
+    #[frb(sync)]
+    pub fn close_browser(&self) {
+        *lock(&self.browser) = None;
+    }
+
+    fn browser_code(&self, text: &str) -> Result<(browser::Code, RelayAddress), Problem> {
+        let code: browser::Code = text.parse().map_err(|_| Problem::InvalidInvite)?;
+        let mailboxes = self.with_client(Client::mailboxes)?.into_iter().rev();
+        let mut relays = mailboxes.map(|mailbox| mailbox.address().relay().clone());
+        let relay = relays.find(|relay| *relay.key() == code.relay);
+        Ok((code, relay.ok_or(Problem::UnknownRelay)?))
+    }
+
     /// Looks for messages right now. Call it when the app returns to the screen.
     pub fn refresh(&self) -> Result<(), Problem> {
         self.messenger.refresh().map_err(from_messenger)
@@ -1573,6 +1651,30 @@ fn code(identity: &Identity) -> String {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn browser_event(event: link::Event) -> BrowserEvent {
+    let (mut message, mut problem) = (Vec::new(), None);
+    let news = match event {
+        link::Event::Linked => BrowserNews::Linked,
+        link::Event::Message(said) => {
+            message = said;
+            BrowserNews::Message
+        }
+        link::Event::Away => BrowserNews::Away,
+        link::Event::Over(link::Ending::Closed) => BrowserNews::Closed,
+        link::Event::Over(link::Ending::Gone) => BrowserNews::Gone,
+        link::Event::Over(link::Ending::TooLong) => BrowserNews::Expired,
+        link::Event::Over(link::Ending::Failed(error)) => {
+            problem = Some(from_relay(&error));
+            BrowserNews::Failed
+        }
+    };
+    BrowserEvent {
+        news,
+        message,
+        problem,
+    }
 }
 
 fn unhex(text: &str) -> Result<Vec<u8>, Problem> {

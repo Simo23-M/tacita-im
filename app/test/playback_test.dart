@@ -42,7 +42,7 @@ void main() {
     addTearDown(tester.view.reset);
     final tacita = FakeTacita()..add('Bob', ChatState.ready, messages);
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: system.attach(tester)),
+      TacitaApp(open: () async => tacita.opened, system: system.attach(tester)),
     );
     await tester.pumpAndSettle();
     await tap(tester, find.text('Bob'));
@@ -68,7 +68,7 @@ void main() {
     expect(draft.preview, [0, 255, 153]);
     expect(find.byType(TextField), findsOne);
     expect(find.byType(VoiceView), findsOne);
-  });
+  }, skip: inBrowser);
 
   testWidgets('a voice can be discarded, or not begin', (tester) async {
     final tacita = await open(tester);
@@ -182,7 +182,7 @@ void main() {
     expect((draft.kind, caption), (FileKind.video, 'Look'));
     expect((draft.width, draft.height, draft.duration), (90, 160, 4000));
     expect(media.playing, isNull);
-  });
+  }, skip: inBrowser);
 
   testWidgets('a video that cannot be sent says so', (tester) async {
     final tacita = await open(tester);
@@ -200,7 +200,7 @@ void main() {
     await chooseVideo(tester);
     expect(find.textContaining('This video cannot be sent'), findsOne);
     expect(tacita.sentFiles, isEmpty);
-  });
+  }, skip: inBrowser);
 
   testWidgets('a video plays on its own screen', (tester) async {
     await open(tester, [fileMessage(FileKind.video)]);
@@ -258,7 +258,7 @@ void main() {
     await media.level(tester, 1);
     await settle(tester);
     expect(tacita.sentFiles.single.$1.duration, 15 * 60 * 1000);
-  });
+  }, skip: inBrowser);
 
   testWidgets('what is asked while a file is being read counts', (
     tester,

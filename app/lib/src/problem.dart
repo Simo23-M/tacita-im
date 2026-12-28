@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../l10n/strings.dart';
 import 'player.dart';
 import 'rust/api.dart';
@@ -21,6 +23,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.alreadyInGroup => strings.problemAlreadyInGroup,
   Problem.groupFull => strings.problemGroupFull,
   Problem.lastAdmin => strings.problemLastAdmin,
+  Problem.unknownRelay => strings.problemUnknownRelay,
   Problem.invalidDomain => strings.problemInvalidDomain,
   Problem.noRecord => strings.problemNoRecord,
   Problem.notSigned => strings.problemNotSigned,
@@ -35,6 +38,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.locked => strings.problemLocked,
   Problem.newerDatabase => strings.problemNewer,
   Problem.storage => strings.problemStorage,
+  MediaProblem.cannotPlay when kIsWeb => strings.problemCannotPlayBrowser,
   MediaProblem.cannotPlay when isDesktop => strings.problemCannotPlayDesktop,
   MediaProblem.cannotPlay => strings.problemCannotPlay,
   MediaProblem.badVideo when isDesktop => strings.problemBadVideoDesktop,

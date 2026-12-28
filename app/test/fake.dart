@@ -1,14 +1,78 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:tacita/src/browser/host.dart';
+import 'package:tacita/src/browser/remote.dart';
 import 'package:tacita/src/rust/api.dart';
 
 const goodRelay = 'key@relay.example';
 const goodInvite = 'invite';
 const goodId = 'id';
 
+/// Runs these same tests on what a browser shows: `--dart-define=BROWSER=true`.
+const inBrowser = bool.fromEnvironment('BROWSER');
+
 /// Stands in for the Rust side: same answers, no network and no disk.
 class FakeTacita implements Tacita {
+  /// What the app opens.
+  Tacita get opened => inBrowser ? throughBrowser() : this;
+
+  /// Seen from a page, which cannot tell the difference.
+  RemoteTacita throughBrowser() {
+    late final BrowserHost host;
+    void later(void Function() receive) => scheduleMicrotask(receive);
+    final remote = _Page(
+      this,
+      (message) => later(() => host.receive(message)),
+      onBye: () {},
+    );
+    host = BrowserHost(
+      this,
+      send: (message) => later(() => remote.receive(message)),
+      onChanged: () => host.tell(AppUpdate.chats),
+      onBye: () {},
+    );
+    host.greet(AppUpdate.online);
+    updates().listen(host.tell);
+    return remote;
+  }
+
+  /// The code of the page that was linked, and what it has been told.
+  String? page;
+  StreamController<BrowserEvent>? _pageEvents;
+  final toldPage = <Uint8List>[];
+  static const goodPage = 'TACITA-WEB:PAGE';
+
+  void pageSays(BrowserNews news, {Uint8List? message, Problem? problem}) =>
+      _pageEvents!.add(
+        BrowserEvent(
+          news: news,
+          message: message ?? Uint8List(0),
+          problem: problem,
+        ),
+      );
+
+  @override
+  Future<String> readBrowserCode({required String text}) async =>
+      switch (text) {
+        goodPage => 'relay.example',
+        'TACITA-WEB:OTHER' => throw Problem.unknownRelay,
+        _ => throw Problem.invalidInvite,
+      };
+
+  @override
+  Stream<BrowserEvent> linkBrowser({required String code}) {
+    page = code;
+    return (_pageEvents = StreamController()).stream;
+  }
+
+  @override
+  void tellBrowser({required List<int> message}) =>
+      toldPage.add(Uint8List.fromList(message));
+
+  @override
+  void closeBrowser() => page = null;
+
   final _updates = StreamController<AppUpdate>();
   final chatList = <ChatSummary>[];
   final messageLists = <String, List<ChatMessage>>{};
@@ -672,6 +736,31 @@ class FakeTacita implements Tacita {
 
   @override
   bool get isDisposed => false;
+}
+
+/// The pictures of these tests are not real, and a page reads some by itself.
+class _Page extends RemoteTacita {
+  _Page(this._fake, super.say, {required super.onBye});
+
+  final FakeTacita _fake;
+
+  @override
+  Future<Picture> preview({required List<int> data, required int side}) =>
+      _fake.preview(data: data, side: side);
+
+  @override
+  Future<Animation?> previewAnimation({
+    required List<int> data,
+    required int side,
+  }) => _fake.previewAnimation(data: data, side: side);
+
+  @override
+  Future<Picture> picture({required int message, required int side}) =>
+      _fake.picture(message: message, side: side);
+
+  @override
+  Future<Animation?> animation({required int message, required int side}) =>
+      _fake.animation(message: message, side: side);
 }
 
 extension Texts on String {

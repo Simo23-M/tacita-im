@@ -59,6 +59,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int dco_decode_CastedPrimitive_i_64(dynamic raw);
+
+  @protected
   Animation
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     dynamic raw,
@@ -72,6 +75,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<AppUpdate> dco_decode_StreamSink_app_update_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<BrowserEvent> dco_decode_StreamSink_browser_event_Sse(
+    dynamic raw,
+  );
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -129,6 +137,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw);
+
+  @protected
+  BrowserEvent dco_decode_browser_event(dynamic raw);
+
+  @protected
+  BrowserNews dco_decode_browser_news(dynamic raw);
 
   @protected
   CallInfo dco_decode_call_info(dynamic raw);
@@ -347,6 +361,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int sse_decode_CastedPrimitive_i_64(SseDeserializer deserializer);
+
+  @protected
   Animation
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     SseDeserializer deserializer,
@@ -360,6 +377,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<AppUpdate> sse_decode_StreamSink_app_update_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<BrowserEvent> sse_decode_StreamSink_browser_event_Sse(
     SseDeserializer deserializer,
   );
 
@@ -421,6 +443,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(SseDeserializer deserializer);
+
+  @protected
+  BrowserEvent sse_decode_browser_event(SseDeserializer deserializer);
+
+  @protected
+  BrowserNews sse_decode_browser_news(SseDeserializer deserializer);
 
   @protected
   CallInfo sse_decode_call_info(SseDeserializer deserializer);
@@ -660,6 +688,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_CastedPrimitive_i_64(int self, SseSerializer serializer);
+
+  @protected
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     Animation self,
@@ -676,6 +707,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_app_update_Sse(
     RustStreamSink<AppUpdate> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_browser_event_Sse(
+    RustStreamSink<BrowserEvent> self,
     SseSerializer serializer,
   );
 
@@ -760,6 +797,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SafetyCodes self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_browser_event(BrowserEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_browser_news(BrowserNews self, SseSerializer serializer);
 
   @protected
   void sse_encode_call_info(CallInfo self, SseSerializer serializer);

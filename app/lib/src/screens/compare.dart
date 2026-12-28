@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
@@ -9,6 +8,7 @@ import '../model.dart';
 import '../problem.dart';
 import '../qr_view.dart';
 import '../rust/api.dart';
+import '../system.dart';
 import '../theme.dart';
 import 'scan.dart';
 
@@ -98,7 +98,7 @@ class _CompareScreenState extends State<CompareScreen> {
                 );
               },
             ),
-            if (defaultTargetPlatform == TargetPlatform.android) ...[
+            if (canScan) ...[
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: () => unawaited(_scan()),

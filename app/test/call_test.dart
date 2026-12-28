@@ -52,7 +52,7 @@ void main() {
       ..add('Bob', ChatState.ready, messages)
       ..add('Marta', ChatState.ready);
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: system.attach(tester)),
+      TacitaApp(open: () async => tacita.opened, system: system.attach(tester)),
     );
     await tester.pumpAndSettle();
     return tacita;

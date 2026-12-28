@@ -9,8 +9,12 @@ import 'player.dart';
 import 'recorder.dart';
 import 'rust/api.dart';
 
-/// A window among others and a real keyboard, instead of a phone.
-bool get isDesktop => defaultTargetPlatform == TargetPlatform.linux;
+/// A window among others and a real keyboard, instead of a phone. A page is most often
+/// that too.
+bool get isDesktop => kIsWeb || defaultTargetPlatform == TargetPlatform.linux;
+
+/// Whether there is a camera that is easy to point at something.
+bool get canScan => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 /// Receiving messages while the app is not on the screen.
 class BackgroundStatus {
@@ -29,8 +33,8 @@ class BackgroundStatus {
   final bool battery;
 }
 
-/// What only the system can do. The other side is `Bridge.kt` on Android and
-/// `system.cc` on Linux.
+/// What only the system can do. The other side is `Bridge.kt` on Android, `system.cc` on
+/// Linux and `browser/page_system.dart` in a page.
 class System {
   System() {
     _channel.setMethodCallHandler((call) async {
@@ -45,6 +49,7 @@ class System {
 
   /// Missing where that side has not been written yet.
   static System? find() => switch (defaultTargetPlatform) {
+    _ when kIsWeb => System(),
     TargetPlatform.android || TargetPlatform.linux => System(),
     _ => null,
   };
@@ -53,6 +58,11 @@ class System {
   final _events = StreamController<SystemEvent>.broadcast();
 
   Stream<SystemEvent> get events => _events.stream;
+
+  /// A page shows the chats of a device, which keeps these for itself.
+  bool get canCall => !kIsWeb;
+  bool get canRecord => !kIsWeb;
+  bool get canNotify => !kIsWeb;
 
   /// Passing text to another app is something that phones do.
   bool get canShare => !isDesktop;

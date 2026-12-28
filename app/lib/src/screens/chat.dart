@@ -58,7 +58,7 @@ class ChatScreen extends StatelessWidget {
                 company: null,
                 state: ChatState.ready,
               )
-              when model.system != null)
+              when model.system?.canCall ?? false)
             for (final (video, name, icon) in [
               if (!group) (true, strings.callVideo, Icons.videocam_outlined),
               (false, strings.call, Icons.call_outlined),
@@ -659,7 +659,8 @@ class _ConversationState extends State<_Conversation> {
                     valueListenable: _text,
                     builder: (context, text, _) => switch (_system) {
                       final system?
-                          when text.text.trim().isEmpty &&
+                          when system.canRecord &&
+                              text.text.trim().isEmpty &&
                               widget.waiting == null =>
                         IconButton(
                           tooltip: strings.recordVoice,
@@ -1039,7 +1040,8 @@ class _GroupCallState extends State<_GroupCall> {
       describeGroupCall(widget.call, strings, outgoing: message.outgoing),
       open: !widget.call.over,
     );
-    if (widget.call.over || model.system == null) return line;
+    final canCall = model.system?.canCall ?? false;
+    if (widget.call.over || !canCall) return line;
     final chat = model.chat(widget.chat);
     final canEnter = chat?.state == ChatState.ready && !model.calls.active;
     return Column(
