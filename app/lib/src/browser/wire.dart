@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 1;
+const wireVersion = 2;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -246,6 +246,7 @@ final _shapes = <_Shape<Object>>[
       it.width,
       it.height,
       it.duration,
+      it.reduced,
       it.preview,
       it.data,
     ],
@@ -255,6 +256,7 @@ final _shapes = <_Shape<Object>>[
       width: from.integer(),
       height: from.integer(),
       duration: from.integer(),
+      reduced: from.next(),
       preview: from.next(),
       data: from.next(),
     ),

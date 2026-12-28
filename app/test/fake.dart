@@ -294,25 +294,28 @@ class FakeTacita implements Tacita {
     pixels: Uint8List.fromList([255, 0, 0, 255, 0, 0, 255, 255]),
   );
 
-  /// Nothing cannot be read, and what begins with `m` moves.
+  /// Nothing cannot be read, what begins with `m` moves, and with `l` is a large photo.
   @override
   Future<Draft> prepare({
     required List<int> data,
-    required bool sticker,
+    required PictureUse purpose,
   }) async {
     _answer(null);
     if (data.isEmpty) throw Problem.badPicture;
     final moves = data.first == 'm'.codeUnitAt(0);
+    final large = data.first == 'l'.codeUnitAt(0);
+    final whole = large && purpose == PictureUse.fullPhoto;
     return Draft(
-      kind: sticker
+      kind: purpose == PictureUse.sticker
           ? FileKind.sticker
           : moves
           ? FileKind.animation
           : FileKind.photo,
       format: moves ? FileFormat.gif : FileFormat.jpeg,
-      width: 200,
-      height: 100,
+      width: whole ? 4000 : 200,
+      height: whole ? 2000 : 100,
       duration: 0,
+      reduced: large && !whole,
       preview: Uint8List(1),
       data: Uint8List.fromList(data),
     );
@@ -323,8 +326,8 @@ class FakeTacita implements Tacita {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
-  }) => prepare(data: pixels, sticker: sticker);
+    required PictureUse purpose,
+  }) => prepare(data: pixels, purpose: purpose);
 
   /// Videos begin with a `v`.
   @override
@@ -345,6 +348,7 @@ class FakeTacita implements Tacita {
       width: moment.width,
       height: moment.height,
       duration: duration,
+      reduced: false,
       preview: Uint8List(1),
       data: Uint8List.fromList(data),
     );
@@ -361,6 +365,7 @@ class FakeTacita implements Tacita {
     width: 0,
     height: 0,
     duration: duration,
+    reduced: false,
     preview: Uint8List.fromList(levels),
     data: Uint8List.fromList(data),
   );
@@ -427,14 +432,15 @@ class FakeTacita implements Tacita {
   }
 
   @override
-  Future<void> addReceivedSticker({required int message}) async =>
-      addSticker(draft: await prepare(data: [message], sticker: true));
+  Future<void> addReceivedSticker({required int message}) async => addSticker(
+    draft: await prepare(data: [message], purpose: PictureUse.sticker),
+  );
 
   @override
   Future<void> sendSticker({required String chat, required int id}) async =>
       sendFile(
         chat: chat,
-        draft: await prepare(data: [id], sticker: true),
+        draft: await prepare(data: [id], purpose: PictureUse.sticker),
         caption: '',
       );
 

@@ -2508,7 +2508,7 @@ fn wire__crate__api__Tacita_prepare_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
             >>::sse_decode(&mut deserializer);
             let api_data = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_sticker = <bool>::sse_decode(&mut deserializer);
+            let api_purpose = <crate::api::PictureUse>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::Problem>((move || {
@@ -2527,7 +2527,7 @@ fn wire__crate__api__Tacita_prepare_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok =
-                        crate::api::Tacita::prepare(&*api_that_guard, api_data, api_sticker)?;
+                        crate::api::Tacita::prepare(&*api_that_guard, api_data, api_purpose)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2562,7 +2562,7 @@ fn wire__crate__api__Tacita_prepare_pixels_impl(
             let api_width = <u32>::sse_decode(&mut deserializer);
             let api_height = <u32>::sse_decode(&mut deserializer);
             let api_pixels = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_sticker = <bool>::sse_decode(&mut deserializer);
+            let api_purpose = <crate::api::PictureUse>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::Problem>((move || {
@@ -2585,7 +2585,7 @@ fn wire__crate__api__Tacita_prepare_pixels_impl(
                         api_width,
                         api_height,
                         api_pixels,
-                        api_sticker,
+                        api_purpose,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -4501,6 +4501,7 @@ impl SseDecode for crate::api::Draft {
         let mut var_width = <u32>::sse_decode(deserializer);
         let mut var_height = <u32>::sse_decode(deserializer);
         let mut var_duration = <u32>::sse_decode(deserializer);
+        let mut var_reduced = <bool>::sse_decode(deserializer);
         let mut var_preview = <Vec<u8>>::sse_decode(deserializer);
         let mut var_data = <Vec<u8>>::sse_decode(deserializer);
         return crate::api::Draft {
@@ -4509,6 +4510,7 @@ impl SseDecode for crate::api::Draft {
             width: var_width,
             height: var_height,
             duration: var_duration,
+            reduced: var_reduced,
             preview: var_preview,
             data: var_data,
         };
@@ -5008,6 +5010,19 @@ impl SseDecode for crate::api::Picture {
             width: var_width,
             height: var_height,
             pixels: var_pixels,
+        };
+    }
+}
+
+impl SseDecode for crate::api::PictureUse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::PictureUse::Photo,
+            1 => crate::api::PictureUse::FullPhoto,
+            2 => crate::api::PictureUse::Sticker,
+            _ => unreachable!("Invalid variant for PictureUse: {}", inner),
         };
     }
 }
@@ -5562,6 +5577,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Draft {
             self.width.into_into_dart().into_dart(),
             self.height.into_into_dart().into_dart(),
             self.duration.into_into_dart().into_dart(),
+            self.reduced.into_into_dart().into_dart(),
             self.preview.into_into_dart().into_dart(),
             self.data.into_into_dart().into_dart(),
         ]
@@ -5812,6 +5828,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::Picture {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Picture {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::Picture> for crate::api::Picture {
     fn into_into_dart(self) -> crate::api::Picture {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PictureUse {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Photo => 0.into_dart(),
+            Self::FullPhoto => 1.into_dart(),
+            Self::Sticker => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PictureUse {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PictureUse> for crate::api::PictureUse {
+    fn into_into_dart(self) -> crate::api::PictureUse {
         self
     }
 }
@@ -6207,6 +6240,7 @@ impl SseEncode for crate::api::Draft {
         <u32>::sse_encode(self.width, serializer);
         <u32>::sse_encode(self.height, serializer);
         <u32>::sse_encode(self.duration, serializer);
+        <bool>::sse_encode(self.reduced, serializer);
         <Vec<u8>>::sse_encode(self.preview, serializer);
         <Vec<u8>>::sse_encode(self.data, serializer);
     }
@@ -6639,6 +6673,23 @@ impl SseEncode for crate::api::Picture {
         <u32>::sse_encode(self.width, serializer);
         <u32>::sse_encode(self.height, serializer);
         <Vec<u8>>::sse_encode(self.pixels, serializer);
+    }
+}
+
+impl SseEncode for crate::api::PictureUse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::PictureUse::Photo => 0,
+                crate::api::PictureUse::FullPhoto => 1,
+                crate::api::PictureUse::Sticker => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

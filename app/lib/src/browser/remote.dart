@@ -192,16 +192,18 @@ class RemoteTacita implements Tacita {
   Future<Uint8List> sticker({required int id}) => _ask('sticker', [id]);
 
   @override
-  Future<Draft> prepare({required List<int> data, required bool sticker}) =>
-      _ask('prepare', [_bytes(data), sticker]);
+  Future<Draft> prepare({
+    required List<int> data,
+    required PictureUse purpose,
+  }) => _ask('prepare', [_bytes(data), purpose]);
 
   @override
   Future<Draft> preparePixels({
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
-  }) => _ask('preparePixels', [width, height, _bytes(pixels), sticker]);
+    required PictureUse purpose,
+  }) => _ask('preparePixels', [width, height, _bytes(pixels), purpose]);
 
   /// They must first be made smaller, which a page cannot do yet.
   @override

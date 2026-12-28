@@ -303,7 +303,7 @@ abstract class RustLibApi extends BaseApi {
   Future<Draft> crateApiTacitaPrepare({
     required Tacita that,
     required List<int> data,
-    required bool sticker,
+    required PictureUse purpose,
   });
 
   Future<Draft> crateApiTacitaPreparePixels({
@@ -311,7 +311,7 @@ abstract class RustLibApi extends BaseApi {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
+    required PictureUse purpose,
   });
 
   Future<Draft> crateApiTacitaPrepareVideo({
@@ -2239,7 +2239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<Draft> crateApiTacitaPrepare({
     required Tacita that,
     required List<int> data,
-    required bool sticker,
+    required PictureUse purpose,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2250,7 +2250,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_list_prim_u_8_loose(data, serializer);
-          sse_encode_bool(sticker, serializer);
+          sse_encode_picture_use(purpose, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2263,7 +2263,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaPrepareConstMeta,
-        argValues: [that, data, sticker],
+        argValues: [that, data, purpose],
         apiImpl: this,
       ),
     );
@@ -2271,7 +2271,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiTacitaPrepareConstMeta => const TaskConstMeta(
     debugName: "Tacita_prepare",
-    argNames: ["that", "data", "sticker"],
+    argNames: ["that", "data", "purpose"],
   );
 
   @override
@@ -2280,7 +2280,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
+    required PictureUse purpose,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2293,7 +2293,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(width, serializer);
           sse_encode_u_32(height, serializer);
           sse_encode_list_prim_u_8_loose(pixels, serializer);
-          sse_encode_bool(sticker, serializer);
+          sse_encode_picture_use(purpose, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2306,7 +2306,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaPreparePixelsConstMeta,
-        argValues: [that, width, height, pixels, sticker],
+        argValues: [that, width, height, pixels, purpose],
         apiImpl: this,
       ),
     );
@@ -2315,7 +2315,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiTacitaPreparePixelsConstMeta =>
       const TaskConstMeta(
         debugName: "Tacita_prepare_pixels",
-        argNames: ["that", "width", "height", "pixels", "sticker"],
+        argNames: ["that", "width", "height", "pixels", "purpose"],
       );
 
   @override
@@ -3811,16 +3811,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Draft dco_decode_draft(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return Draft(
       kind: dco_decode_file_kind(arr[0]),
       format: dco_decode_file_format(arr[1]),
       width: dco_decode_u_32(arr[2]),
       height: dco_decode_u_32(arr[3]),
       duration: dco_decode_u_32(arr[4]),
-      preview: dco_decode_list_prim_u_8_strict(arr[5]),
-      data: dco_decode_list_prim_u_8_strict(arr[6]),
+      reduced: dco_decode_bool(arr[5]),
+      preview: dco_decode_list_prim_u_8_strict(arr[6]),
+      data: dco_decode_list_prim_u_8_strict(arr[7]),
     );
   }
 
@@ -4143,6 +4144,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: dco_decode_u_32(arr[1]),
       pixels: dco_decode_list_prim_u_8_strict(arr[2]),
     );
+  }
+
+  @protected
+  PictureUse dco_decode_picture_use(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PictureUse.values[raw as int];
   }
 
   @protected
@@ -4649,6 +4656,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_width = sse_decode_u_32(deserializer);
     var var_height = sse_decode_u_32(deserializer);
     var var_duration = sse_decode_u_32(deserializer);
+    var var_reduced = sse_decode_bool(deserializer);
     var var_preview = sse_decode_list_prim_u_8_strict(deserializer);
     var var_data = sse_decode_list_prim_u_8_strict(deserializer);
     return Draft(
@@ -4657,6 +4665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       width: var_width,
       height: var_height,
       duration: var_duration,
+      reduced: var_reduced,
       preview: var_preview,
       data: var_data,
     );
@@ -5107,6 +5116,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_height = sse_decode_u_32(deserializer);
     var var_pixels = sse_decode_list_prim_u_8_strict(deserializer);
     return Picture(width: var_width, height: var_height, pixels: var_pixels);
+  }
+
+  @protected
+  PictureUse sse_decode_picture_use(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PictureUse.values[inner];
   }
 
   @protected
@@ -5574,6 +5590,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.width, serializer);
     sse_encode_u_32(self.height, serializer);
     sse_encode_u_32(self.duration, serializer);
+    sse_encode_bool(self.reduced, serializer);
     sse_encode_list_prim_u_8_strict(self.preview, serializer);
     sse_encode_list_prim_u_8_strict(self.data, serializer);
   }
@@ -6009,6 +6026,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_picture_use(PictureUse self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_problem(Problem self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
@@ -6357,12 +6380,14 @@ class TacitaImpl extends RustOpaque implements Tacita {
 
   /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
   /// if it moves, an animation, or a sticker.
-  Future<Draft> prepare({required List<int> data, required bool sticker}) =>
-      RustLib.instance.api.crateApiTacitaPrepare(
-        that: this,
-        data: data,
-        sticker: sticker,
-      );
+  Future<Draft> prepare({
+    required List<int> data,
+    required PictureUse purpose,
+  }) => RustLib.instance.api.crateApiTacitaPrepare(
+    that: this,
+    data: data,
+    purpose: purpose,
+  );
 
   /// The same for a picture that only the system can read. `pixels` has red, green, blue
   /// and alpha for each, not multiplied.
@@ -6370,13 +6395,13 @@ class TacitaImpl extends RustOpaque implements Tacita {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
+    required PictureUse purpose,
   }) => RustLib.instance.api.crateApiTacitaPreparePixels(
     that: this,
     width: width,
     height: height,
     pixels: pixels,
-    sticker: sticker,
+    purpose: purpose,
   );
 
   /// Makes a video ready to be sent. The system has read `moment`, at its full size, and

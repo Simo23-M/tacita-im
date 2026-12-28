@@ -35,11 +35,12 @@ const relay = String.fromEnvironment('RELAY');
 }
 
 /// A picture made by the engine, as large as a small photo.
-Future<Uint8List> _photo() async {
+Future<Uint8List> _photo({int width = 300, int height = 200}) async {
   final recorder = ui.PictureRecorder();
   final paint = Paint()..color = const Color(0xFF2060A0);
-  Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 300, 200), paint);
-  final image = await recorder.endRecording().toImage(300, 200);
+  Canvas(recorder)
+      .drawRect(Rect.fromLTWH(0, 0, width * 1.0, height * 1.0), paint);
+  final image = await recorder.endRecording().toImage(width, height);
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   return data!.buffer.asUint8List();
 }
@@ -159,7 +160,10 @@ void main() {
     expect((await bob.chats()).single.theirName, 'Alice');
 
     // A photo goes from one to the other, and the relay keeps nothing of it.
-    final draft = await bob.prepare(data: await _photo(), sticker: false);
+    final draft = await bob.prepare(
+      data: await _photo(),
+      purpose: PictureUse.photo,
+    );
     expect((draft.kind, draft.width), (FileKind.photo, 300));
     await bob.sendFile(chat: chat, draft: draft, caption: 'il mare');
     await waitFor(find.text('il mare'));
@@ -178,9 +182,18 @@ void main() {
     await waitFor(shownPhoto);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    // One with more pixels than usual, first smaller and then whole.
+    final large = await _photo(width: 3000, height: 2000);
+    final smaller = await bob.prepare(data: large, purpose: PictureUse.photo);
+    expect((smaller.width, smaller.reduced), (2048, true));
+    final whole = await bob.prepare(data: large, purpose: PictureUse.fullPhoto);
+    expect((whole.width, whole.reduced), (3000, false));
     // A sticker that Bob has made.
     await bob.addSticker(
-      draft: await bob.prepare(data: await _photo(), sticker: true),
+      draft: await bob.prepare(
+        data: await _photo(),
+        purpose: PictureUse.sticker,
+      ),
     );
     final sticker = (await bob.stickers()).single.id;
     await bob.sendSticker(chat: chat, id: sticker);

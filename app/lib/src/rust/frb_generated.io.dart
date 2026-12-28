@@ -308,6 +308,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Picture dco_decode_picture(dynamic raw);
 
   @protected
+  PictureUse dco_decode_picture_use(dynamic raw);
+
+  @protected
   Problem dco_decode_problem(dynamic raw);
 
   @protected
@@ -626,6 +629,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Picture sse_decode_picture(SseDeserializer deserializer);
+
+  @protected
+  PictureUse sse_decode_picture_use(SseDeserializer deserializer);
 
   @protected
   Problem sse_decode_problem(SseDeserializer deserializer);
@@ -1030,6 +1036,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_picture(Picture self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_picture_use(PictureUse self, SseSerializer serializer);
 
   @protected
   void sse_encode_problem(Problem self, SseSerializer serializer);

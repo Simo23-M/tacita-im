@@ -66,7 +66,7 @@ void main() {
     final photo = File('../media/tests/samples/halves.heic').readAsBytesSync();
     await bob.sendFile(
       chat: chat,
-      draft: await bob.prepare(data: photo, sticker: false),
+      draft: await bob.prepare(data: photo, purpose: PictureUse.photo),
       caption: 'the sea',
     );
     await bob.sendFile(
@@ -114,7 +114,8 @@ void main() {
     // The page has loaded a picture, sent another and seen the answer.
     await until('the photo of the page', () async {
       final messages = await bob.messages(chat: chat, limit: 9);
-      return messages.any((it) => !it.outgoing && it.file != null);
+      // With all its pixels.
+      return messages.any((it) => !it.outgoing && it.file?.width == 3000);
     });
     await until('the message after the fall', () async {
       final messages = await bob.messages(chat: chat, limit: 9);

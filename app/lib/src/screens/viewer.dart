@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,8 +42,11 @@ class ViewerScreen extends StatelessWidget {
     final strings = Strings.of(context);
     final model = ModelScope.read(context);
     final view = View.of(context);
-    // Enough to enlarge it a little.
-    final side = (view.physicalSize.longestSide * 1.5).round().clamp(640, 2048);
+    // Enough to enlarge it a little. In a page it has to come from the device.
+    final side = (view.physicalSize.longestSide * 1.5).round().clamp(
+      640,
+      kIsWeb ? 2048 : 4096,
+    );
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(

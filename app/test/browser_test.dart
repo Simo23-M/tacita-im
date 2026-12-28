@@ -80,6 +80,7 @@ void main() {
         width: 1,
         height: 2,
         duration: 3,
+        reduced: true,
         preview: Uint8List(1),
         data: Uint8List(70000),
       ),

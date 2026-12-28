@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -155,10 +156,10 @@ Future<ui.FrameInfo> _draw(Picture picture, Duration duration) {
 Future<Draft> prepare(
   Tacita tacita,
   Uint8List data, {
-  bool sticker = false,
+  PictureUse purpose = PictureUse.photo,
 }) async {
   try {
-    return await tacita.prepare(data: data, sticker: sticker);
+    return await tacita.prepare(data: data, purpose: purpose);
   } on Problem catch (problem) {
     if (problem != Problem.badPicture) rethrow;
     final (width, height, pixels) = await _decode(data) ?? (throw problem);
@@ -166,19 +167,25 @@ Future<Draft> prepare(
       width: width,
       height: height,
       pixels: pixels,
-      sticker: sticker,
+      purpose: purpose,
     );
   }
 }
 
+/// As many pixels as a photo can have when it is sent, so that Rust decides how many to keep.
 Future<(int, int, Uint8List)?> _decode(Uint8List data) async {
-  const side = 2048;
+  // In a page they have to reach the device, one by one.
+  const most = kIsWeb ? 2048 * 2048 : 16000000;
   try {
     final codec = await ui.instantiateImageCodecWithSize(
       await ui.ImmutableBuffer.fromUint8List(data),
-      getTargetSize: (width, height) => width > height
-          ? ui.TargetImageSize(width: width < side ? width : side)
-          : ui.TargetImageSize(height: height < side ? height : side),
+      getTargetSize: (width, height) {
+        final scale = min(1.0, sqrt(most / (width * height)));
+        return ui.TargetImageSize(
+          width: max(1, (width * scale).floor()),
+          height: max(1, (height * scale).floor()),
+        );
+      },
     );
     final image = (await codec.getNextFrame()).image;
     codec.dispose();

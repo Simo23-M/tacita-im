@@ -361,8 +361,20 @@ pub struct Draft {
     pub width: u32,
     pub height: u32,
     pub duration: u32,
+    /// Whether it was a photo with more pixels, which [`PictureUse::FullPhoto`] keeps.
+    pub reduced: bool,
     pub preview: Vec<u8>,
     pub data: Vec<u8>,
+}
+
+/// What a picture is chosen for.
+#[derive(Clone, Copy)]
+pub enum PictureUse {
+    /// As large as a screen needs.
+    Photo,
+    /// As large as it is, or as the others can read.
+    FullPhoto,
+    Sticker,
 }
 
 /// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
@@ -605,16 +617,16 @@ impl Tacita {
 
     /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
     /// if it moves, an animation, or a sticker.
-    pub fn prepare(&self, data: Vec<u8>, sticker: bool) -> Result<Draft, Problem> {
-        let prepared = match sticker {
-            true => tacita_media::sticker(&data),
-            false => tacita_media::prepare(&data),
+    pub fn prepare(&self, data: Vec<u8>, purpose: PictureUse) -> Result<Draft, Problem> {
+        let prepared = match size_for(purpose) {
+            None => tacita_media::sticker(&data),
+            Some(size) => tacita_media::prepare(&data, size),
         };
         let prepared = prepared.map_err(from_media)?;
-        let kind = match (sticker, prepared.animated) {
-            (true, _) => FileKind::Sticker,
-            (false, true) => FileKind::Animation,
-            (false, false) => FileKind::Photo,
+        let kind = match (purpose, prepared.animated) {
+            (PictureUse::Sticker, _) => FileKind::Sticker,
+            (_, true) => FileKind::Animation,
+            (_, false) => FileKind::Photo,
         };
         Ok(draft(kind, prepared))
     }
@@ -626,16 +638,16 @@ impl Tacita {
         width: u32,
         height: u32,
         pixels: Vec<u8>,
-        sticker: bool,
+        purpose: PictureUse,
     ) -> Result<Draft, Problem> {
-        let (kind, prepared) = match sticker {
-            true => (
+        let (kind, prepared) = match size_for(purpose) {
+            None => (
                 FileKind::Sticker,
                 tacita_media::sticker_pixels(width, height, pixels),
             ),
-            false => (
+            Some(size) => (
                 FileKind::Photo,
-                tacita_media::prepare_pixels(width, height, pixels),
+                tacita_media::prepare_pixels(width, height, pixels, size),
             ),
         };
         Ok(draft(kind, prepared.map_err(from_media)?))
@@ -859,11 +871,11 @@ impl Tacita {
     /// Adds the sticker in a message to those kept.
     pub fn add_received_sticker(&self, message: i64) -> Result<(), Problem> {
         // Prepared again: whoever sent it may have hidden something in it.
-        self.add_sticker(self.prepare(self.file(message)?, true)?)
+        self.add_sticker(self.prepare(self.file(message)?, PictureUse::Sticker)?)
     }
 
     pub fn send_sticker(&self, chat: String, id: i64) -> Result<(), Problem> {
-        let draft = self.prepare(self.sticker(id)?, true)?;
+        let draft = self.prepare(self.sticker(id)?, PictureUse::Sticker)?;
         // It becomes the last used.
         self.keep_sticker(&draft)?;
         self.send_file(chat, draft, String::new())
@@ -1532,6 +1544,15 @@ fn to_format(format: FileFormat) -> media::Format {
     }
 }
 
+/// How large a photo can be. `None` for a sticker, which has a size of its own.
+fn size_for(purpose: PictureUse) -> Option<tacita_media::Size> {
+    match purpose {
+        PictureUse::Photo => Some(tacita_media::Size::Usual),
+        PictureUse::FullPhoto => Some(tacita_media::Size::Full),
+        PictureUse::Sticker => None,
+    }
+}
+
 fn draft(kind: FileKind, prepared: tacita_media::Prepared) -> Draft {
     Draft {
         kind,
@@ -1547,6 +1568,7 @@ fn draft(kind: FileKind, prepared: tacita_media::Prepared) -> Draft {
         width: prepared.width,
         height: prepared.height,
         duration: 0,
+        reduced: prepared.reduced,
         preview: prepared.preview,
         data: prepared.data,
     }

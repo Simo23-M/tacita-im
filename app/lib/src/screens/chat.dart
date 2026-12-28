@@ -415,7 +415,12 @@ class _ConversationState extends State<_Conversation> {
       unawaited(
         navigator.push(
           MaterialPageRoute<void>(
-            builder: (_) => SendFileScreen(chat: widget.id, draft: draft),
+            builder: (_) => SendFileScreen(
+              chat: widget.id,
+              draft: draft,
+              whole: () =>
+                  prepare(model.tacita, data, purpose: PictureUse.fullPhoto),
+            ),
           ),
         ),
       );

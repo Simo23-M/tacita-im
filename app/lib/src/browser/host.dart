@@ -115,15 +115,17 @@ final _methods = <String, _Method>{
   'stickers': _reads((tacita, _) => tacita.stickers()),
   'sticker': _reads((tacita, from) => tacita.sticker(id: from.integer())),
   'prepare': _reads(
-    (tacita, from) =>
-        tacita.prepare(data: from.next<Uint8List>(), sticker: from.next()),
+    (tacita, from) => tacita.prepare(
+      data: from.next<Uint8List>(),
+      purpose: from.choice(PictureUse.values),
+    ),
   ),
   'preparePixels': _reads(
     (tacita, from) => tacita.preparePixels(
       width: from.integer(),
       height: from.integer(),
       pixels: from.next<Uint8List>(),
-      sticker: from.next(),
+      purpose: from.choice(PictureUse.values),
     ),
   ),
   'refresh': _reads((tacita, _) => tacita.refresh()),
@@ -260,7 +262,7 @@ Future<Uint8List> _picture(Tacita tacita, Fields from) async {
     height: picture.height,
     pixels: picture.pixels,
     // The only ones that can be transparent.
-    sticker: transparent,
+    purpose: transparent ? PictureUse.sticker : PictureUse.photo,
   );
   return draft.data;
 }

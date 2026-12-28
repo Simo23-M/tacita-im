@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `size_for`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -181,7 +181,7 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
   /// if it moves, an animation, or a sticker.
-  Future<Draft> prepare({required List<int> data, required bool sticker});
+  Future<Draft> prepare({required List<int> data, required PictureUse purpose});
 
   /// The same for a picture that only the system can read. `pixels` has red, green, blue
   /// and alpha for each, not multiplied.
@@ -189,7 +189,7 @@ abstract class Tacita implements RustOpaqueInterface {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
+    required PictureUse purpose,
   });
 
   /// Makes a video ready to be sent. The system has read `moment`, at its full size, and
@@ -829,6 +829,9 @@ class Draft {
   final int width;
   final int height;
   final int duration;
+
+  /// Whether it was a photo with more pixels, which [`PictureUse::FullPhoto`] keeps.
+  final bool reduced;
   final Uint8List preview;
   final Uint8List data;
 
@@ -838,6 +841,7 @@ class Draft {
     required this.width,
     required this.height,
     required this.duration,
+    required this.reduced,
     required this.preview,
     required this.data,
   });
@@ -849,6 +853,7 @@ class Draft {
       width.hashCode ^
       height.hashCode ^
       duration.hashCode ^
+      reduced.hashCode ^
       preview.hashCode ^
       data.hashCode;
 
@@ -862,6 +867,7 @@ class Draft {
           width == other.width &&
           height == other.height &&
           duration == other.duration &&
+          reduced == other.reduced &&
           preview == other.preview &&
           data == other.data;
 }
@@ -1179,6 +1185,16 @@ class Picture {
           width == other.width &&
           height == other.height &&
           pixels == other.pixels;
+}
+
+/// What a picture is chosen for.
+enum PictureUse {
+  /// As large as a screen needs.
+  photo,
+
+  /// As large as it is, or as the others can read.
+  fullPhoto,
+  sticker,
 }
 
 /// What went wrong, in the terms of someone using the app.

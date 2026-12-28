@@ -380,6 +380,9 @@
   "voice": "Voice message",
   "videoNote": "Video message",
   "captionHint": "Add a caption",
+  "photoSmaller": "Smaller",
+  "photoWhole": "Full resolution",
+  "photoEnlarging": "Preparing every pixel…",
   "cleaned": "Without place, date or device",
   "megabytes": "{value} MB",
   "@megabytes": {

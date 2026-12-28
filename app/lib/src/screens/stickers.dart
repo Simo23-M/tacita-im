@@ -67,7 +67,7 @@ class _StickersState extends State<_Stickers> {
       final data = await system.pick();
       if (data == null) return;
       await tacita.addSticker(
-        draft: await prepare(tacita, data, sticker: true),
+        draft: await prepare(tacita, data, purpose: PictureUse.sticker),
       );
     });
     if (mounted) setState(() => _adding = false);

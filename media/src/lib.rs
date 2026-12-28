@@ -22,7 +22,7 @@ pub use animation::Frames;
 pub use recording::{BARS, is_video, video, voice};
 pub use still::{prepare, prepare_pixels, sticker, sticker_pixels, view};
 
-/// Longest side of a photo that is sent, in pixels.
+/// Longest side of a photo that is sent with [`Size::Usual`], in pixels.
 pub const PHOTO_SIDE: u32 = 2048;
 /// The same for a sticker.
 pub const STICKER_SIDE: u32 = 512;
@@ -33,7 +33,7 @@ pub const MAX_PREVIEW: usize = 16 * 1024;
 
 /// Most pixels in a photo of this device's owner. It has to fit in memory.
 const MAX_OWN: u64 = 64_000_000;
-/// Most pixels in a picture from someone else. Those that Tacita sends have far fewer.
+/// Most pixels in a picture from someone else, and so in one that is sent.
 const MAX_THEIRS: u64 = 16_000_000;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -59,6 +59,15 @@ pub enum Format {
     Ogg,
 }
 
+/// How much of a photo to send.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Size {
+    /// Enough for a screen: at most [`PHOTO_SIDE`] pixels long.
+    Usual,
+    /// Every pixel, or as many as the others can read.
+    Full,
+}
+
 /// Ready to be sent.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Prepared {
@@ -68,6 +77,8 @@ pub struct Prepared {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
+    /// Whether it was a photo with more pixels than this.
+    pub reduced: bool,
     /// The first moment, as a small JPEG. For a voice, how loud each [`BARS`] is.
     pub preview: Vec<u8>,
 }

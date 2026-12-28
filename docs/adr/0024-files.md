@@ -46,7 +46,9 @@ which would stay on the disk without encryption. Saving one elsewhere is a choic
 the app says that it is then no longer protected.
 
 **Pictures are written again before leaving.** Photos become JPEG, at most 2048 pixels
-long. Only the pixels are copied, so place, date and device stay behind. Animations keep
+long, or as large as they are if the person asks: up to 16 million pixels, the most that
+any version of the app accepts from others. Either way only the pixels are copied, so place,
+date and device stay behind. Animations keep
 their frames and lose everything else.
 
 **What arrives is read in Rust,** by decoders that contain no unsafe code or, for JPEG,
