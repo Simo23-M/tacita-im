@@ -51,11 +51,13 @@ class FakeSystem {
     );
     media.attach(tester);
     calls.attach(tester);
+    video.attach(tester);
     return System();
   }
 
   final media = FakeMedia();
   final calls = FakeCalls();
+  final video = FakeVideo();
 
   /// Calls Dart from the system's side.
   Future<void> call(WidgetTester tester, String method) async {
@@ -219,6 +221,13 @@ class FakeCalls {
   bool loud = false;
   bool covers = false;
 
+  /// Whether what the camera sees is on the screen.
+  bool watched = false;
+
+  /// Whether the last call that has rung is a video call.
+  bool? withVideo;
+  int watches = 0;
+
   /// Everything that was asked, except what is told again without a change.
   final asked = <String>[];
 
@@ -242,6 +251,7 @@ class FakeCalls {
         return unlocks;
       case 'ring':
         doing = 'ring';
+        withVideo = call.arguments['video'] as bool;
         notice = call.arguments['notice'] as bool
             ? call.arguments['name'] as String
             : null;
@@ -253,11 +263,84 @@ class FakeCalls {
         return microphone;
       case 'loud':
         loud = call.arguments as bool;
+      case 'watch':
+        watched = call.arguments as bool;
+        watches++;
       case 'stop':
         doing = null;
         notice = null;
       case 'cover':
         covers = call.arguments as bool;
+    }
+    return null;
+  }
+}
+
+/// Answers as `Video.kt` and `video.cc` do.
+class FakeVideo {
+  static const _name = 'im.tacita.app/video';
+
+  /// Whether the person allows the camera, and whether it then opens.
+  bool allowed = true;
+  bool camera = true;
+
+  /// Until when the person is deciding, and the camera is opening.
+  Completer<void>? asking;
+  Completer<void>? opening;
+
+  /// The first picture comes before anything else.
+  bool early = false;
+
+  /// Which camera is open: `front` or `back`.
+  String? filming;
+
+  /// Whether what arrives is being drawn.
+  bool looking = false;
+
+  late WidgetTester _tester;
+
+  void attach(WidgetTester tester) {
+    _tester = tester;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel(_name),
+      _handle,
+    );
+  }
+
+  /// The first picture, of this camera (`filmed`) or of the other (`seen`).
+  Future<void> show(WidgetTester tester, String what, Size size) async {
+    await _call(tester, _name, what, {
+      'width': size.width.round(),
+      'height': size.height.round(),
+    });
+    if (!early) await tester.pump();
+  }
+
+  /// Someone unplugs the camera.
+  Future<void> unplug(WidgetTester tester) async {
+    await _call(tester, _name, 'broken');
+    await tester.pump();
+  }
+
+  Future<Object?> _handle(MethodCall call) async {
+    switch (call.method) {
+      case 'allow':
+        await asking?.future;
+        return allowed;
+      case 'film':
+        await opening?.future;
+        if (!camera) return null;
+        if (early) await show(_tester, 'filmed', const Size(480, 640));
+        filming = call.arguments['front'] as bool ? 'front' : 'back';
+        return 7;
+      case 'stop':
+        filming = null;
+      case 'look':
+        if (early) await show(_tester, 'seen', const Size(480, 640));
+        looking = true;
+        return 8;
+      case 'lookAway':
+        looking = false;
     }
     return null;
   }

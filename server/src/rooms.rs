@@ -26,10 +26,10 @@ pub const PROTOCOL: &str = "tacita-call";
 
 /// Largest packet, in bytes. Others end the connection.
 const MAX_PACKET: usize = 1200;
-/// How many packets can wait for a slow side: a second of voice.
-const WAITING: usize = 50;
-/// Bytes each side can send in a second. A voice needs less than a third.
-const MAX_RATE: usize = 32 * 1024;
+/// Tells whoever joins how many bytes it can send in a second.
+pub const RATE: &str = "tacita-rate";
+/// How many packets can wait for a slow side: a second of pictures.
+const WAITING: usize = 150;
 /// A side that is silent for longer has gone.
 const SILENCE: Duration = Duration::from_secs(30);
 /// How long a packet can take to leave.
@@ -38,8 +38,12 @@ const SLOWNESS: Duration = Duration::from_secs(10);
 const MAX_ROOMS: usize = 1000;
 
 /// Copies share the same rooms.
-#[derive(Clone, Default)]
-pub struct Rooms(Arc<Mutex<State>>);
+#[derive(Clone)]
+pub struct Rooms {
+    state: Arc<Mutex<State>>,
+    /// Bytes each side can send in a second.
+    pub rate: u32,
+}
 
 #[derive(Default)]
 struct State {
@@ -55,10 +59,17 @@ struct Place {
 }
 
 impl Rooms {
+    pub fn new(rate: u32) -> Self {
+        Self {
+            state: Arc::default(),
+            rate,
+        }
+    }
+
     /// Takes the place of `side` in a room. Whoever had it is sent away: it is the same
     /// device, whose old connection was lost.
     pub fn join(&self, room: Id, side: usize) -> Result<Seat, StatusCode> {
-        let mut state = lock(&self.0);
+        let mut state = lock(&self.state);
         if !state.rooms.contains_key(&room) {
             if side != 0 {
                 return Err(StatusCode::NOT_FOUND);
@@ -95,7 +106,7 @@ struct Taken {
 impl Taken {
     /// Gives a packet to the other side, if it is there and not too slow.
     fn pass_on(&self, packet: Bytes) {
-        let state = lock(&self.rooms.0);
+        let state = lock(&self.rooms.state);
         let places = state.rooms.get(&self.room);
         if let Some(other) = places.and_then(|places| places[1 - self.side].as_ref()) {
             let _ = other.packets.try_send(packet);
@@ -105,7 +116,7 @@ impl Taken {
 
 impl Drop for Taken {
     fn drop(&mut self) {
-        let mut state = lock(&self.rooms.0);
+        let mut state = lock(&self.rooms.state);
         let Some(places) = state.rooms.get_mut(&self.room) else {
             return;
         };
@@ -139,7 +150,7 @@ impl Seat {
 }
 
 async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<()> {
-    let mut allowance = Allowance::new(Instant::now());
+    let mut allowance = Allowance::new(place.rooms.rate, Instant::now());
     loop {
         let read = async {
             let length = usize::from(reader.read_u16().await?);
@@ -177,21 +188,23 @@ async fn write(
 
 /// How much one side can still send now. It comes back evenly, up to a second's worth.
 struct Allowance {
+    rate: f64,
     left: f64,
     at: Instant,
 }
 
 impl Allowance {
-    fn new(now: Instant) -> Self {
+    fn new(rate: u32, now: Instant) -> Self {
         Self {
-            left: MAX_RATE as f64,
+            rate: rate.into(),
+            left: rate.into(),
             at: now,
         }
     }
 
     fn take(&mut self, bytes: usize, now: Instant) -> bool {
-        let back = (now - self.at).as_secs_f64() * MAX_RATE as f64;
-        self.left = (self.left + back).min(MAX_RATE as f64);
+        let back = (now - self.at).as_secs_f64() * self.rate;
+        self.left = (self.left + back).min(self.rate);
         self.at = now;
         let allowed = self.left >= bytes as f64;
         if allowed {
@@ -209,6 +222,11 @@ mod tests {
     use super::*;
 
     const ROOM: Id = [1; 16];
+    const MAX_RATE: usize = 64 * 1024;
+
+    fn rooms() -> Rooms {
+        Rooms::new(MAX_RATE as u32)
+    }
 
     /// Joins, and returns the other end of the connection.
     fn join(rooms: &Rooms, side: usize) -> Result<DuplexStream, StatusCode> {
@@ -230,14 +248,14 @@ mod tests {
     }
 
     async fn gone(rooms: &Rooms) {
-        while !lock(&rooms.0).rooms.is_empty() {
+        while !lock(&rooms.state).rooms.is_empty() {
             sleep(Duration::from_millis(1)).await;
         }
     }
 
     #[tokio::test]
     async fn packets_go_to_the_other_side_only() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         assert_eq!(join(&rooms, 1).err(), Some(StatusCode::NOT_FOUND));
         let mut caller = join(&rooms, 0).unwrap();
         // Nobody is there: it is lost.
@@ -262,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_connection_takes_the_place_of_the_old_one() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let mut caller = join(&rooms, 0).unwrap();
         let mut old = join(&rooms, 1).unwrap();
         let mut new = join(&rooms, 1).unwrap();
@@ -277,7 +295,7 @@ mod tests {
 
     #[tokio::test]
     async fn too_much_is_lost_and_too_large_ends_the_connection() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let mut caller = join(&rooms, 0).unwrap();
         let mut callee = join(&rooms, 1).unwrap();
         for _ in 0..WAITING {
@@ -299,7 +317,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn those_who_stay_silent_are_sent_away() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let mut caller = join(&rooms, 0).unwrap();
         let start = Instant::now();
         assert!(receive(&mut caller).await.is_err());
@@ -309,7 +327,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_side_that_reads_nothing_does_not_stop_the_other() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let mut caller = join(&rooms, 0).unwrap();
         let _callee = join(&rooms, 1).unwrap();
         for _ in 0..1000 {
@@ -318,12 +336,12 @@ mod tests {
         }
         // It was sent away for being slow.
         let places = |state: &State| state.rooms[&ROOM].each_ref().map(Option::is_some);
-        assert_eq!(places(&lock(&rooms.0)), [true, false]);
+        assert_eq!(places(&lock(&rooms.state)), [true, false]);
     }
 
     #[test]
     fn there_is_a_limit_to_the_rooms() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let id = |n: usize| (n as u128).to_be_bytes();
         let mut seats: Vec<_> = (0..MAX_ROOMS).map(|n| rooms.join(id(n), 0)).collect();
         let full = rooms.join(id(MAX_ROOMS), 0).err();
@@ -336,7 +354,7 @@ mod tests {
     #[test]
     fn the_allowance_comes_back_with_time() {
         let start = Instant::now();
-        let mut allowance = Allowance::new(start);
+        let mut allowance = Allowance::new(MAX_RATE as u32, start);
         assert!(allowance.take(MAX_RATE, start));
         assert!(!allowance.take(1, start));
         let half = start + Duration::from_millis(500);

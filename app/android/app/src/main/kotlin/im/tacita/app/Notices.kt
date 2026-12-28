@@ -69,13 +69,14 @@ class Notices(private val context: Context) {
     /**
      * Someone is calling. On a phone that nobody is using it opens the app, as calls do.
      */
-    fun ring(name: String) {
-        val public = builder(CALLS).setContentTitle(context.getString(R.string.incoming_call)).build()
+    fun ring(name: String, video: Boolean) {
+        val text = context.getString(if (video) R.string.incoming_video_call else R.string.incoming_call)
+        val public = builder(CALLS).setContentTitle(text).build()
         val open = open(null)
         val style = NotificationCompat.CallStyle.forIncomingCall(person(name), decline(), answer())
         val notification = builder(CALLS)
             .setStyle(style)
-            .setContentText(context.getString(R.string.incoming_call))
+            .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

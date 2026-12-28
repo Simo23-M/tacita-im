@@ -6,8 +6,10 @@
 //! Every packet says what its sender is doing, so losing one, or the whole line for a
 //! while, does not leave the two sides in disagreement.
 
+use std::collections::VecDeque;
 use std::io;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,6 +18,7 @@ use tacita_core::call::{CallSecret, Cipher, Side};
 
 use crate::line::{self, Cutter};
 use crate::relay::Error;
+use crate::video::{self, Assembler, Order, Pace, Picture};
 
 /// How long the phone of the other side rings.
 const RINGS_FOR: Duration = Duration::from_secs(60);
@@ -33,9 +36,11 @@ const SUSPICIOUS: Duration = Duration::from_secs(4);
 const RETRY: Duration = Duration::from_secs(1);
 /// How often to look at the clock.
 const TICK: Duration = Duration::from_millis(200);
-/// Packets that can wait to leave: a fifth of a second of voice. What comes later is lost,
+/// Packets of voice that can wait to leave: a fifth of a second of voice. What comes later is lost,
 /// which is better than hearing everything late.
 const WAITING: usize = 10;
+/// The same for pictures: two of the largest. [`Pace`] stops much earlier.
+const WAITING_PICTURES: usize = 256;
 
 /// What this side of a call is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,18 @@ const TALKS: u8 = 1;
 const HUNG_UP: u8 = 2;
 const DECLINED: u8 = 3;
 const BUSY: u8 = 4;
+/// Followed by a piece of a picture: see [`video::split`]. The sender is also talking.
+const SHOWS: u8 = 5;
+/// Followed by the number of the last picture that arrived, and by what this side does with
+/// pictures. Whoever never says it comes from before there were any, and ignores both.
+const SEES: u8 = 6;
+
+/// It cannot show anything until a key picture.
+const WANTS_KEY: u8 = 1;
+/// Someone is looking at the pictures: sending them is not a waste.
+const LOOKS: u8 = 2;
+/// Its camera is on. Before an answer it comes after [`WAITS`], and announces a video call.
+const FILMS: u8 = 4;
 
 /// The rules of a call, seen by one side.
 struct Talk {
@@ -188,6 +205,10 @@ pub struct State {
     pub weak: bool,
     /// How long they have been talking.
     pub talked: Duration,
+    /// The camera of the other side is on. While it rings, it will be.
+    pub films: bool,
+    /// The other side can receive pictures.
+    pub sees: bool,
 }
 
 impl State {
@@ -196,6 +217,8 @@ impl State {
             phase,
             weak: false,
             talked: Duration::ZERO,
+            films: false,
+            sees: false,
         }
     }
 }
@@ -208,6 +231,8 @@ pub enum Event {
     Phase(State),
     /// Sound from the other side, with a number that grows. Some may be missing.
     Voice(u64, Vec<u8>),
+    /// What the camera of the other side sees.
+    Picture(Picture),
     /// Why it has [`Ending::Failed`]. Comes before that.
     Failed(Error),
 }
@@ -218,6 +243,10 @@ enum Command {
     Refuse,
     Leave,
     Voice(Vec<u8>),
+    Film(bool),
+    Look(bool),
+    StartAgain,
+    Picture(Vec<u8>),
     /// From the line with this number.
     Joined(u32, Result<Option<Line>, Error>),
     Packet(u32, Vec<u8>),
@@ -226,25 +255,38 @@ enum Command {
 
 /// A call that is running. Copies are of the same call.
 #[derive(Clone)]
-pub struct Call(Sender<Command>);
+pub struct Call {
+    commands: Sender<Command>,
+    pace: Arc<Mutex<Pace>>,
+}
 
 impl Call {
     /// Calls someone, or goes where someone is calling from. `on_event` is called from the
-    /// thread of the call, with the call itself: what takes time holds it up.
+    /// thread of the call, with the call itself: what takes time holds it up. `films` is
+    /// whether this side's camera is on, or will be.
     pub fn start(
         relay: RelayAddress,
         secret: CallSecret,
         side: Side,
+        films: bool,
         on_event: impl FnMut(&Self, Event) + Send + 'static,
     ) -> tacita_core::Result<Self> {
         let (commands, arriving) = mpsc::channel();
-        let call = Self(commands);
+        let call = Self {
+            commands,
+            pace: Arc::new(Mutex::new(Pace::new(Instant::now()))),
+        };
         let running = Running {
-            cipher: secret.cipher(side)?,
+            cipher: Arc::new(Mutex::new(secret.cipher(side)?)),
             relay,
             secret,
             talk: Talk::new(side, Instant::now()),
-            told: (Phase::Reaching, false),
+            films,
+            looks: false,
+            other: None,
+            announced: false,
+            assembler: Assembler::default(),
+            told: State::new(Phase::Reaching),
             on_event: Box::new(on_event),
             itself: call.clone(),
             attempt: 0,
@@ -259,36 +301,141 @@ impl Call {
     // If the call has ended nobody listens, and that is fine.
 
     pub fn answer(&self) {
-        let _ = self.0.send(Command::Answer);
+        let _ = self.commands.send(Command::Answer);
     }
 
     /// Ends the call, or declines it.
     pub fn hang_up(&self) {
-        let _ = self.0.send(Command::HangUp);
+        let _ = self.commands.send(Command::HangUp);
     }
 
     /// Tells the caller that this device is in another call.
     pub fn refuse(&self) {
-        let _ = self.0.send(Command::Refuse);
+        let _ = self.commands.send(Command::Refuse);
     }
 
     /// Ends the call without telling the other side, which is ending it too. No event
     /// follows.
     pub fn leave(&self) {
-        let _ = self.0.send(Command::Leave);
+        let _ = self.commands.send(Command::Leave);
     }
 
     /// Sends a piece of sound. It is lost if nobody has answered yet.
     pub fn speak(&self, voice: Vec<u8>) {
-        let _ = self.0.send(Command::Voice(voice));
+        let _ = self.commands.send(Command::Voice(voice));
+    }
+
+    /// Says whether this side's camera is on.
+    pub fn film(&self, on: bool) {
+        let _ = self.commands.send(Command::Film(on));
+    }
+
+    /// Whether to send what the camera sees now, and how. Ask before each picture, and
+    /// [`Call::show`] it only if there is an answer.
+    pub fn next_picture(&self) -> Option<Order> {
+        lock(&self.pace).next(Instant::now())
+    }
+
+    /// Sends a picture in VP8.
+    pub fn show(&self, picture: Vec<u8>) {
+        let _ = self.commands.send(Command::Picture(picture));
+    }
+
+    /// Says whether anybody looks at the pictures of the other side. Without, none arrive.
+    pub fn look(&self, on: bool) {
+        let _ = self.commands.send(Command::Look(on));
+    }
+
+    /// The pictures that arrived could not be shown: asks for one that stands alone.
+    pub fn start_again(&self) {
+        let _ = self.commands.send(Command::StartAgain);
     }
 }
 
 /// A connection to the room.
 struct Line {
-    packets: SyncSender<Vec<u8>>,
+    leaving: Arc<Leaving>,
     cutter: Cutter,
     since: Instant,
+    /// What the relay lets this side send: see [`Pace::allow`].
+    rate: Option<u32>,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        lock(&self.leaving.packets).ended = true;
+        self.leaving.changed.notify_one();
+    }
+}
+
+/// What waits to leave on a line. It is encrypted only when it goes, because numbers must
+/// grow and the voice goes first.
+#[derive(Default)]
+struct Leaving {
+    packets: Mutex<Packets>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Packets {
+    voice: VecDeque<Vec<u8>>,
+    pictures: VecDeque<Vec<u8>>,
+    /// The line ends after the last word. Pictures are not waited for.
+    ended: bool,
+}
+
+impl Leaving {
+    fn say(&self, packet: Vec<u8>) {
+        let mut packets = lock(&self.packets);
+        if packets.voice.len() < WAITING {
+            packets.voice.push_back(packet);
+            self.changed.notify_one();
+        }
+    }
+
+    /// The last word, which is never lost.
+    fn say_goodbye(&self, packet: Vec<u8>) {
+        lock(&self.packets).voice.push_back(packet);
+        self.changed.notify_one();
+    }
+
+    /// All the pieces or none.
+    fn show(&self, pieces: Vec<Vec<u8>>) {
+        let mut packets = lock(&self.packets);
+        if packets.pictures.len() + pieces.len() <= WAITING_PICTURES {
+            packets.pictures.extend(pieces);
+            self.changed.notify_one();
+        }
+    }
+
+    /// Waits for the next to go. `None` once the line has ended.
+    fn next(&self) -> Option<Vec<u8>> {
+        let mut packets = lock(&self.packets);
+        loop {
+            if let Some(packet) = packets.voice.pop_front() {
+                return Some(packet);
+            }
+            if packets.ended {
+                return None;
+            }
+            if let Some(packet) = packets.pictures.pop_front() {
+                return Some(packet);
+            }
+            let changed = self.changed.wait(packets);
+            packets = changed.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the other side says about pictures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Sight {
+    films: bool,
+    looks: bool,
 }
 
 type OnEvent = Box<dyn FnMut(&Call, Event) + Send>;
@@ -296,10 +443,17 @@ type OnEvent = Box<dyn FnMut(&Call, Event) + Send>;
 struct Running {
     relay: RelayAddress,
     secret: CallSecret,
-    cipher: Cipher,
+    cipher: Arc<Mutex<Cipher>>,
     talk: Talk,
-    /// The phase and weakness of the last event.
-    told: (Phase, bool),
+    films: bool,
+    looks: bool,
+    /// Once it has said something.
+    other: Option<Sight>,
+    /// The caller has said that it will film.
+    announced: bool,
+    assembler: Assembler,
+    /// The state of the last event, except for the time.
+    told: State,
     on_event: OnEvent,
     itself: Call,
     /// Grows with each line. What comes from the old ones does not count.
@@ -315,6 +469,7 @@ impl Running {
         self.join();
         let mut spoke = Instant::now();
         let mut looked = Instant::now();
+        let mut described = Instant::now();
         loop {
             match arriving.recv_timeout(TICK.saturating_sub(looked.elapsed())) {
                 Ok(Command::Leave) => return,
@@ -324,7 +479,12 @@ impl Running {
                         spoke = Instant::now();
                     }
                 }
-                Ok(command) => self.obey(command),
+                Ok(command) => {
+                    if self.obey(command) {
+                        self.say_what_it_sees();
+                        described = Instant::now();
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 // Impossible while this holds a sender.
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -334,8 +494,11 @@ impl Running {
                 looked = Instant::now();
                 self.look_around(looked);
             }
-            let changed = self.told.0 != self.talk.phase;
+            let changed = self.told.phase != self.talk.phase;
             self.tell();
+            let looks = self.other.is_some_and(|other| other.looks);
+            let shows = self.talk.phase == Phase::Talking && self.films && looks;
+            lock(&self.itself.pace).open(shows);
             if matches!(self.talk.phase, Phase::Ended(_)) {
                 return self.say_goodbye();
             }
@@ -343,17 +506,37 @@ impl Running {
                 self.say(&[]);
                 spoke = Instant::now();
             }
+            if changed || described.elapsed() >= REPEAT {
+                self.say_what_it_sees();
+                described = Instant::now();
+            }
         }
     }
 
-    fn obey(&mut self, command: Command) {
+    /// Returns whether the other side should know at once what this one does with pictures.
+    fn obey(&mut self, command: Command) -> bool {
         let now = Instant::now();
         match command {
+            Command::Film(on) => {
+                self.films = on;
+                return true;
+            }
+            Command::Look(on) => {
+                self.looks = on;
+                self.assembler.start_again();
+                return true;
+            }
+            Command::StartAgain => {
+                self.assembler.start_again();
+                return true;
+            }
+            Command::Picture(picture) => self.show(&picture, now),
             Command::Answer => self.talk.answer(now),
             Command::HangUp => self.talk.hang_up(),
             Command::Refuse => self.talk.end(Ending::Busy),
             Command::Joined(attempt, line) if attempt == self.attempt => match line {
                 Ok(Some(line)) => {
+                    lock(&self.itself.pace).allow(line.rate);
                     self.line = Some(line);
                     self.say(&[]);
                     if !std::mem::replace(&mut self.joined, true) {
@@ -372,7 +555,7 @@ impl Running {
                 Err(_) => self.retry = Some(now + RETRY),
             },
             Command::Packet(attempt, packet) if attempt == self.attempt => {
-                self.hear(&packet, now);
+                return self.hear(&packet, now);
             }
             Command::Ended(attempt) if attempt == self.attempt => {
                 self.line = None;
@@ -382,20 +565,78 @@ impl Running {
             Command::Joined(_, Ok(Some(line))) => line.cutter.cut(),
             _ => {}
         }
+        false
     }
 
-    fn hear(&mut self, packet: &[u8], now: Instant) {
+    /// Returns the same as [`Running::obey`].
+    fn hear(&mut self, packet: &[u8], now: Instant) -> bool {
         // Anything else did not come from the other side.
-        let Ok((number, packet)) = self.cipher.open(packet) else {
-            return;
+        let opened = lock(&self.cipher).open(packet);
+        let Ok((number, packet)) = opened else {
+            return false;
         };
-        let Some((&says, voice)) = packet.split_first() else {
-            return;
+        let Some((&says, rest)) = packet.split_first() else {
+            return false;
         };
         self.talk.hear(says, now);
-        if self.talk.phase == Phase::Talking && says == TALKS && !voice.is_empty() {
-            self.report(Event::Voice(number, voice.to_vec()));
+        let talking = self.talk.phase == Phase::Talking;
+        match says {
+            WAITS => self.announced = rest.first().is_some_and(|flags| flags & FILMS != 0),
+            TALKS if talking && !rest.is_empty() => {
+                self.report(Event::Voice(number, rest.to_vec()));
+            }
+            // Pictures sent before it knew that nobody looks are not worth an answer.
+            SHOWS if talking && self.looks => {
+                let seen = self.assembler.seen;
+                if let Some(picture) = self.assembler.add(rest) {
+                    self.report(Event::Picture(picture));
+                }
+                // Whoever sends is waiting for it, to know how the network is.
+                return self.assembler.seen != seen;
+            }
+            SEES if talking => {
+                if let Some((number, &[flags, ..])) = rest.split_first_chunk() {
+                    self.other = Some(Sight {
+                        films: flags & FILMS != 0,
+                        looks: flags & LOOKS != 0,
+                    });
+                    let wants_key = flags & WANTS_KEY != 0;
+                    lock(&self.itself.pace).seen(u32::from_be_bytes(*number), wants_key, now);
+                }
+            }
+            _ => {}
         }
+        false
+    }
+
+    /// Sends a picture, if the encoder has not taken so long that nobody looks any more.
+    fn show(&mut self, picture: &[u8], now: Instant) {
+        let Some(line) = &self.line else { return };
+        if self.talk.phase != Phase::Talking || !self.films {
+            return;
+        }
+        let number = lock(&self.itself.pace).sent(picture.len(), now);
+        // Too large only if something is wrong. The other side will ask for another.
+        let pieces = video::split(number, picture).unwrap_or_default();
+        let packets = pieces.iter().map(|piece| [&[SHOWS], &piece[..]].concat());
+        line.leaving.show(packets.collect());
+    }
+
+    /// Says what this side does with pictures, which also means that it could.
+    fn say_what_it_sees(&mut self) {
+        let Some(line) = &self.line else { return };
+        if self.talk.phase != Phase::Talking {
+            return;
+        }
+        let flags = [
+            (self.assembler.wants_key() && self.looks, WANTS_KEY),
+            (self.looks, LOOKS),
+            (self.films, FILMS),
+        ];
+        let flags = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag);
+        let number = self.assembler.seen.to_be_bytes();
+        line.leaving
+            .say([&[SEES][..], &number, &[flags.sum()]].concat());
     }
 
     fn look_around(&mut self, now: Instant) {
@@ -420,17 +661,19 @@ impl Running {
     fn join(&mut self) {
         self.retry = None;
         self.attempt += 1;
-        let (attempt, commands) = (self.attempt, self.itself.0.clone());
+        let (attempt, commands) = (self.attempt, self.itself.commands.clone());
         let (relay, room, side) = (self.relay.clone(), self.secret.room(), self.talk.side);
+        let cipher = self.cipher.clone();
         thread::spawn(move || {
-            let joined = line::join(&relay, room, side).map(|parts| {
-                parts.map(|(reader, writer)| {
+            let joined = line::join(&relay, room, side).map(|joined| {
+                joined.map(|joined| {
                     let line = Line {
-                        cutter: writer.cutter(),
-                        packets: start_writing(writer),
+                        cutter: joined.writer.cutter(),
+                        leaving: start_writing(joined.writer, cipher),
                         since: Instant::now(),
+                        rate: joined.rate,
                     };
-                    (reader, line)
+                    (joined.reader, line)
                 })
             });
             let (reader, line) = match joined {
@@ -449,33 +692,37 @@ impl Running {
     /// Tells the other side what this one is doing, with a piece of sound if there is one.
     fn say(&mut self, voice: &[u8]) {
         let Some(line) = &self.line else { return };
-        let packet = [&[self.talk.says()], voice].concat();
-        // Encrypting never fails with a good key, and the call would end by itself.
-        if let Ok(packet) = self.cipher.seal(&packet) {
-            let _ = line.packets.try_send(packet);
-        }
+        let says = self.talk.says();
+        let rest = match says {
+            WAITS if self.films => &[FILMS],
+            _ => voice,
+        };
+        line.leaving.say([&[says], rest].concat());
     }
 
     /// The same for the end of the call, which waits for its turn instead of being lost.
     fn say_goodbye(&mut self) {
-        if let Some(line) = &self.line
-            && let Ok(packet) = self.cipher.seal(&[self.talk.says()])
-        {
-            let _ = line.packets.send(packet);
+        if let Some(line) = &self.line {
+            line.leaving.say_goodbye(vec![self.talk.says()]);
         }
     }
 
     fn tell(&mut self) {
         let now = Instant::now();
         let phase = self.talk.phase;
-        let weak = phase == Phase::Talking && self.talk.is_suspicious(now);
-        if self.told != (phase, weak) {
-            self.told = (phase, weak);
+        let state = State {
+            phase,
+            weak: phase == Phase::Talking && self.talk.is_suspicious(now),
+            talked: Duration::ZERO,
+            films: self.other.map_or(self.announced, |other| other.films),
+            sees: self.other.is_some(),
+        };
+        if self.told != state {
+            self.told = state;
             let talked = self.talk.answered.map(|start| now - start);
             self.report(Event::Phase(State {
-                phase,
-                weak,
                 talked: talked.unwrap_or_default(),
+                ..state
             }));
         }
     }
@@ -491,18 +738,21 @@ fn read(mut reader: line::Reader, attempt: u32, commands: &Sender<Command>) -> i
     }
 }
 
-/// The line ends after the last packet, when nobody has the result any more.
-fn start_writing(writer: line::Writer) -> SyncSender<Vec<u8>> {
-    let (packets, leaving) = mpsc::sync_channel::<Vec<u8>>(WAITING);
+/// Writes what is put in the result until the [`Line`] is dropped.
+fn start_writing(writer: line::Writer, cipher: Arc<Mutex<Cipher>>) -> Arc<Leaving> {
+    let leaving = Arc::new(Leaving::default());
+    let packets = leaving.clone();
     thread::spawn(move || {
-        for packet in leaving {
-            if writer.write(&packet).is_err() {
+        while let Some(packet) = packets.next() {
+            // Encrypting never fails with a good key, and the call would end by itself.
+            let sealed = lock(&cipher).seal(&packet);
+            if sealed.is_ok_and(|packet| writer.write(&packet).is_err()) {
                 writer.cutter().cut();
                 return;
             }
         }
     });
-    packets
+    leaving
 }
 
 #[cfg(test)]
@@ -671,13 +921,21 @@ mod tests {
 
     fn running(relay: RelayAddress, secret: CallSecret) -> Running {
         Running {
-            cipher: secret.cipher(Side::Caller).unwrap(),
+            cipher: Arc::new(Mutex::new(secret.cipher(Side::Caller).unwrap())),
             relay,
             secret,
             talk: Talk::new(Side::Caller, Instant::now()),
-            told: (Phase::Reaching, false),
+            films: false,
+            looks: false,
+            other: None,
+            announced: false,
+            assembler: Assembler::default(),
+            told: State::new(Phase::Reaching),
             on_event: Box::new(|_, _| {}),
-            itself: Call(mpsc::channel().0),
+            itself: Call {
+                commands: mpsc::channel().0,
+                pace: Arc::new(Mutex::new(Pace::new(Instant::now()))),
+            },
             attempt: 2,
             joined: true,
             line: None,
@@ -703,12 +961,15 @@ mod tests {
         let mut running = running(relay, CallSecret::new().unwrap());
         let room = running.secret.room();
         let line = line::join(&running.relay, room, Side::Caller).unwrap();
-        let (mut reader, writer) = line.unwrap();
+        let line::Joined {
+            mut reader, writer, ..
+        } = line.unwrap();
         let now = Instant::now();
         running.line = Some(Line {
             cutter: writer.cutter(),
-            packets: start_writing(writer),
+            leaving: start_writing(writer, running.cipher.clone()),
             since: now,
+            rate: None,
         });
         running.look_around(now + SUSPICIOUS);
         assert!(running.line.is_some(), "a caller who is alone hears nobody");
@@ -718,6 +979,102 @@ mod tests {
         running.look_around(now + SUSPICIOUS);
         assert!(running.line.is_none() && running.attempt == 3);
         assert!(reader.receive().is_err());
+    }
+
+    #[test]
+    fn pictures_are_only_for_those_who_talk_and_look() {
+        let (_runtime, relay) = start_relay();
+        let secret = CallSecret::new().unwrap();
+        let mut other = secret.cipher(Side::Callee).unwrap();
+        let mut running = running(relay, secret);
+        let room = running.secret.room();
+        let line = line::join(&running.relay, room, Side::Caller).unwrap();
+        // Nothing leaves, to see what would.
+        let leaving = Arc::new(Leaving::default());
+        running.line = Some(Line {
+            cutter: line.unwrap().writer.cutter(),
+            leaving: leaving.clone(),
+            since: Instant::now(),
+            rate: None,
+        });
+        let said = || std::mem::take(&mut lock(&leaving.packets).voice);
+        let shown = || std::mem::take(&mut lock(&leaving.packets).pictures).len();
+        let mut hear = |running: &mut Running, packet: &[u8]| {
+            running.obey(Command::Packet(2, other.seal(packet).unwrap()))
+        };
+        let piece = |number, picture: &[u8], index: usize| {
+            [&[SHOWS], &video::split(number, picture).unwrap()[index][..]].concat()
+        };
+        let mut key = vec![0x10, 0, 0, 0x9d, 1, 0x2a, 9, 0, 9, 0];
+        key.resize(3000, 1);
+
+        // It rings.
+        let sees = [SEES, 0, 0, 0, 0, FILMS | LOOKS];
+        hear(&mut running, &[WAITS]);
+        hear(&mut running, &sees);
+        running.tell();
+        assert!(!running.told.sees && !running.told.films);
+        running.films = true;
+        running.obey(Command::Picture(key.clone()));
+        running.say_what_it_sees();
+        assert_eq!((said().len(), shown()), (0, 0));
+
+        hear(&mut running, &[TALKS]);
+        running.tell();
+        assert!(!running.told.sees, "it has not said so");
+        hear(&mut running, &sees);
+        running.tell();
+        assert!(running.told.sees && running.told.films);
+        running.obey(Command::Picture(key.clone()));
+        assert_eq!(shown(), 3);
+        assert!(running.obey(Command::Film(false)));
+        running.obey(Command::Picture(key.clone()));
+        assert_eq!(shown(), 0);
+
+        // Nobody looks here.
+        assert!(!hear(&mut running, &piece(1, &key[..100], 0)));
+        running.say_what_it_sees();
+        assert_eq!(said(), [[SEES, 0, 0, 0, 0, 0]]);
+        assert!(running.obey(Command::Look(true)));
+        running.say_what_it_sees();
+        assert_eq!(said(), [[SEES, 0, 0, 0, 0, LOOKS | WANTS_KEY]]);
+        // An answer to each picture, and not to its pieces.
+        for (index, answers) in [(0, false), (1, false), (2, true)] {
+            assert_eq!(hear(&mut running, &piece(2, &key, index)), answers);
+        }
+        running.say_what_it_sees();
+        assert_eq!(said(), [[SEES, 0, 0, 0, 2, LOOKS]]);
+        // A loss is noticed with the next.
+        for (index, answers) in [(0, false), (2, false)] {
+            assert_eq!(hear(&mut running, &piece(3, &key, index)), answers);
+        }
+        assert!(hear(&mut running, &piece(4, &[1; 100], 0)));
+        assert!(!hear(&mut running, &piece(5, &key, 1)));
+        running.say_what_it_sees();
+        assert_eq!(said(), [[SEES, 0, 0, 0, 4, LOOKS | WANTS_KEY]]);
+    }
+
+    #[test]
+    fn the_voice_goes_before_the_pictures() {
+        let leaving = Leaving::default();
+        leaving.show(vec![vec![1], vec![2]]);
+        leaving.say(vec![3]);
+        assert_eq!(leaving.next(), Some(vec![3]));
+        assert_eq!(leaving.next(), Some(vec![1]));
+        // What cannot leave in time is not worth sending, but never part of a picture.
+        leaving.show(vec![vec![4]; WAITING_PICTURES]);
+        leaving.show(vec![vec![5]; WAITING_PICTURES - 1]);
+        for _ in 0..=WAITING {
+            leaving.say(vec![6]);
+        }
+        leaving.say_goodbye(vec![7]);
+        lock(&leaving.packets).ended = true;
+        for _ in 0..WAITING {
+            assert_eq!(leaving.next(), Some(vec![6]));
+        }
+        assert_eq!(leaving.next(), Some(vec![7]));
+        assert_eq!(leaving.next(), None, "pictures are not waited for");
+        assert_eq!(lock(&leaving.packets).pictures.len(), WAITING_PICTURES);
     }
 
     /// Runs a relay until the returned runtime is dropped.
@@ -742,16 +1099,21 @@ mod tests {
         // The caller writes whatever it wants.
         let mut cipher = secret.cipher(Side::Caller).unwrap();
         let line = line::join(&relay, secret.room(), Side::Caller).unwrap();
-        let (mut reader, writer) = line.unwrap();
+        let line::Joined {
+            mut reader, writer, ..
+        } = line.unwrap();
         let (sender, events) = mpsc::channel();
-        let callee = Call::start(relay, secret, Side::Callee, move |_, event| {
+        let callee = Call::start(relay, secret, Side::Callee, false, move |_, event| {
             let _ = sender.send(event);
         });
         let callee = callee.unwrap();
         let mut hear = |cipher: &mut Cipher| cipher.open(&reader.receive().unwrap()).unwrap().1;
         assert_eq!(hear(&mut cipher), [WAITS]);
 
-        for says in [&[WAITS][..], b"\x01too early"] {
+        let picture = video::split(1, &[0x10, 0, 0, 0x9d, 1, 0x2a, 9, 0, 9, 0]).unwrap();
+        let shows = [&[SHOWS], &picture[0][..]].concat();
+        callee.look(true);
+        for says in [&[WAITS][..], b"\x01too early", &shows] {
             writer.write(&cipher.seal(says).unwrap()).unwrap();
         }
         let ringing = |event| matches!(event, Event::Phase(state) if state.phase == Phase::Ringing);
@@ -763,14 +1125,28 @@ mod tests {
         callee.answer();
         callee.speak(b"hello".to_vec());
         assert_eq!(hear(&mut cipher), [TALKS]);
+        let flags = LOOKS | WANTS_KEY;
+        assert_eq!(hear(&mut cipher), [SEES, 0, 0, 0, 0, flags]);
         assert_eq!(hear(&mut cipher), b"\x01hello");
         for says in [&[TALKS][..], b"\x01hi"] {
             writer.write(&cipher.seal(says).unwrap()).unwrap();
         }
         let voice = events.iter().find_map(|event| match event {
             Event::Voice(_, voice) => Some(voice),
+            Event::Picture(_) => panic!("nobody had answered"),
             _ => None,
         });
         assert_eq!(voice.unwrap(), b"hi");
+
+        // Each picture is answered at once, not when it is time to repeat.
+        let start = Instant::now();
+        for number in 1..=6 {
+            let picture = video::split(number, &[0x10, 0, 0, 0x9d, 1, 0x2a, 9, 0, 9, 0]);
+            let shows = [&[SHOWS], &picture.unwrap()[0][..]].concat();
+            writer.write(&cipher.seal(&shows).unwrap()).unwrap();
+            let answer = [&[SEES][..], &number.to_be_bytes(), &[LOOKS]].concat();
+            while hear(&mut cipher) != answer {}
+        }
+        assert!(start.elapsed() < seconds(3));
     }
 }

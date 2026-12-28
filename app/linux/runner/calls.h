@@ -30,6 +30,8 @@ class Calls {
   FlMethodResponse *Handle(const std::string &method, FlValue *arguments);
   void Notify(FlValue *arguments);
   void Withdraw();
+  // Whether to keep the screen from turning off by itself.
+  void StayOn(bool on);
   // Opens the speaker, which plays the ringtone too.
   void Play();
   // Opens the microphone, and tells whether it could.
@@ -39,6 +41,7 @@ class Calls {
   GApplication *application_;
   std::function<void()> show_window_;
   FlMethodChannel *channel_;
+  guint inhibition_ = 0;
   std::unique_ptr<Pipeline> speaker_;
   std::unique_ptr<Pipeline> microphone_;
 };

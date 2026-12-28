@@ -48,6 +48,11 @@ dependencies {
     val media3 = "1.11.2"
     implementation("androidx.media3:media3-transformer:$media3")
     implementation("androidx.media3:media3-effect:$media3")
+    // As the `camera` plugin, which has the same one.
+    val camerax = "1.6.2"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
 }
 
 flutter {

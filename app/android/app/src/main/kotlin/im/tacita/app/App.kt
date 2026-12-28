@@ -15,6 +15,7 @@ class App : Application() {
     private lateinit var player: Player
     private lateinit var recorder: Recorder
     private var calls: Calls? = null
+    private lateinit var video: Video
 
     /** Whether a call covers the app. */
     val callCovers get() = calls?.covers ?: false
@@ -39,6 +40,7 @@ class App : Application() {
             player = Player(this, it)
             recorder = Recorder(this, it.dartExecutor.binaryMessenger)
             calls = Calls(this, it.dartExecutor.binaryMessenger)
+            video = Video(this, it)
             it.dartExecutor.executeDartEntrypoint(DartEntrypoint.createDefault())
         }
     }

@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
-use tacita_net::call::Phase;
+use tacita_net::call::{Call, Phase};
 use tacita_net::messenger::{CallStatus, Messenger};
 use tacita_voice::{Sound, Tone};
 
@@ -19,9 +19,20 @@ struct CallSound {
     messenger: Weak<Messenger>,
 }
 
+impl CallSound {
+    fn call(&self) -> Option<Call> {
+        self.messenger.upgrade()?.active_call()
+    }
+}
+
 fn current() -> Option<Arc<CallSound>> {
     let current = CURRENT.read().unwrap_or_else(PoisonError::into_inner);
     current.clone()
+}
+
+/// The call that the devices serve now.
+pub fn call() -> Option<Call> {
+    current()?.call()
 }
 
 fn replace(sound: Option<Arc<CallSound>>) {
@@ -74,9 +85,9 @@ pub fn mute(muted: bool) {
 fn record(samples: &[i16]) {
     let Some(current) = current() else { return };
     let packets = current.sound.record(samples);
-    if let Some(messenger) = current.messenger.upgrade() {
+    if let Some(call) = current.call() {
         for packet in packets {
-            messenger.speak(packet);
+            call.speak(packet);
         }
     }
 }

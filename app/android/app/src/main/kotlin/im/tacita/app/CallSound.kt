@@ -39,6 +39,13 @@ class CallSound(context: Context) {
             route()
         }
 
+    /** Whether the phone is far from the ear, because there is a video. */
+    var watched = false
+        set(value) {
+            field = value
+            route()
+        }
+
     /** Headphones come and go during a call. */
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = route()
@@ -176,13 +183,23 @@ class CallSound(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             // Headphones with a cable are chosen by the system.
             @Suppress("DEPRECATION")
-            manager.isSpeakerphoneOn = loud
+            manager.isSpeakerphoneOn = loud || (watched && !hasHeadphones())
             return
         }
-        val order = if (loud) listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) else QUIET
+        val order = when {
+            loud -> listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+            watched -> QUIET - AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+            else -> QUIET
+        }
         val available = manager.availableCommunicationDevices
         order.firstNotNullOfOrNull { type -> available.find { it.type == type } }
             ?.let(manager::setCommunicationDevice)
+    }
+
+    private fun hasHeadphones() = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type in QUIET &&
+            it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE &&
+            it.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
     }
 
     private companion object {

@@ -28,6 +28,7 @@ use tacita_core::media::About;
 use crate::call::{self, Call, Ending, Phase, State};
 use crate::dns;
 use crate::relay::{self, Connection};
+use crate::video::Picture;
 
 /// How long a request for new envelopes stays open. Short enough to soon notice a
 /// connection that died in silence.
@@ -76,6 +77,8 @@ pub enum Update {
     /// Sound from the other side of the call, with a number that grows. Some may be
     /// missing. It comes many times a second, so do not take long.
     Voice(u64, Vec<u8>),
+    /// What the camera of the other side sees. The same.
+    Picture(Picture),
 }
 
 /// The call of this moment, or the one that has just ended.
@@ -327,29 +330,29 @@ impl Messenger {
         Ok(())
     }
 
-    /// Calls the other person of a chat. What follows arrives as [`Update::Call`].
-    pub fn call(&self, conversation: &ConversationId) -> Result<()> {
-        self.0.call(conversation)
+    /// Calls the other person of a chat. What follows arrives as [`Update::Call`]. With
+    /// `films` it is a video call: the camera of this device is on.
+    pub fn call(&self, conversation: &ConversationId, films: bool) -> Result<()> {
+        self.0.call(conversation, films)
     }
 
     /// Answers whoever is calling.
     pub fn answer(&self) {
-        if let Some(active) = &lock(&self.0.call).active {
-            active.call.answer();
+        if let Some(call) = self.active_call() {
+            call.answer();
         }
+    }
+
+    /// The call of this moment. While someone is calling it has not been answered yet.
+    pub fn active_call(&self) -> Option<Call> {
+        let calls = lock(&self.0.call);
+        calls.active.as_ref().map(|active| active.call.clone())
     }
 
     /// Ends the call, or declines it.
     pub fn hang_up(&self) {
-        if let Some(active) = &lock(&self.0.call).active {
-            active.call.hang_up();
-        }
-    }
-
-    /// Sends a piece of sound to the other side of the call.
-    pub fn speak(&self, voice: Vec<u8>) {
-        if let Some(active) = &lock(&self.0.call).active {
-            active.call.speak(voice);
+        if let Some(call) = self.active_call() {
+            call.hang_up();
         }
     }
 

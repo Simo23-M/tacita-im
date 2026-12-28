@@ -45,6 +45,9 @@ pub struct Limits {
     pub connections: u32,
     /// How many of them can be in calls, which use far more of the network.
     pub calls: u32,
+    /// Bytes that each side of a call can send in a second. A voice needs 5 KiB, and the
+    /// app adds pictures as good as the rest allows.
+    pub call_rate: u32,
 }
 
 impl Default for Limits {
@@ -60,6 +63,7 @@ impl Default for Limits {
             files: budget(1024 * 1024 * 1024, DAY),
             connections: 512,
             calls: 16,
+            call_rate: 160 * 1024,
         }
     }
 }
@@ -78,6 +82,8 @@ impl Limits {
             files: more(self.files),
             connections: self.connections.saturating_mul(people),
             calls: self.calls.saturating_mul(people),
+            // It belongs to a call, not to an address.
+            ..self
         }
     }
 }
@@ -185,6 +191,10 @@ impl Clients {
             cleaned: Instant::now(),
         });
         Self(Arc::new(Shared { limits, seen }))
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.0.limits
     }
 
     /// Counts a connection until the result is dropped. `None` if there are too many.
@@ -333,6 +343,7 @@ mod tests {
         },
         connections: 2,
         calls: 1,
+        call_rate: 1000,
     };
 
     fn ip(text: &str) -> IpAddr {
@@ -444,7 +455,7 @@ mod tests {
         assert_eq!(limits.bytes.amount, 30_000);
         assert_eq!(limits.files.amount, 60_000);
         assert_eq!((limits.queues.amount, limits.connections), (3, 6));
-        assert_eq!(limits.calls, 3);
+        assert_eq!((limits.calls, limits.call_rate), (3, 1000));
         assert_eq!(
             Limits::default().shared_by(u32::MAX).queues.amount,
             u32::MAX

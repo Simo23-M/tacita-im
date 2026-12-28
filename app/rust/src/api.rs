@@ -23,8 +23,8 @@ use tacita_net::messenger::{self, CallStatus, Messenger, Update};
 use tacita_net::{dns, relay};
 
 use crate::frb_generated::StreamSink;
-use crate::sound;
 use crate::updates::{Updates, lock};
+use crate::{picture, sound};
 
 /// What went wrong, in the terms of someone using the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +160,10 @@ pub struct CallInfo {
     pub weak: bool,
     /// How long they have been talking, in seconds.
     pub talked: u32,
+    /// The other person's camera is on. While it rings, it will be.
+    pub films: bool,
+    /// The other app can receive pictures. Known only while talking.
+    pub sees: bool,
     /// Why it could not start.
     pub problem: Option<Problem>,
 }
@@ -473,6 +477,7 @@ impl Tacita {
                 Update::Offline(_) => AppUpdate::Offline,
                 Update::NotSaved(_) => AppUpdate::NotSaved,
                 Update::Voice(number, packet) => return sound::arrived(number, packet),
+                Update::Picture(picture) => return picture::arrived(picture),
                 Update::Call(status) => {
                     sound::follow(&status, known.get().unwrap_or(&Weak::new()));
                     *lock(&last_call) = Some(status);
@@ -618,10 +623,13 @@ impl Tacita {
             .map_err(from_messenger)
     }
 
-    /// Calls the other person. What follows arrives as [`AppUpdate::Call`].
-    pub fn start_call(&self, chat: String) -> Result<(), Problem> {
+    /// Calls the other person. What follows arrives as [`AppUpdate::Call`]. With `video` they
+    /// are told that this camera is on.
+    pub fn start_call(&self, chat: String, video: bool) -> Result<(), Problem> {
         let conversation = self.find(&chat)?.conversation.ok_or(Problem::NoCalls)?;
-        self.messenger.call(&conversation).map_err(from_messenger)
+        self.messenger
+            .call(&conversation, video)
+            .map_err(from_messenger)
     }
 
     /// The call of this moment, or the last one if it has ended. `None` if there has been
@@ -638,6 +646,8 @@ impl Tacita {
                 phase: call_phase(status.state.phase),
                 weak: status.state.weak,
                 talked: u32::try_from(status.state.talked.as_secs()).unwrap_or(u32::MAX),
+                films: status.state.films,
+                sees: status.state.sees,
                 problem: status.problem.as_ref().map(from_relay),
             })
         }))
@@ -656,6 +666,16 @@ impl Tacita {
     /// The other person hears silence.
     pub fn mute_call(&self, muted: bool) {
         sound::mute(muted);
+    }
+
+    /// Says whether this device's camera is on.
+    pub fn film_call(&self, filming: bool) {
+        picture::film(filming);
+    }
+
+    /// Says whether the other person's camera is on the screen. Without, nothing is sent.
+    pub fn look_at_call(&self, looking: bool) {
+        picture::look(looking);
     }
 
     /// Asks for a file that was not fetched alone, or tries again.

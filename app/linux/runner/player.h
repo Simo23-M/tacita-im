@@ -6,8 +6,8 @@
 #include <memory>
 #include <string>
 
-#include "moving_texture.h"
 #include "pipeline.h"
+#include "screen.h"
 
 // Plays voices and videos, from memory. Dart's side is lib/src/player.dart, and
 // Android's is Player.kt.
@@ -34,7 +34,7 @@ class Player {
 
   FlMethodChannel* channel_;
   FlTextureRegistrar* textures_;
-  MovingTexture* texture_ = nullptr;
+  std::unique_ptr<Screen> screen_;
   std::unique_ptr<Pipeline> pipeline_;
   guint tick_ = 0;
 };

@@ -124,9 +124,11 @@ Delivery is at least once, so the core must discard duplicates.
 2. The other device enters the same room, sees that the caller is there, and rings.
 3. Once answered, both send a packet every 20 ms, encrypted with that key. The system's side
    of the app opens the microphone and the speaker, and `voice/` does the rest.
-4. The last packet says that it is over, and the chat remembers how it went.
+4. Either side can turn on its camera. The system's side encodes the pictures and draws those
+   that arrive, and `net/` decides how many can go without delaying the voice.
+5. The last packet says that it is over, and the chat remembers how it went.
 
-See [ADR 0028](adr/0028-calls.md).
+See [ADR 0028](adr/0028-calls.md) and [ADR 0029](adr/0029-video-calls.md).
 
 ## Transports
 

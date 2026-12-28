@@ -98,6 +98,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The whole file, to be saved elsewhere.
   Future<Uint8List> file({required PlatformInt64 message});
 
+  /// Says whether this device's camera is on.
+  Future<void> filmCall({required bool filming});
+
   Future<void> forgetSticker({required PlatformInt64 id});
 
   Future<GroupInfo> group({required String group});
@@ -138,6 +141,9 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<String?> lastRelay();
 
   Future<void> leaveCompany();
+
+  /// Says whether the other person's camera is on the screen. Without, nothing is sent.
+  Future<void> lookAtCall({required bool looking});
 
   /// Call it when every message of a chat has been on the screen.
   Future<void> markRead({required String chat});
@@ -272,8 +278,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Notes whether this device's owner has compared the codes with the other person.
   Future<void> setVerified({required String chat, required bool verified});
 
-  /// Calls the other person. What follows arrives as [`AppUpdate::Call`].
-  Future<void> startCall({required String chat});
+  /// Calls the other person. What follows arrives as [`AppUpdate::Call`]. With `video` they
+  /// are told that this camera is on.
+  Future<void> startCall({required String chat, required bool video});
 
   Future<Uint8List> sticker({required PlatformInt64 id});
 
@@ -314,6 +321,12 @@ class CallInfo {
   /// How long they have been talking, in seconds.
   final int talked;
 
+  /// The other person's camera is on. While it rings, it will be.
+  final bool films;
+
+  /// The other app can receive pictures. Known only while talking.
+  final bool sees;
+
   /// Why it could not start.
   final Problem? problem;
 
@@ -323,6 +336,8 @@ class CallInfo {
     required this.phase,
     required this.weak,
     required this.talked,
+    required this.films,
+    required this.sees,
     this.problem,
   });
 
@@ -333,6 +348,8 @@ class CallInfo {
       phase.hashCode ^
       weak.hashCode ^
       talked.hashCode ^
+      films.hashCode ^
+      sees.hashCode ^
       problem.hashCode;
 
   @override
@@ -345,6 +362,8 @@ class CallInfo {
           phase == other.phase &&
           weak == other.weak &&
           talked == other.talked &&
+          films == other.films &&
+          sees == other.sees &&
           problem == other.problem;
 }
 

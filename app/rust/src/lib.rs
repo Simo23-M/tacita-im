@@ -5,5 +5,6 @@ pub mod api;
 #[allow(clippy::all, clippy::pedantic, reason = "generated code")]
 #[rustfmt::skip]
 mod frb_generated;
+mod picture;
 mod sound;
 mod updates;

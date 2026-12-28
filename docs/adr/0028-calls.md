@@ -56,7 +56,8 @@ opens only after an answer.
 **On a locked phone the call is all that can be seen.** Going to the chats asks to unlock it.
 
 **The relay has limits** ([ADR 0017](0017-relay-limits.md)): 16 connections to rooms for each
-client, 1,000 rooms, 32 KiB each second, and packets of at most 1,200 bytes. A connection
+client, 1,000 rooms, 160 KiB each second for pictures too ([ADR 0029](0029-video-calls.md)),
+and packets of at most 1,200 bytes. A connection
 that says nothing for 30 seconds is closed.
 
 **A device looks for at most 16 callers at once.** Each search needs its own threads, and a

@@ -10,3 +10,4 @@ mod line;
 pub mod messenger;
 pub mod relay;
 mod tls;
+pub mod video;

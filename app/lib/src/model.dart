@@ -34,10 +34,10 @@ class AppModel extends ChangeNotifier {
         if (state == AppLifecycleState.resumed) unawaited(_readBackground());
       },
     );
-    unawaited(_setOnScreen(_onScreen));
     calls = Calls(tacita, system, nameOf: (id) => chat(id)?.title ?? '')
       ..setAttended(_attended)
       ..addListener(notifyListeners);
+    unawaited(_setOnScreen(_onScreen));
     _updates = tacita.updates().listen(_onUpdate);
     _events = system?.events.listen((event) {
       if (event == SystemEvent.refresh) unawaited(_quietly(tacita.refresh()));
@@ -235,6 +235,7 @@ class AppModel extends ChangeNotifier {
 
   Future<void> _setOnScreen(bool onScreen) async {
     _onScreen = onScreen;
+    calls.setVisible(onScreen);
     await _quietly(tacita.setIdle(idle: !onScreen));
     if (!onScreen || _disposed) return;
     await _quietly(tacita.refresh());

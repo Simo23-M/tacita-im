@@ -158,7 +158,7 @@ fn main() -> Result<()> {
                 }
                 Update::MissedCall(_) => show_call(),
                 // They only follow a call that this program has started or answered.
-                Update::Call(_) | Update::Voice(..) => {}
+                Update::Call(_) | Update::Voice(..) | Update::Picture(_) => {}
                 Update::Received(_) | Update::Sent => {}
                 Update::Offline(error) => println!("* Offline, will retry: {error}"),
                 Update::Online => println!("* Connected again"),

@@ -59,15 +59,22 @@ class ChatScreen extends StatelessWidget {
                 state: ChatState.ready,
               )
               when model.system != null)
-            IconButton(
-              tooltip: strings.call,
-              icon: const Icon(Icons.call_outlined),
-              onPressed: model.calls.active
-                  ? null
-                  : () => unawaited(
-                      attempt(context, () => model.calls.start(id)),
-                    ),
-            ),
+            for (final (video, name, icon) in [
+              (true, strings.callVideo, Icons.videocam_outlined),
+              (false, strings.call, Icons.call_outlined),
+            ])
+              IconButton(
+                tooltip: name,
+                icon: Icon(icon),
+                onPressed: model.calls.active
+                    ? null
+                    : () => unawaited(
+                        attempt(
+                          context,
+                          () => model.calls.start(id, video: video),
+                        ),
+                      ),
+              ),
           IconButton(
             tooltip: strings.details,
             icon: const Icon(Icons.info_outline),

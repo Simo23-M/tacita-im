@@ -18,6 +18,8 @@ class Calls(private val app: App, messenger: BinaryMessenger) {
     private val ringer = Ringer(app)
     private var sound: CallSound? = null
     private var ringing = false
+    private var loud = false
+    private var watched = false
 
     // Turns the screen off near the ear, where the cheek would touch the buttons.
     private val nearEar = app.getSystemService(PowerManager::class.java)
@@ -45,13 +47,21 @@ class Calls(private val app: App, messenger: BinaryMessenger) {
                 return
             }
             "unlock" -> return unlock(result)
-            "ring" -> ring(call.argument<String>("name")!!, call.argument<Boolean>("notice")!!)
+            "ring" -> ring(
+                call.argument<String>("name")!!,
+                call.argument<Boolean>("video")!!,
+                call.argument<Boolean>("notice")!!,
+            )
             "start" -> start(call.argument<String>("name")!!)
             "talk" -> return result.success(sound?.record() ?: false)
             "loud" -> {
-                val loud = call.arguments<Boolean>()!!
-                sound?.loud = loud
-                watchEar(!loud)
+                loud = call.arguments<Boolean>()!!
+                route()
+            }
+            "watch" -> {
+                watched = call.arguments<Boolean>()!!
+                app.activity?.stayOn(watched)
+                route()
             }
             "stop" -> stop()
             "cover" -> {
@@ -63,10 +73,10 @@ class Calls(private val app: App, messenger: BinaryMessenger) {
         result.success(null)
     }
 
-    private fun ring(name: String, notice: Boolean) {
+    private fun ring(name: String, video: Boolean, notice: Boolean) {
         if (!ringing) ringer.start()
         ringing = true
-        if (notice) notices.ring(name) else notices.stopRinging()
+        if (notice) notices.ring(name, video) else notices.stopRinging()
     }
 
     private fun stopRinging() {
@@ -79,13 +89,20 @@ class Calls(private val app: App, messenger: BinaryMessenger) {
         stopRinging()
         CallService.start(app, name)
         sound = sound ?: CallSound(app).also { it.play() }
-        watchEar(true)
+        route()
+    }
+
+    private fun route() {
+        sound?.loud = loud
+        sound?.watched = watched
+        watchEar(!loud && !watched)
     }
 
     private fun stop() {
         stopRinging()
         CallService.stop(app)
         watchEar(false)
+        loud = false
         sound?.close()
         sound = null
     }

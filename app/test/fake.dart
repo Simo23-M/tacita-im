@@ -155,6 +155,8 @@ class FakeTacita implements Tacita {
     bool outgoing = true,
     bool weak = false,
     int talked = 0,
+    bool films = false,
+    bool sees = false,
     Problem? problem,
   }) {
     call = CallInfo(
@@ -163,15 +165,17 @@ class FakeTacita implements Tacita {
       phase: phase,
       weak: weak,
       talked: talked,
+      films: films,
+      sees: sees,
       problem: problem,
     );
     update(AppUpdate.call);
   }
 
   @override
-  Future<void> startCall({required String chat}) async {
+  Future<void> startCall({required String chat, required bool video}) async {
     _answer(null);
-    callChanges.add('call $chat');
+    callChanges.add(video ? 'video call $chat' : 'call $chat');
     setCall(chat, CallPhase.reaching);
   }
 
@@ -187,6 +191,14 @@ class FakeTacita implements Tacita {
   @override
   Future<void> muteCall({required bool muted}) async =>
       callChanges.add(muted ? 'mute' : 'unmute');
+
+  @override
+  Future<void> filmCall({required bool filming}) async =>
+      callChanges.add(filming ? 'film' : 'stop filming');
+
+  @override
+  Future<void> lookAtCall({required bool looking}) async =>
+      callChanges.add(looking ? 'look' : 'look away');
 
   /// What was sent, with its caption.
   final sentFiles = <(Draft, String)>[];

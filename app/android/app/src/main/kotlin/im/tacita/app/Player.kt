@@ -42,7 +42,7 @@ class Player(private val app: App, private val engine: FlutterEngine) {
             }
             "pause" -> {
                 player?.pause()
-                app.activity?.stayOn(false)
+                if (screen != null) app.activity?.stayOn(false)
                 result.success(null)
             }
             "resume" -> {
@@ -136,9 +136,10 @@ class Player(private val app: App, private val engine: FlutterEngine) {
         main.removeCallbacksAndMessages(null)
         player?.release()
         player = null
+        // Not during a call, which may need it on.
+        if (screen != null) app.activity?.stayOn(false)
         screen?.release()
         screen = null
-        app.activity?.stayOn(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focus?.let(audio::abandonAudioFocusRequest)
             focus = null

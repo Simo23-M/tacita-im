@@ -8,6 +8,7 @@ import '../l10n/strings.dart';
 import 'player.dart';
 import 'rust/api.dart';
 import 'system.dart';
+import 'video.dart';
 
 /// What the system does for calls: the microphone, the speaker, the ringtone and what is
 /// seen outside of the app. The other side is `Calls.kt` on Android and `calls.cc` on
@@ -34,14 +35,15 @@ class CallDevice {
 
   /// Rings. With [notice] it also tells outside of the app who is calling. If it is ringing
   /// already, only the notice can change.
-  Future<void> ring(String name, {required bool notice}) {
+  Future<void> ring(String name, {required bool video, required bool notice}) {
     final strings = systemStrings;
     return _channel.invokeMethod('ring', {
       'name': name.isEmpty ? strings.unnamed : name,
+      'video': video,
       'notice': notice,
       // Android has its own texts.
       if (isDesktop) ...{
-        'body': strings.callIncoming,
+        'body': video ? strings.callIncomingVideo : strings.callIncoming,
         'answer': strings.callAnswer,
         'decline': strings.callDecline,
       },
@@ -59,6 +61,10 @@ class CallDevice {
 
   /// Only for phones, where the voice usually comes out near the ear.
   Future<void> loud(bool on) => _channel.invokeMethod('loud', on);
+
+  /// Whether the device is being looked at, and so is far from the ear: the voice comes out
+  /// loud, and the screen stays on.
+  Future<void> watch(bool on) => _channel.invokeMethod('watch', on);
 
   /// The call is over: closes everything.
   Future<void> stop() => _channel.invokeMethod('stop');
@@ -79,6 +85,7 @@ enum _Stage { none, ringing, started, talking }
 class Calls extends ChangeNotifier {
   Calls(this._tacita, this._system, {required this.nameOf}) {
     _device?.listen(onAnswer: () => unawaited(answer()), onDecline: hangUp);
+    video.addListener(_onVideo);
   }
 
   /// How long the end of a call stays on the screen.
@@ -89,6 +96,8 @@ class Calls extends ChangeNotifier {
 
   /// How this person knows who is on the other side of a chat.
   final String Function(String chat) nameOf;
+
+  late final video = CallVideo(_tacita, _system?.video);
 
   CallDevice? get _device => _system?.calls;
 
@@ -102,6 +111,11 @@ class Calls extends ChangeNotifier {
 
   bool _shown = false;
   bool _attended = true;
+  bool _visible = true;
+
+  /// The next call to start is a video call.
+  bool _withVideo = false;
+  bool _watched = false;
   bool _answered = false;
   bool _leaving = false;
   bool _disposed = false;
@@ -137,14 +151,33 @@ class Calls extends ChangeNotifier {
     if (_stage == _Stage.ringing) unawaited(_do(_ring));
   }
 
-  /// Calls the person of a chat. Fails if it cannot start at all, also because there is
-  /// already a call.
-  Future<void> start(String chat) async {
-    if (!(await _device?.allow() ?? false)) throw MediaProblem.noMicrophone;
-    await _tacita.startCall(chat: chat);
+  /// The app has appeared on the screen or left it. A camera must not go on behind it.
+  void setVisible(bool visible) {
+    _visible = visible;
+    _followVideo();
   }
 
-  Future<void> answer() async {
+  void _followVideo() => video.follow(info, visible: _shown && _visible);
+
+  void _onVideo() {
+    if (_disposed) return;
+    notifyListeners();
+    if (video.on == _watched) return;
+    _watched = video.on;
+    unawaited(_do(() async => _device?.watch(_watched)));
+  }
+
+  /// Calls the person of a chat. Fails if it cannot start at all, also because there is
+  /// already a call. Without a camera a video call becomes the usual one.
+  Future<void> start(String chat, {bool video = false}) async {
+    if (!(await _device?.allow() ?? false)) throw MediaProblem.noMicrophone;
+    if (video && !await this.video.allow()) throw MediaProblem.noCamera;
+    _withVideo = video;
+    await _tacita.startCall(chat: chat, video: video);
+  }
+
+  /// With `video` the other person sees this one too.
+  Future<void> answer({bool video = false}) async {
     if (!incoming) return;
     final asked = info;
     final allowed = await _device!.allow();
@@ -158,6 +191,7 @@ class Calls extends ChangeNotifier {
     // Before the microphone opens: Android wants to see that it starts from a screen.
     await _do(() => _setStage(_Stage.started, asked.chat));
     await _tacita.answerCall();
+    if (video) await this.video.setWanted(true);
   }
 
   /// Ends the call, or declines it. The person knows already, so nothing more is shown.
@@ -211,12 +245,14 @@ class Calls extends ChangeNotifier {
       _answered = false;
       _leaving = false;
       problem = null;
+      video.begin(films: next.outgoing && _withVideo);
     }
     info = next;
     _read
       ..reset()
       ..start();
     if (begins) _setShown(true);
+    _followVideo();
     if (next == null || next.phase.over) return _end(next);
     notifyListeners();
     if (next.phase == CallPhase.talking) {
@@ -283,7 +319,11 @@ class Calls extends ChangeNotifier {
 
   Future<void> _ring() async {
     if (_stage != _Stage.ringing) return;
-    await _device?.ring(nameOf(info!.chat), notice: !_attended);
+    await _device?.ring(
+      nameOf(info!.chat),
+      video: info!.films,
+      notice: !_attended,
+    );
   }
 
   void _setShown(bool shown) {
@@ -292,6 +332,7 @@ class Calls extends ChangeNotifier {
     if (shown == _shown || _disposed) return;
     _shown = shown;
     unawaited(_device?.cover(shown));
+    _followVideo();
     notifyListeners();
   }
 
@@ -313,6 +354,7 @@ class Calls extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _hiding?.cancel();
+    video.dispose();
     super.dispose();
   }
 }

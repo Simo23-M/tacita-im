@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'calls.dart';
+import 'video.dart';
 import 'player.dart';
 import 'recorder.dart';
 import 'rust/api.dart';
@@ -75,6 +76,7 @@ class System {
   final player = Player();
   final recorder = Recorder();
   final calls = CallDevice();
+  final video = VideoDevice();
 
   /// Writes a file where the person chooses, and tells whether it did. It leaves the
   /// encrypted database, and other apps may read it.

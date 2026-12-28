@@ -7,6 +7,7 @@
 #include "player.h"
 #include "recorder.h"
 #include "system.h"
+#include "video.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -16,6 +17,7 @@ struct _MyApplication {
   Player *player;
   Recorder *recorder;
   Calls *calls;
+  Video *video;
   FlBasicMessageChannel *lifecycle;
   // Started with the session: show nothing until asked.
   gboolean in_background;
@@ -94,6 +96,9 @@ static void create_window(MyApplication *self) {
   self->calls =
       new Calls(G_APPLICATION(self), messenger, [self] { show_window(self); });
 
+  self->video = new Video(
+      messenger, fl_engine_get_texture_registrar(fl_view_get_engine(view)));
+
   g_autoptr(FlStringCodec) codec = fl_string_codec_new();
   self->lifecycle = fl_basic_message_channel_new(messenger, "flutter/lifecycle",
                                                  FL_MESSAGE_CODEC(codec));
@@ -168,6 +173,8 @@ static void my_application_startup(GApplication *application) {
 static void my_application_shutdown(GApplication *application) {
   MyApplication *self = MY_APPLICATION(application);
   // Before the window, whose engine it talks to.
+  delete self->video;
+  self->video = nullptr;
   delete self->calls;
   self->calls = nullptr;
   delete self->recorder;

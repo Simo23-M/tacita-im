@@ -24,12 +24,16 @@ const DEFAULT_PORT: u16 = 443;
 /// Largest answer to the request, in bytes.
 const MAX_ANSWER: usize = 8 * 1024;
 
+/// A place in a room.
+pub struct Joined {
+    pub reader: Reader,
+    pub writer: Writer,
+    /// How many bytes the relay lets each side send in a second. Older ones do not say.
+    pub rate: Option<u32>,
+}
+
 /// Enters the room as `side`. `None` if nobody is there: only the caller can be the first.
-pub fn join(
-    relay: &RelayAddress,
-    room: RoomId,
-    side: Side,
-) -> Result<Option<(Reader, Writer)>, Error> {
+pub fn join(relay: &RelayAddress, room: RoomId, side: Side) -> Result<Option<Joined>, Error> {
     let (connection, socket) = connect(relay)?;
     let line = Arc::new(Line {
         connection: Mutex::new(connection),
@@ -51,7 +55,8 @@ pub fn join(
         relay.host(),
     );
     writer.send(request.as_bytes()).map_err(unreachable)?;
-    match reader.read_status()? {
+    let answer = reader.read_answer()?;
+    match answer.status {
         101 => {}
         404 if side == Side::Callee => return Ok(None),
         404 => return Err(Error::TooOld),
@@ -61,7 +66,11 @@ pub fn join(
     // From now on silence is normal, and whoever uses the line decides how much.
     let limit = reader.line.socket.set_read_timeout(None);
     limit.map_err(unreachable)?;
-    Ok(Some((reader, writer)))
+    Ok(Some(Joined {
+        reader,
+        writer,
+        rate: answer.rate,
+    }))
 }
 
 fn connect(relay: &RelayAddress) -> Result<(ClientConnection, TcpStream), Error> {
@@ -111,6 +120,27 @@ impl Line {
     }
 }
 
+/// The part of the relay's answer that matters.
+struct Answer {
+    status: u16,
+    rate: Option<u32>,
+}
+
+impl Answer {
+    fn parse(answer: &[u8]) -> Option<Self> {
+        let mut lines = std::str::from_utf8(answer).ok()?.lines();
+        let status = lines.next()?.strip_prefix("HTTP/1.1 ")?;
+        let rate = lines
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("tacita-rate"))
+            .and_then(|(_, value)| value.trim().parse().ok());
+        Some(Self {
+            status: status.get(..3)?.parse().ok()?,
+            rate,
+        })
+    }
+}
+
 /// Reads the packets of the other side.
 pub struct Reader {
     line: Arc<Line>,
@@ -134,8 +164,8 @@ impl Reader {
         }
     }
 
-    /// The status of the relay's answer.
-    fn read_status(&mut self) -> Result<u16, Error> {
+    /// What the relay answers before the first packet.
+    fn read_answer(&mut self) -> Result<Answer, Error> {
         let end = loop {
             // Whatever follows is already a packet.
             let end = self.waiting.windows(4).position(|four| four == b"\r\n\r\n");
@@ -148,10 +178,7 @@ impl Reader {
             self.read_more().map_err(unreachable)?;
         };
         let answer: Vec<u8> = self.waiting.drain(..end).collect();
-        answer
-            .strip_prefix(b"HTTP/1.1 ")
-            .and_then(|rest| std::str::from_utf8(rest.get(..3)?).ok()?.parse().ok())
-            .ok_or(Error::Malformed)
+        Answer::parse(&answer).ok_or(Error::Malformed)
     }
 
     fn read_more(&mut self) -> io::Result<()> {
@@ -234,4 +261,21 @@ fn take_encrypted(connection: &mut ClientConnection) -> io::Result<Vec<u8>> {
         connection.write_tls(&mut encrypted)?;
     }
     Ok(encrypted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relay_may_say_how_much_it_carries() {
+        let parse = |answer: &str| Answer::parse(answer.as_bytes()).map(|it| (it.status, it.rate));
+        let upgrade = "HTTP/1.1 101 Switching Protocols\r\nupgrade: tacita-call\r\n";
+        assert_eq!(parse(&format!("{upgrade}\r\n")), Some((101, None)));
+        let with = |rate| parse(&format!("{upgrade}Tacita-Rate: {rate}\r\n\r\n"));
+        assert_eq!(with("65536"), Some((101, Some(65536))));
+        assert_eq!(with("much"), Some((101, None)));
+        assert_eq!(parse("HTTP/1.1 4\r\n\r\n"), None);
+        assert_eq!(parse("SSH-2.0\r\n\r\n"), None);
+    }
 }

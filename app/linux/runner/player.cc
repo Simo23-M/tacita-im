@@ -28,38 +28,13 @@ constexpr Track kTracks[] = {
      "appsink name=video max-buffers=2"},
 };
 
-struct Screen {
-  FlTextureRegistrar* textures;
-  MovingTexture* texture;
-};
-
-void Draw(Screen* screen, GstSample* sample) {
-  if (sample == nullptr) return;
-  const GstStructure* shape =
-      gst_caps_get_structure(gst_sample_get_caps(sample), 0);
-  int width = 0, height = 0;
-  gst_structure_get_int(shape, "width", &width);
-  gst_structure_get_int(shape, "height", &height);
-  GstBuffer* buffer = gst_sample_get_buffer(sample);
-  GstMapInfo map;
-  if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-    if (map.size == size_t{4} * width * height) {
-      moving_texture_show(screen->texture, map.data, width, height);
-      fl_texture_registrar_mark_texture_frame_available(
-          screen->textures, FL_TEXTURE(screen->texture));
-    }
-    gst_buffer_unmap(buffer, &map);
-  }
-  gst_sample_unref(sample);
-}
-
 GstFlowReturn OnFirstPicture(GstAppSink* sink, gpointer screen) {
-  Draw(static_cast<Screen*>(screen), gst_app_sink_pull_preroll(sink));
+  static_cast<Screen*>(screen)->Draw(gst_app_sink_pull_preroll(sink));
   return GST_FLOW_OK;
 }
 
 GstFlowReturn OnPicture(GstAppSink* sink, gpointer screen) {
-  Draw(static_cast<Screen*>(screen), gst_app_sink_pull_sample(sink));
+  static_cast<Screen*>(screen)->Draw(gst_app_sink_pull_sample(sink));
   return GST_FLOW_OK;
 }
 
@@ -99,7 +74,7 @@ FlMethodResponse* Player::Handle(const std::string& method,
     }
     uint32_t width = 0, height = 0;
     std::vector<uint8_t> pixels =
-        moving_texture_read(texture_, &width, &height);
+        moving_texture_read(screen_->texture(), &width, &height);
     result = fl_value_new_map();
     fl_value_set_string_take(result, "duration", fl_value_new_int(Duration()));
     if (method == "probe") {
@@ -112,8 +87,8 @@ FlMethodResponse* Player::Handle(const std::string& method,
     } else {
       // A voice has nothing to show.
       if (!pixels.empty()) {
-        const int64_t id = fl_texture_get_id(FL_TEXTURE(texture_));
-        fl_value_set_string_take(result, "texture", fl_value_new_int(id));
+        fl_value_set_string_take(result, "texture",
+                                 fl_value_new_int(screen_->id()));
       }
       gst_element_set_state(pipeline_->element(), GST_STATE_PLAYING);
       tick_ = g_timeout_add(kInterval, OnTick, this);
@@ -156,8 +131,7 @@ bool Player::Open(FlValue* data) {
     Close();
     return false;
   }
-  texture_ = moving_texture_new();
-  fl_texture_registrar_register_texture(textures_, FL_TEXTURE(texture_));
+  screen_ = std::make_unique<Screen>(textures_);
 
   GstBin* bin = GST_BIN(pipeline_->element());
   g_autoptr(GBytes) copy = g_bytes_new(bytes, length);
@@ -182,12 +156,9 @@ bool Player::Open(FlValue* data) {
 
 void Player::Close() {
   g_clear_handle_id(&tick_, g_source_remove);
-  // First, because until then it draws on the texture.
+  // First, because until then it draws on the screen.
   pipeline_.reset();
-  if (texture_ != nullptr) {
-    fl_texture_registrar_unregister_texture(textures_, FL_TEXTURE(texture_));
-    g_clear_object(&texture_);
-  }
+  screen_.reset();
 }
 
 // Runs in a thread of GStreamer, while `Open` waits.
@@ -212,10 +183,8 @@ void Player::OnTrack(GstElement* demuxer, GstPad* pad, gpointer pointer) {
       GstAppSinkCallbacks callbacks = {};
       callbacks.new_preroll = OnFirstPicture;
       callbacks.new_sample = OnPicture;
-      gst_app_sink_set_callbacks(
-          GST_APP_SINK(sink), &callbacks,
-          new Screen{self->textures_, self->texture_},
-          [](gpointer screen) { delete static_cast<Screen*>(screen); });
+      gst_app_sink_set_callbacks(GST_APP_SINK(sink), &callbacks,
+                                 self->screen_.get(), nullptr);
     }
     gst_bin_add(GST_BIN(self->pipeline_->element()), branch);
     gst_element_sync_state_with_parent(branch);

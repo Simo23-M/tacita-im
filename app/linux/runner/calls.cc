@@ -163,6 +163,8 @@ FlMethodResponse *Calls::Handle(const std::string &method, FlValue *arguments) {
     Play();
   } else if (method == "talk") {
     result = fl_value_new_bool(Record());
+  } else if (method == "watch") {
+    StayOn(fl_value_get_bool(arguments));
   } else if (method == "stop") {
     Withdraw();
     microphone_.reset();
@@ -186,6 +188,16 @@ void Calls::Notify(FlValue *arguments) {
   g_notification_add_button(notification, Text(arguments, "answer"),
                             (prefix + kAnswer).c_str());
   g_application_send_notification(application_, kNotification, notification);
+}
+
+void Calls::StayOn(bool on) {
+  GtkApplication *application = GTK_APPLICATION(application_);
+  if (inhibition_ != 0) gtk_application_uninhibit(application, inhibition_);
+  inhibition_ =
+      on ? gtk_application_inhibit(
+               application, gtk_application_get_active_window(application),
+               GTK_APPLICATION_INHIBIT_IDLE, "video call")
+         : 0;
 }
 
 void Calls::Withdraw() {

@@ -10,7 +10,7 @@ use common::{User, connect, start_limited_relay, start_old_relay, start_relay, s
 use tacita_core::call::CallSecret;
 use tacita_core::client::{Client, Event};
 use tacita_core::content::{CallOutcome, Content};
-use tacita_net::call::{Ending, Phase};
+use tacita_net::call::{Ending, Phase, State};
 use tacita_net::messenger::{CallStatus, Error, Update};
 use tacita_net::relay;
 use tacita_relay::limits::Limits;
@@ -28,7 +28,7 @@ fn two_users() -> (Runtime, User, User) {
 /// Calls the person of the chat at this position in the list.
 fn call(user: &User, chat: usize) -> Result<(), Error> {
     let conversation = user.chats()[chat].conversation.clone().unwrap();
-    user.messenger.call(&conversation)
+    user.messenger.call(&conversation, false)
 }
 
 fn wait_phase(user: &User, phase: Phase) -> CallStatus {
@@ -59,7 +59,7 @@ fn check_voice(from: &User, to: &User, voice: &[u8]) {
         let (messenger, heard) = (&from.messenger, &heard);
         scope.spawn(move || {
             while !heard.load(Ordering::Relaxed) {
-                messenger.speak(voice.to_vec());
+                messenger.active_call().unwrap().speak(voice.to_vec());
                 thread::sleep(Duration::from_millis(20));
             }
         });
@@ -95,7 +95,11 @@ fn two_people_talk() {
     assert!(wait_phase(&alice, Phase::Ringing).outgoing);
     // A missed call, until he answers. Before that nobody hears anything.
     assert_eq!(history(&bob, 0), [(false, CallOutcome::Unanswered)]);
-    alice.messenger.speak(b"too early".to_vec());
+    alice
+        .messenger
+        .active_call()
+        .unwrap()
+        .speak(b"too early".to_vec());
     bob.messenger.answer();
     wait_phase(&alice, Phase::Talking);
     wait_phase(&bob, Phase::Talking);
@@ -121,6 +125,141 @@ fn two_people_talk() {
     assert_eq!(history(&alice, 0)[1], (false, CallOutcome::Unanswered));
     assert_eq!(history(&bob, 0)[1], (true, CallOutcome::Unanswered));
     assert_eq!(alice.chats()[0].unread, 1);
+}
+
+/// A picture in VP8, as large as this, that stands alone.
+fn key_picture(length: usize) -> Vec<u8> {
+    let mut picture = vec![0x10, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01];
+    picture.resize(length, 9);
+    picture
+}
+
+/// Sends pictures until the other side has seen some, and returns how many were asked to
+/// stand alone.
+fn check_pictures(from: &User, to: &User, length: usize) -> usize {
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let (call, done) = (from.messenger.active_call().unwrap(), &done);
+        let camera = scope.spawn(move || {
+            let mut keys = 0;
+            while !done.load(Ordering::Relaxed) {
+                if let Some(order) = call.next_picture() {
+                    keys += usize::from(order.key);
+                    call.show(match order.key {
+                        true => key_picture(length),
+                        false => vec![1; length],
+                    });
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            keys
+        });
+        for count in 0..10 {
+            let picture = to.wait(|update| match update {
+                Update::Picture(picture) => Some(picture),
+                _ => None,
+            });
+            assert_eq!(picture.data.len(), length);
+            assert!(count > 0 || picture.size == Some((640, 480)));
+        }
+        done.store(true, Ordering::Relaxed);
+        camera.join().unwrap()
+    })
+}
+
+fn wait_state(user: &User, wanted: impl Fn(&State) -> bool) -> State {
+    user.wait(|update| match update {
+        Update::Call(status) => wanted(&status.state).then_some(status.state),
+        _ => None,
+    })
+}
+
+#[test]
+fn two_people_see_each_other() {
+    let (_runtime, alice, bob) = two_users();
+    let conversation = alice.chats()[0].conversation.clone().unwrap();
+    alice.messenger.call(&conversation, true).unwrap();
+    // Bob knows before he answers.
+    assert!(wait_phase(&bob, Phase::Ringing).state.films);
+    let call = |user: &User| user.messenger.active_call().unwrap();
+    assert_eq!(call(&alice).next_picture(), None, "nobody has answered");
+    bob.messenger.answer();
+    assert!(!wait_state(&alice, |state| state.sees).films);
+    let state = wait_state(&bob, |state| state.sees);
+    assert!(state.films && state.phase == Phase::Talking);
+    assert_eq!(call(&alice).next_picture(), None, "nobody looks");
+    call(&bob).look(true);
+    assert_eq!(check_pictures(&alice, &bob, 5000), 1);
+    check_voice(&alice, &bob, b"can you see me?");
+
+    // The decoder of Bob did not understand.
+    call(&bob).start_again();
+    assert!(check_pictures(&alice, &bob, 300) >= 1);
+
+    call(&bob).film(true);
+    assert!(wait_state(&alice, |state| state.films).films);
+    call(&alice).look(true);
+    check_pictures(&bob, &alice, 3000);
+    call(&alice).film(false);
+    wait_state(&bob, |state| !state.films);
+    assert_eq!(call(&alice).next_picture(), None);
+    let camera = call(&bob);
+    bob.messenger.hang_up();
+    assert_eq!(wait_end(&alice).0, Ending::HungUp);
+    wait_end(&bob);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(camera.next_picture(), None);
+}
+
+#[test]
+fn pictures_are_as_good_as_the_relay_allows() {
+    let limits = Limits {
+        call_rate: 16 * 1024,
+        ..Limits::default()
+    };
+    let key = RelayKey::generate().unwrap();
+    let (_runtime, relay) = start_limited_relay("127.0.0.1:0", &key, Store::in_memory(), limits);
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    let conversation = alice.chats()[0].conversation.clone().unwrap();
+    alice.messenger.call(&conversation, true).unwrap();
+    wait_phase(&bob, Phase::Ringing);
+    bob.messenger.answer();
+    wait_state(&bob, |state| state.sees);
+    bob.messenger.active_call().unwrap().look(true);
+    let camera = alice.messenger.active_call().unwrap();
+    let order = loop {
+        if let Some(order) = camera.next_picture() {
+            break order;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    // The least, before knowing anything else about the network.
+    assert_eq!(order.rate, 100_000);
+}
+
+#[test]
+fn whoever_looks_again_starts_from_a_whole_picture() {
+    let (_runtime, alice, bob) = two_users();
+    let conversation = alice.chats()[0].conversation.clone().unwrap();
+    alice.messenger.call(&conversation, true).unwrap();
+    wait_phase(&bob, Phase::Ringing);
+    bob.messenger.answer();
+    let call = |user: &User| user.messenger.active_call().unwrap();
+    wait_state(&bob, |state| state.sees);
+    call(&bob).look(true);
+    check_pictures(&alice, &bob, 3000);
+    // They have a new decoder, and what follows was made for the old one.
+    call(&bob).look(false);
+    call(&bob).look(true);
+    call(&alice).show(vec![1; 100]);
+    call(&alice).show(key_picture(200));
+    let length = bob.wait(|update| match update {
+        // Some of the others may still be on their way to him.
+        Update::Picture(picture) => Some(picture.data.len()).filter(|length| *length < 3000),
+        _ => None,
+    });
+    assert_eq!(length, 200);
 }
 
 #[test]
@@ -278,9 +417,12 @@ fn a_call_survives_a_break_of_the_network() {
         _ => None,
     };
     assert_eq!(alice.wait(weak), Phase::Talking);
+    // Nobody can hear this now: he will say it again.
+    bob.messenger.active_call().unwrap().film(true);
     let (_runtime, _) = start_relay_with(relay.host(), &key, Store::in_memory());
     check_voice(&alice, &bob, b"after");
     check_voice(&bob, &alice, b"after");
+    wait_state(&alice, |state| state.films);
     bob.messenger.hang_up();
     assert_eq!(wait_end(&alice).0, Ending::HungUp);
 }

@@ -16,6 +16,8 @@ add_executable(${BINARY_NAME}
   "player.cc"
   "recorder.cc"
   "moving_texture.cc"
+  "screen.cc"
+  "video.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 

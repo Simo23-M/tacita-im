@@ -27,6 +27,10 @@ struct Args {
     /// Most space for photos, recordings and other files, in GiB. Messages have 4 more.
     #[arg(long, value_name = "GIB", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     file_space: u32,
+    /// What each side of a call can send in a second, in KiB. A voice needs 5. Pictures use
+    /// the rest, and are poor below 60.
+    #[arg(long, value_name = "KIB", default_value_t = 160, value_parser = clap::value_parser!(u32).range(8..=1024))]
+    call_rate: u32,
 }
 
 #[tokio::main]
@@ -54,7 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Every connection is an open file, and the usual limit is low. If it cannot be
     // raised the relay still works, for fewer people.
     let _ = rlimit::increase_nofile_limit(u64::MAX);
-    let clients = Clients::new(Limits::default().shared_by(args.people_per_address));
+    let clients = Clients::new(Limits {
+        call_rate: args.call_rate * 1024,
+        ..Limits::default().shared_by(args.people_per_address)
+    });
     let listener = TlsListener::new(tcp, &key, clients.clone())?;
 
     let public: String = key.public().iter().map(|b| format!("{b:02x}")).collect();

@@ -23,7 +23,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::{HeaderMap, HeaderName, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -177,7 +177,7 @@ pub fn app(store: Store, files: Files, clients: Clients) -> Router {
             store: Arc::new(Mutex::new(store)),
             files: Arc::new(Mutex::new(files)),
             waiting: Waiting::default(),
-            rooms: Rooms::default(),
+            rooms: Rooms::new(clients.limits().call_rate),
             clients,
         })
 }
@@ -387,8 +387,12 @@ async fn join_call(
         }
     });
     let headers = [
-        (header::CONNECTION, "upgrade"),
-        (header::UPGRADE, rooms::PROTOCOL),
+        (header::CONNECTION, HeaderValue::from_static("upgrade")),
+        (header::UPGRADE, HeaderValue::from_static(rooms::PROTOCOL)),
+        (
+            HeaderName::from_static(rooms::RATE),
+            relay.rooms.rate.into(),
+        ),
     ];
     Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
 }

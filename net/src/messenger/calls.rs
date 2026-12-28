@@ -64,7 +64,7 @@ impl Calls {
 }
 
 impl Shared {
-    pub(super) fn call(self: &Arc<Self>, conversation: &ConversationId) -> Result<()> {
+    pub(super) fn call(self: &Arc<Self>, conversation: &ConversationId, films: bool) -> Result<()> {
         let relay = self.with_client(|client| client.call_relay(conversation))?;
         let secret = CallSecret::new()?;
         // Until the call is there its first events must wait.
@@ -73,7 +73,9 @@ impl Shared {
             return Err(Error::InCall);
         }
         *active = Some(ActiveCall {
-            call: self.clone().place_call(conversation, relay, &secret)?,
+            call: self
+                .clone()
+                .place_call(conversation, relay, &secret, films)?,
             conversation: conversation.clone(),
             outgoing: true,
             room: secret.room(),
@@ -88,6 +90,7 @@ impl Shared {
         conversation: &ConversationId,
         relay: RelayAddress,
         secret: &CallSecret,
+        films: bool,
     ) -> Result<Call> {
         let (conversation, ours) = (conversation.clone(), secret.clone());
         let (mut record, mut problem) = (None, None);
@@ -95,6 +98,7 @@ impl Shared {
             call::Event::Joined => record = self.announce_call(call, &conversation, &ours),
             call::Event::Failed(error) => problem = Some(error),
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(number, voice)),
+            call::Event::Picture(picture) => (self.on_update)(Update::Picture(picture)),
             call::Event::Phase(state) => {
                 let status = CallStatus {
                     conversation: conversation.clone(),
@@ -105,7 +109,13 @@ impl Shared {
                 self.call_changed(ours.room(), record, status);
             }
         };
-        Ok(Call::start(relay, secret.clone(), Side::Caller, on_event)?)
+        Ok(Call::start(
+            relay,
+            secret.clone(),
+            Side::Caller,
+            films,
+            on_event,
+        )?)
     }
 
     /// This device is in the room: tells the other side. Returns the call's number in the
@@ -159,6 +169,7 @@ impl Shared {
         let on_event = move |call: &Call, event| match event {
             call::Event::Joined | call::Event::Failed(_) => {}
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(number, voice)),
+            call::Event::Picture(picture) => (self.on_update)(Update::Picture(picture)),
             call::Event::Phase(state) => {
                 // Kept until the call no longer needs this.
                 let _ = &turn;
@@ -177,7 +188,7 @@ impl Shared {
                 self.call_changed(room, Some(record), status);
             }
         };
-        Call::start(relay, secret, Side::Callee, on_event)?;
+        Call::start(relay, secret, Side::Callee, false, on_event)?;
         Ok(())
     }
 
@@ -335,7 +346,7 @@ mod tests {
         let secret = CallSecret::new().unwrap();
         let room = secret.room();
         let mut ours = ActiveCall {
-            call: Call::start(relay(), secret, Side::Caller, |_, _| {}).unwrap(),
+            call: Call::start(relay(), secret, Side::Caller, false, |_, _| {}).unwrap(),
             conversation: alice.clone(),
             outgoing: true,
             room,

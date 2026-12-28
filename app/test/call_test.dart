@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/playback.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/screens/call.dart';
 
@@ -65,6 +66,8 @@ void main() {
     bool outgoing = true,
     bool weak = false,
     int talked = 0,
+    bool films = false,
+    bool sees = false,
     Problem? problem,
   }) async {
     tacita.setCall(
@@ -73,6 +76,8 @@ void main() {
       outgoing: outgoing,
       weak: weak,
       talked: talked,
+      films: films,
+      sees: sees,
       problem: problem,
     );
     await settle(tester);
@@ -451,6 +456,307 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
+  Future<void> end(WidgetTester tester, FakeTacita tacita) async {
+    await change(tester, tacita, CallPhase.hungUp, talked: 9);
+    await tester.pump(const Duration(seconds: 3));
+    expect(system.video.filming, isNull);
+    expect(system.video.looking, isFalse);
+    expect(calls.watched, isFalse);
+    expect(find.byType(Texture), findsNothing);
+  }
+
+  testWidgets('a video call', (tester) async {
+    final video = system.video;
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    await tap(tester, find.byTooltip('Video call'));
+    expect(tacita.callChanges, ['video call Bob', 'film']);
+    expect(calls.watches, 1);
+    // One checks one's hair while it rings.
+    expect((video.filming, calls.watched), ('front', true));
+    expect(find.byType(Texture), findsNothing);
+    await video.show(tester, 'filmed', const Size(480, 640));
+    expect(tester.getSize(find.byType(Texture)), const Size(480, 640));
+    expect(tester.getRect(find.byType(ClipRRect)).size, const Size(102, 136));
+
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    expect(tacita.callChanges.skip(2), ['look']);
+    // Not black while the first picture is on its way.
+    expect(find.byType(Texture), findsOne);
+    expect(find.text('Speaker'), findsNothing);
+    await video.show(tester, 'seen', const Size(480, 640));
+    expect(find.byType(Texture), findsNWidgets(2));
+    // Only one's own is a mirror.
+    final flips = tester.widgetList<Transform>(
+      find.ancestor(of: find.byType(Texture), matching: find.byType(Transform)),
+    );
+    expect(flips.where((it) => it.transform.entry(0, 0) == -1), hasLength(1));
+    expect(find.text('Speaker'), findsNothing);
+
+    // A tap shows only the pictures, and another brings everything back.
+    await tester.tapAt(const Offset(180, 400));
+    await settle(tester);
+    expect(find.text('Hang up'), findsNothing);
+    final corner = find.byType(ClipRRect);
+    expect(tester.getTopLeft(corner).dy, 16);
+    // Something wrong is seen anyway, and nothing is on top of it.
+    await change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      films: true,
+      sees: true,
+      weak: true,
+    );
+    expect(find.text('Hang up'), findsOne);
+    expect(tester.getTopLeft(corner).dy, 128 + 16);
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    expect(find.text('Hang up'), findsNothing);
+    await tester.tapAt(const Offset(180, 400));
+    await settle(tester);
+
+    await tap(tester, button('Turn'));
+    expect(video.filming, 'back');
+    // Its place is not known yet.
+    expect(find.byType(Texture), findsOne);
+    await video.show(tester, 'filmed', const Size(640, 480));
+    expect(find.byType(Texture), findsNWidgets(2));
+    await tap(tester, button('Camera'));
+    expect((video.filming, tacita.callChanges.last), (null, 'stop filming'));
+    expect(find.byType(Texture), findsOne);
+    await tap(tester, button('Camera'));
+    expect(video.filming, 'back');
+
+    // They stop.
+    await change(tester, tacita, CallPhase.talking, sees: true);
+    expect((video.looking, tacita.callChanges.last), (false, 'look away'));
+    final own = tester.widgetList(find.byType(Texture)).length;
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    expect(video.looking, isTrue);
+    expect(find.byType(Texture), findsNWidgets(own));
+    await change(tester, tacita, CallPhase.talking, sees: true);
+    expect(calls.watched, isTrue);
+    await tap(tester, button('Camera'));
+    expect(calls.watched, isFalse);
+    expect(find.text('Speaker'), findsOne);
+    await end(tester, tacita);
+  });
+
+  testWidgets('a picture fills the screen if little is lost', (tester) async {
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    // Nobody watches with the phone at their ear.
+    expect(find.text('Speaker'), findsNothing);
+    for (final (size, fit) in [
+      (const Size(480, 640), BoxFit.cover),
+      (const Size(640, 360), BoxFit.contain),
+      (const Size(100, 640), BoxFit.contain),
+    ]) {
+      await system.video.show(tester, 'seen', size);
+      await settle(tester);
+      expect(tester.widget<VideoFrame>(find.byType(VideoFrame)).fit, fit);
+    }
+    await end(tester, tacita);
+  });
+
+  testWidgets('a picture can come before its place', (tester) async {
+    system.video.early = true;
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    await tap(tester, button('Camera'));
+    expect(find.byType(Texture), findsNWidgets(2));
+    await end(tester, tacita);
+  });
+
+  testWidgets('a slow camera does not hide the other', (tester) async {
+    final video = system.video;
+    video.opening = Completer();
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.talking, sees: true);
+    await tap(tester, button('Camera'));
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    expect((video.filming, video.looking), (null, true));
+    video.opening!.complete();
+    await settle(tester);
+    expect(video.filming, 'front');
+    await end(tester, tacita);
+  });
+
+  testWidgets('a camera is closed when nobody sees the call', (tester) async {
+    final video = system.video;
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    await tap(tester, button('Camera'));
+    await video.show(tester, 'seen', const Size(480, 640));
+    expect((video.filming, video.looking), ('front', true));
+
+    await tap(tester, find.text('Back to the chats'));
+    expect((video.filming, video.looking, calls.watched), (null, false, false));
+    await tap(tester, find.text('On a call with Bob'));
+    expect(
+      (video.filming, video.looking, calls.watched),
+      ('front', true, true),
+    );
+    leave(tester);
+    await settle(tester);
+    expect((video.filming, video.looking), (null, false));
+    comeBack(tester);
+    await settle(tester);
+    expect((video.filming, video.looking), ('front', true));
+    // At once, without waiting for the core.
+    await video.show(tester, 'seen', const Size(480, 640));
+    await tap(tester, button('Hang up'));
+    expect((video.filming, video.looking), (null, false));
+    await end(tester, tacita);
+    // The next one begins without.
+    await change(tester, tacita, CallPhase.talking, sees: true);
+    expect(video.filming, isNull);
+    await end(tester, tacita);
+  });
+
+  testWidgets('a video call that arrives', (tester) async {
+    final video = system.video;
+    final tacita = await open(tester);
+    for (final (answer, filming) in [
+      ('Voice only', null),
+      ('With video', 'front'),
+    ]) {
+      await change(
+        tester,
+        tacita,
+        CallPhase.ringing,
+        outgoing: false,
+        films: true,
+      );
+      expect(find.text('Incoming video call'), findsOne);
+      expect(calls.withVideo, isTrue);
+      // Nobody is seen before an answer, in either direction.
+      expect((video.filming, video.looking), (null, false));
+      await tap(tester, button(answer));
+      expect(tacita.callChanges, contains('answer'));
+      expect((video.filming, video.looking), (null, false));
+      await change(
+        tester,
+        tacita,
+        CallPhase.talking,
+        outgoing: false,
+        films: true,
+        sees: true,
+      );
+      expect((video.filming, video.looking), (filming, true));
+      await end(tester, tacita);
+    }
+  });
+
+  testWidgets('no camera opens by itself', (tester) async {
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    await tap(tester, find.byTooltip('Video call'));
+    expect(system.video.filming, 'front');
+    await end(tester, tacita);
+    // The one before does not count.
+    for (final phase in [CallPhase.ringing, CallPhase.talking]) {
+      await change(
+        tester,
+        tacita,
+        phase,
+        chat: 'Marta',
+        outgoing: false,
+        films: true,
+        sees: true,
+      );
+      expect(system.video.filming, isNull);
+    }
+    await end(tester, tacita);
+  });
+
+  testWidgets('an old app cannot see', (tester) async {
+    final video = system.video;
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    await tap(tester, find.byTooltip('Video call'));
+    await change(tester, tacita, CallPhase.talking);
+    expect(video.filming, 'front', reason: 'it may not have said it yet');
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(video.filming, isNull);
+    expect(find.textContaining('too old for video'), findsOne);
+    expect(tester.widget<IconButton>(button('Camera')).onPressed, isNull);
+    await change(tester, tacita, CallPhase.hungUp, talked: 9);
+    expect(find.textContaining('too old for video'), findsNothing);
+    await end(tester, tacita);
+    // The next one may be newer.
+    await tap(tester, find.byTooltip('Video call'));
+    expect(find.textContaining('too old for video'), findsNothing);
+    await change(tester, tacita, CallPhase.talking);
+    expect(video.filming, 'front');
+    await end(tester, tacita);
+  });
+
+  testWidgets('a permission is for the call that asked', (tester) async {
+    final video = system.video..asking = Completer();
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.talking, sees: true);
+    await tap(tester, button('Camera'));
+    await end(tester, tacita);
+    await change(tester, tacita, CallPhase.talking, chat: 'Marta', sees: true);
+    video.asking!.complete();
+    await settle(tester);
+    expect(video.filming, isNull);
+    await end(tester, tacita);
+  });
+
+  testWidgets('a new call starts from the front', (tester) async {
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    await tap(tester, find.byTooltip('Video call'));
+    await tap(tester, button('Turn'));
+    expect(system.video.filming, 'back');
+    await end(tester, tacita);
+    await tap(tester, find.byTooltip('Video call'));
+    expect(system.video.filming, 'front');
+    await end(tester, tacita);
+  });
+
+  testWidgets('the app closes during a call', (tester) async {
+    final tacita = await open(tester);
+    await change(tester, tacita, CallPhase.talking, films: true, sees: true);
+    // Nothing is left to do: the test would say so.
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('without a camera the voice goes on', (tester) async {
+    final video = system.video;
+    final tacita = await open(tester);
+    await tap(tester, find.text('Bob'));
+    video.allowed = false;
+    await tap(tester, find.byTooltip('Video call'));
+    expect(tacita.callChanges, isEmpty);
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
+    // Allowed, but something else is using it.
+    video
+      ..allowed = true
+      ..camera = false;
+    await tap(tester, find.byTooltip('Video call'));
+    expect(tacita.callChanges, ['video call Bob', 'stop filming']);
+    expect(find.textContaining('cannot use the camera'), findsOne);
+    await change(tester, tacita, CallPhase.talking, sees: true);
+    video.camera = true;
+    await tap(tester, button('Camera'));
+    expect(video.filming, 'front');
+    expect(find.textContaining('cannot use the camera'), findsNothing);
+    await video.unplug(tester);
+    await settle(tester);
+    expect((video.filming, tacita.callChanges.last), (null, 'stop filming'));
+    expect(find.textContaining('cannot use the camera'), findsOne);
+    video.allowed = false;
+    await tap(tester, button('Camera'));
+    expect(video.filming, isNull);
+    await end(tester, tacita);
+    expect(tacita.callChanges, isNot(contains('hang up')));
+  });
+
   testWidgets('the chat remembers', (tester) async {
     await open(
       tester,
@@ -467,11 +773,11 @@ void main() {
     await tap(tester, find.text('Bob'));
     for (final text in [
       'Missed call',
-      'Voice call, no answer',
-      'Voice call, declined',
-      'Voice call, busy',
-      'Voice call, 2:05',
-      'Voice call',
+      'Call, no answer',
+      'Call, declined',
+      'Call, busy',
+      'Call, 2:05',
+      'Call',
     ]) {
       expect(find.textContaining(RegExp('^$text · ')), findsOne, reason: text);
     }
@@ -505,8 +811,23 @@ void main() {
       expect(tester.getSize(find.byType(CallScreen)), const Size(1000, 700));
       await tap(tester, button('Answer'));
       await change(tester, tacita, CallPhase.talking, outgoing: false);
-      // It has no ear to stay near to.
+      // It has no ear to stay near to, and one camera.
       expect(find.text('Speaker'), findsNothing);
+      await change(
+        tester,
+        tacita,
+        CallPhase.talking,
+        outgoing: false,
+        films: true,
+        sees: true,
+      );
+      await tap(tester, button('Camera'));
+      expect(find.text('Turn'), findsNothing);
+      // The window can have any shape.
+      await system.video.show(tester, 'seen', const Size(640, 480));
+      await settle(tester);
+      final picture = tester.widget<VideoFrame>(find.byType(VideoFrame));
+      expect(picture.fit, BoxFit.contain);
       await change(
         tester,
         tacita,
@@ -524,6 +845,18 @@ void main() {
     final tacita = await open(tester, size: const Size(320, 480));
     await change(tester, tacita, CallPhase.ringing, outgoing: false);
     await change(tester, tacita, CallPhase.talking, weak: true, talked: 4000);
+    expect(tester.takeException(), isNull);
+    await change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      weak: true,
+      films: true,
+      sees: true,
+    );
+    await tap(tester, button('Camera'));
+    await system.video.show(tester, 'seen', const Size(480, 640));
+    await system.video.show(tester, 'filmed', const Size(480, 640));
     expect(tester.takeException(), isNull);
     await change(tester, tacita, CallPhase.hungUp, talked: 4001);
     await tester.pump(const Duration(seconds: 3));

@@ -432,7 +432,7 @@ void main() {
       await tester.pump();
     }
 
-    await carla.startCall(chat: asked);
+    await carla.startCall(chat: asked, video: false);
     // The green button is there only while it rings.
     await waitForIcon(Icons.call);
     await waitForCall(CallPhase.ringing);
