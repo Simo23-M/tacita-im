@@ -156,6 +156,9 @@ fn main() -> Result<()> {
                 Update::Received(Event::Refused(error)) => {
                     println!("* Ignored an invalid message: {error}");
                 }
+                Update::MissedCall(_) => show_call(),
+                // They only follow a call that this program has started or answered.
+                Update::Call(_) | Update::Voice(..) => {}
                 Update::Received(_) | Update::Sent => {}
                 Update::Offline(error) => println!("* Offline, will retry: {error}"),
                 Update::Online => println!("* Connected again"),
@@ -272,6 +275,10 @@ fn show(message: &Message) {
     }
 }
 
+fn show_call() {
+    println!("* Called you, which only the app can answer");
+}
+
 fn show_received(content: &Content) {
     match content {
         Content::Text(text) => println!("> {}", printable(text)),
@@ -281,6 +288,7 @@ fn show_received(content: &Content) {
                 println!("> {}", printable(&media.about.caption));
             }
         }
+        Content::CallRecord(_) => show_call(),
         _ => {}
     }
 }

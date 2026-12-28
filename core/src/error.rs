@@ -79,6 +79,10 @@ pub enum Error {
     #[error("companies cannot be in groups")]
     NoCompanies,
 
+    /// Only two people can call each other, and neither can be a company (ADR 0028).
+    #[error("calls are only between two people")]
+    NoCalls,
+
     #[error("the passphrase must not be empty")]
     EmptyPassphrase,
 

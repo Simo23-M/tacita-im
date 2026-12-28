@@ -561,6 +561,8 @@ impl Membership {
             | Content::GroupInvite(..)
             | Content::GroupJoin(..)
             | Content::Company(..)
+            | Content::Call(_)
+            | Content::CallRecord(_)
             | Content::Note(_) => Event::Refused(Error::Rejected),
         }))
     }

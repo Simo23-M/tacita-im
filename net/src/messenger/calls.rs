@@ -1,0 +1,297 @@
+//! Which call this device is in, and what the history keeps of it. See ADR 0028.
+
+use super::*;
+
+/// The call that this device is making, receiving or having.
+pub(super) struct ActiveCall {
+    pub call: Call,
+    conversation: ConversationId,
+    outgoing: bool,
+    room: RoomId,
+    state: State,
+    /// Its number in the history. Missing until the other side is told.
+    record: Option<i64>,
+}
+
+impl ActiveCall {
+    /// Whether the person of this chat is calling because they have not heard yet that this
+    /// device is calling them.
+    fn crosses(&self, conversation: &ConversationId) -> bool {
+        // While talking, the notice may be late. But if they have disappeared, it is a new
+        // call: their program has started again.
+        let there = self.state.phase != Phase::Talking || !self.state.weak;
+        self.outgoing && there && self.conversation == *conversation
+    }
+}
+
+/// How late the notice of a call that crossed ours can be, after ours has ended.
+const LATE: Duration = Duration::from_secs(10);
+
+/// An answered call of this device that has ended.
+pub(super) struct PastCall {
+    conversation: ConversationId,
+    room: RoomId,
+    ended: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct Calls {
+    pub active: Option<ActiveCall>,
+    /// The last one.
+    past: Option<PastCall>,
+}
+
+impl Calls {
+    /// Whether the notice of a call that nobody is in any more was only crossing ours: the
+    /// other side has left its room for ours.
+    fn has_replaced(&self, conversation: &ConversationId, room: RoomId) -> bool {
+        let ours = self.active.as_ref().filter(|call| call.outgoing);
+        let past = self
+            .past
+            .as_ref()
+            .filter(|call| call.ended.elapsed() < LATE);
+        ours.map(|call| (&call.conversation, call.room))
+            .into_iter()
+            .chain(past.map(|call| (&call.conversation, call.room)))
+            .any(|(with, ours)| with == conversation && ours < room)
+    }
+}
+
+impl Shared {
+    pub(super) fn call(self: &Arc<Self>, conversation: &ConversationId) -> Result<()> {
+        let relay = self.with_client(|client| client.call_relay(conversation))?;
+        let secret = CallSecret::new()?;
+        // Until the call is there its first events must wait.
+        let active = &mut lock(&self.call).active;
+        if active.is_some() {
+            return Err(Error::InCall);
+        }
+        *active = Some(ActiveCall {
+            call: self.clone().place_call(conversation, relay, &secret)?,
+            conversation: conversation.clone(),
+            outgoing: true,
+            room: secret.room(),
+            state: State::new(Phase::Reaching),
+            record: None,
+        });
+        Ok(())
+    }
+
+    fn place_call(
+        self: Arc<Self>,
+        conversation: &ConversationId,
+        relay: RelayAddress,
+        secret: &CallSecret,
+    ) -> Result<Call> {
+        let (conversation, ours) = (conversation.clone(), secret.clone());
+        let (mut record, mut problem) = (None, None);
+        let on_event = move |call: &Call, event| match event {
+            call::Event::Joined => record = self.announce_call(call, &conversation, &ours),
+            call::Event::Failed(error) => problem = Some(error),
+            call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(number, voice)),
+            call::Event::Phase(state) => {
+                let status = CallStatus {
+                    conversation: conversation.clone(),
+                    outgoing: true,
+                    state,
+                    problem: problem.take(),
+                };
+                self.call_changed(ours.room(), record, status);
+            }
+        };
+        Ok(Call::start(relay, secret.clone(), Side::Caller, on_event)?)
+    }
+
+    /// This device is in the room: tells the other side. Returns the call's number in the
+    /// history.
+    fn announce_call(
+        &self,
+        call: &Call,
+        conversation: &ConversationId,
+        secret: &CallSecret,
+    ) -> Option<i64> {
+        let record = match self.with_client(|client| client.start_call(conversation, secret)) {
+            Ok(record) => record,
+            Err(error) => {
+                // The chat was closed a moment ago, or the disk is full.
+                call.hang_up();
+                self.report(error);
+                return None;
+            }
+        };
+        self.alarm.ring();
+        let mut calls = lock(&self.call);
+        match calls.active.as_mut().filter(|it| it.room == secret.room()) {
+            Some(active) => active.record = Some(record),
+            None => {
+                drop(calls);
+                // The other side was calling too, and theirs has taken its place.
+                self.forget_call(record);
+            }
+        }
+        Some(record)
+    }
+
+    /// Someone is calling, or was. Only the room can tell.
+    pub(super) fn receive_call(
+        self: Arc<Self>,
+        conversation: ConversationId,
+        incoming: IncomingCall,
+    ) -> Result<()> {
+        let IncomingCall {
+            record,
+            relay,
+            secret,
+        } = incoming;
+        let room = secret.room();
+        let on_event = move |call: &Call, event| match event {
+            call::Event::Joined | call::Event::Failed(_) => {}
+            call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(number, voice)),
+            call::Event::Phase(state) => {
+                // It happens once.
+                if state.phase == Phase::Ringing
+                    && !self.let_ring(call, &conversation, room, record)
+                {
+                    return;
+                }
+                let status = CallStatus {
+                    conversation: conversation.clone(),
+                    outgoing: false,
+                    state,
+                    problem: None,
+                };
+                self.call_changed(room, Some(record), status);
+            }
+        };
+        Call::start(relay, secret, Side::Callee, on_event)?;
+        Ok(())
+    }
+
+    /// Decides about a caller who is there. Returns whether to ask this device's owner.
+    fn let_ring(
+        &self,
+        call: &Call,
+        conversation: &ConversationId,
+        room: RoomId,
+        record: i64,
+    ) -> bool {
+        let mut calls = lock(&self.call);
+        let mutual = calls
+            .active
+            .as_ref()
+            .is_some_and(|it| it.crosses(conversation));
+        match &calls.active {
+            // Both are calling. Both choose the same room, and the call is accepted already.
+            Some(ours) if mutual && ours.room < room => {
+                drop(calls);
+                call.leave();
+                self.forget_call(record);
+                return false;
+            }
+            Some(other) if other.conversation != *conversation => {
+                call.refuse();
+                return false;
+            }
+            // From the same person: any older call is dead on their side.
+            _ => {}
+        }
+        let old = calls.active.replace(ActiveCall {
+            call: call.clone(),
+            conversation: conversation.clone(),
+            outgoing: false,
+            room,
+            state: State::new(Phase::Ringing),
+            record: Some(record),
+        });
+        drop(calls);
+        if !mutual {
+            if let Some(old) = old {
+                old.call.hang_up();
+            }
+            return true;
+        }
+        call.answer();
+        if let Some(old) = old {
+            old.call.leave();
+            if let Some(record) = old.record {
+                self.forget_call(record);
+            }
+        }
+        false
+    }
+
+    /// Notes a change, and tells whoever is listening if it is about the active call.
+    fn call_changed(&self, room: RoomId, record: Option<i64>, status: CallStatus) {
+        let ending = match status.state.phase {
+            Phase::Ended(ending) => Some(ending),
+            _ => None,
+        };
+        let mut calls = lock(&self.call);
+        let current = calls.active.as_mut().filter(|call| call.room == room);
+        let is_current = current.is_some();
+        if let Some(call) = current {
+            call.state = status.state;
+        }
+        let replaced = !is_current && calls.has_replaced(&status.conversation, room);
+        if is_current && ending.is_some() {
+            calls.active = None;
+            if status.outgoing && status.state.talked > Duration::ZERO {
+                calls.past = Some(PastCall {
+                    conversation: status.conversation.clone(),
+                    room,
+                    ended: Instant::now(),
+                });
+            }
+        }
+        drop(calls);
+        let mut missed = false;
+        if let (Phase::Talking, Some(record)) = (status.state.phase, record) {
+            // If the program is stopped now, at least it does not look like a missed call.
+            self.save_outcome(record, outcome(Ending::HungUp, &status));
+        }
+        if let (Some(ending), Some(record)) = (ending, record) {
+            let outcome = outcome(ending, &status);
+            missed = !status.outgoing && outcome == CallOutcome::Unanswered && !replaced;
+            match replaced {
+                true => self.forget_call(record),
+                false => self.save_outcome(record, outcome),
+            }
+        }
+        let conversation = status.conversation.clone();
+        if is_current {
+            (self.on_update)(Update::Call(status));
+        }
+        if missed {
+            (self.on_update)(Update::MissedCall(conversation));
+        }
+    }
+
+    fn save_outcome(&self, record: i64, outcome: CallOutcome) {
+        let saved = self.with_client(|client| client.call_ended(record, outcome));
+        self.report_if_failed(saved);
+    }
+
+    fn forget_call(&self, record: i64) {
+        let forgotten = self.with_client(|client| client.forget_call(record));
+        self.report_if_failed(forgotten);
+    }
+
+    fn report_if_failed(&self, result: Result<()>) {
+        if let Err(error) = result {
+            self.report(error);
+        }
+    }
+}
+
+fn outcome(ending: Ending, status: &CallStatus) -> CallOutcome {
+    match ending {
+        Ending::HungUp | Ending::Lost => {
+            let seconds = status.state.talked.as_secs();
+            CallOutcome::Answered(u32::try_from(seconds).unwrap_or(u32::MAX))
+        }
+        Ending::Declined => CallOutcome::Declined,
+        Ending::Busy if status.outgoing => CallOutcome::Busy,
+        // This device was in another call: its owner should know.
+        Ending::Busy | Ending::Unanswered | Ending::Failed => CallOutcome::Unanswered,
+    }
+}

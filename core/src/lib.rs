@@ -11,10 +11,12 @@
 //! | [`device`] | Encrypted conversations (the only module that uses MLS) |
 //! | [`content`] | What a decrypted message means |
 //! | [`media`] | Files too large for a message, in encrypted parts |
+//! | [`call`] | What protects a call |
 //! | [`invite`] | Starting a conversation from a link or QR code |
 //! | `request` | What someone without an invite sends to a public id |
 
 pub mod address;
+pub mod call;
 pub mod client;
 pub mod content;
 pub mod delivery;

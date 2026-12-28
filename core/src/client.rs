@@ -4,9 +4,10 @@
 //! what belongs together" is applied, so apps should use [`Client`] and not the
 //! modules below it. The actions about groups are in [`groups`], those about companies
 //! in [`company`], those about photos and recordings in [`files`] and [`stickers`], those
-//! about writing to someone who has not joined yet in `drafts.rs` and [`requests`], and
-//! those about knowing and blocking people in `trust.rs`.
+//! about writing to someone who has not joined yet in `drafts.rs` and [`requests`], those
+//! about calls in [`calls`], and those about knowing and blocking people in `trust.rs`.
 
+pub mod calls;
 pub mod company;
 mod drafts;
 pub mod files;
@@ -29,6 +30,7 @@ use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
 use crate::{Error, Result};
 
+use calls::IncomingCall;
 use company::Company;
 use files::FileState;
 use groups::Membership;
@@ -54,6 +56,9 @@ pub enum Event {
     File(ConversationId),
     /// The members or the rules of a group have changed.
     Group(ConversationId),
+    /// The other side is calling, or was: only the room of the call can tell. It is in the
+    /// history as unanswered until [`Client::call_ended`].
+    Call(ConversationId, IncomingCall),
     /// Someone has written to the public id: see [`Client::strangers`].
     Request,
     /// The envelope was invalid, or from a newer version of Tacita.
@@ -616,7 +621,8 @@ fn process(
         Content::GroupJoin(group, key_package) => {
             groups::accepted(db, &device, &conversation, &group, key_package)?
         }
-        Content::Note(_) => Event::Refused(Error::Rejected),
+        Content::Call(secret) => calls::arrived(db, mailbox, &conversation, secret)?,
+        Content::Note(_) | Content::CallRecord(_) => Event::Refused(Error::Rejected),
         Content::Text(_) | Content::Media(_) => {
             keep(db, &conversation, Author::Peer, &content)?;
             // A company may have been waiting for this.

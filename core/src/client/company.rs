@@ -197,6 +197,7 @@ fn count(db: &Transaction, conversation: &ConversationId) -> Result<(u32, u32)> 
 mod tests {
     use super::*;
     use crate::address::RelayAddress;
+    use crate::call::CallSecret;
     use crate::client::files::{Direction, Outcome};
     use crate::domain::{Answer, record_value};
     use crate::store::Store;
@@ -266,6 +267,11 @@ mod tests {
         shop.transferred(&sending, Outcome::Done).unwrap();
         let events = deliver(&mut shop, &mut ann);
         assert!(events.len() == 1 && refused(&events[0]));
+        // Not even by calling.
+        let secret = CallSecret::new().unwrap();
+        shop.start_call(&conversation, &secret).unwrap();
+        let events = deliver(&mut shop, &mut ann);
+        assert!(events[..] == [Event::Refused(Error::NoCalls)]);
         assert!(ann.history(&conversation, 9).unwrap().is_empty());
 
         ann.send(&conversation, "hello").unwrap();

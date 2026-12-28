@@ -4,6 +4,7 @@
 //! then points out `encode` and `client.rs`; `decode` needs a new arm too. Never
 //! reuse a number.
 
+use crate::call::CallSecret;
 use crate::device::{ConversationId, Identity};
 use crate::domain::Domain;
 use crate::mailbox::Destination;
@@ -18,8 +19,14 @@ const GROUP_INVITE: u8 = 4;
 const GROUP_JOIN: u8 = 5;
 const COMPANY: u8 = 6;
 const MEDIA: u8 = 7;
+const CALL: u8 = 8;
 /// Kept in the history of this device. Refused if it arrives from outside.
 const NOTE: u8 = 128;
+/// The same.
+const CALL_RECORD: u8 = 129;
+
+/// The first byte of a call. Others are for later, such as calls with video.
+const VOICE: u8 = 0;
 
 /// Longest name, in characters.
 const MAX_NAME: usize = 60;
@@ -43,6 +50,11 @@ pub enum Content {
     Company(Domain, Vec<u8>),
     /// A photo, a recording or another file. The file itself travels separately.
     Media(Media),
+    /// The sender is calling, and waits for the recipient in the room of the call. See
+    /// ADR 0028.
+    Call(CallSecret),
+    /// How a call went. Never sent: each device writes its own.
+    CallRecord(CallOutcome),
     /// Something that happened in a group. Never sent: each device writes its own.
     Note(Note),
 }
@@ -61,6 +73,18 @@ pub enum Note {
     Open(bool),
 }
 
+/// How a call ended, for whoever called and whoever was called.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CallOutcome {
+    /// Nobody answered, or whoever called gave up.
+    Unanswered,
+    Declined,
+    /// Who was called was in another call.
+    Busy,
+    /// They talked for this many seconds.
+    Answered(u32),
+}
+
 impl Content {
     pub fn encode(&self) -> Vec<u8> {
         let (kind, data) = match self {
@@ -74,6 +98,8 @@ impl Content {
                 (COMPANY, prefixed(domain.to_string().as_bytes(), proof))
             }
             Self::Media(media) => (MEDIA, media.encode()),
+            Self::Call(secret) => (CALL, [&[VOICE], secret.encode().as_slice()].concat()),
+            Self::CallRecord(outcome) => (CALL_RECORD, outcome.encode()),
             Self::Note(note) => (NOTE, note.encode()),
         };
         [&[kind], data.as_slice()].concat()
@@ -101,8 +127,40 @@ impl Content {
                 Ok(Self::Company(read_text(domain)?.parse()?, proof.to_vec()))
             }
             MEDIA => Media::decode(data).map(Self::Media),
+            CALL => match data.split_first() {
+                Some((&VOICE, secret)) => CallSecret::decode(secret).map(Self::Call),
+                Some(_) => Err(Error::Unsupported),
+                None => Err(Error::Malformed),
+            },
+            CALL_RECORD => CallOutcome::decode(data).map(Self::CallRecord),
             NOTE => Ok(Self::Note(Note::decode(data)?)),
             _ => Err(Error::Unsupported),
+        }
+    }
+}
+
+const UNANSWERED: u8 = 0;
+const DECLINED: u8 = 1;
+const BUSY: u8 = 2;
+const ANSWERED: u8 = 3;
+
+impl CallOutcome {
+    fn encode(self) -> Vec<u8> {
+        match self {
+            Self::Unanswered => vec![UNANSWERED],
+            Self::Declined => vec![DECLINED],
+            Self::Busy => vec![BUSY],
+            Self::Answered(seconds) => [&[ANSWERED][..], &seconds.to_be_bytes()].concat(),
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        match bytes {
+            [UNANSWERED] => Ok(Self::Unanswered),
+            [DECLINED] => Ok(Self::Declined),
+            [BUSY] => Ok(Self::Busy),
+            &[ANSWERED, a, b, c, d] => Ok(Self::Answered(u32::from_be_bytes([a, b, c, d]))),
+            _ => Err(Error::Malformed),
         }
     }
 }
@@ -216,6 +274,15 @@ mod tests {
         ));
         let (media, _) = Media::new(crate::media::photo(), 5, false).unwrap();
         check(Content::Media(media));
+        check(Content::Call(CallSecret::new().unwrap()));
+        for outcome in [
+            CallOutcome::Unanswered,
+            CallOutcome::Declined,
+            CallOutcome::Busy,
+            CallOutcome::Answered(70_000),
+        ] {
+            check(Content::CallRecord(outcome));
+        }
         let who = Identity::from_bytes(&[3; 32]);
         for note in [
             Note::Created,
@@ -259,6 +326,10 @@ mod tests {
         assert_eq!(error(&[COMPANY, 9, b'a']), Some(Error::Malformed));
         assert_eq!(error(&[COMPANY, 1, b'a']), Some(Error::InvalidDomain));
         assert_eq!(error(&[MEDIA, 0]), Some(Error::Malformed));
+        assert_eq!(error(&[CALL]), Some(Error::Malformed));
+        assert_eq!(error(&[CALL, VOICE, 1]), Some(Error::Malformed));
+        assert_eq!(error(&[CALL, 1, 1]), Some(Error::Unsupported));
+        assert_eq!(error(&[CALL_RECORD, 3, 1]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE, 99]), Some(Error::Unsupported));
     }

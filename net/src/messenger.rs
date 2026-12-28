@@ -1,7 +1,10 @@
 //! Keeps the device's chats in step with the relay, in the background.
 //!
-//! One thread sends messages, two move files, and one per chat receives. They share the [`Client`], which
-//! saves every step, so stopping at any moment loses nothing.
+//! One thread sends messages, two move files, and one per chat receives. They share the
+//! [`Client`], which saves every step, so stopping at any moment loses nothing. A call has
+//! threads of its own while it lasts: see [`crate::call`].
+
+mod calls;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -10,16 +13,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::call::{CallSecret, RoomId, Side};
+use tacita_core::client::calls::IncomingCall;
 use tacita_core::client::files::{Direction, Outcome, Work};
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
-use tacita_core::content::Content;
+use tacita_core::content::{CallOutcome, Content};
 use tacita_core::device::ConversationId;
 use tacita_core::domain::Domain;
 use tacita_core::invite::{Invite, PublicId};
 use tacita_core::mailbox::Mailbox;
 use tacita_core::media::About;
 
+use crate::call::{self, Call, Ending, Phase, State};
 use crate::dns;
 use crate::relay::{self, Connection};
 
@@ -42,6 +48,9 @@ pub enum Error {
     Relay(#[from] relay::Error),
     #[error(transparent)]
     Dns(#[from] dns::Error),
+    /// One at a time.
+    #[error("there is already a call")]
+    InCall,
     #[error("already closed")]
     Closed,
 }
@@ -60,6 +69,24 @@ pub enum Update {
     /// This device could not save something, for example because its disk is full.
     /// The message stays on the relay and is tried again.
     NotSaved(tacita_core::Error),
+    /// A call has started, changed or ended.
+    Call(CallStatus),
+    /// Someone has called while this device's owner did not or could not answer.
+    MissedCall(ConversationId),
+    /// Sound from the other side of the call, with a number that grows. Some may be
+    /// missing. It comes many times a second, so do not take long.
+    Voice(u64, Vec<u8>),
+}
+
+/// The call of this moment, or the one that has just ended.
+#[derive(Debug)]
+pub struct CallStatus {
+    pub conversation: ConversationId,
+    /// Started by this device.
+    pub outgoing: bool,
+    pub state: State,
+    /// Why the relay cannot be used, with [`Ending::Failed`].
+    pub problem: Option<relay::Error>,
 }
 
 /// Closes the database when dropped. Threads that are still waiting for the relay
@@ -76,6 +103,7 @@ struct Shared {
     resolvers: Vec<SocketAddr>,
     /// The relays known to take files.
     take_files: Mutex<HashSet<RelayAddress>>,
+    call: Mutex<calls::Calls>,
 }
 
 /// The threads that receive, one per queue.
@@ -112,6 +140,7 @@ impl Messenger {
             receivers: Mutex::default(),
             resolvers,
             take_files: Mutex::default(),
+            call: Mutex::default(),
         }));
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_sending());
@@ -298,6 +327,32 @@ impl Messenger {
         Ok(())
     }
 
+    /// Calls the other person of a chat. What follows arrives as [`Update::Call`].
+    pub fn call(&self, conversation: &ConversationId) -> Result<()> {
+        self.0.call(conversation)
+    }
+
+    /// Answers whoever is calling.
+    pub fn answer(&self) {
+        if let Some(active) = &lock(&self.0.call).active {
+            active.call.answer();
+        }
+    }
+
+    /// Ends the call, or declines it.
+    pub fn hang_up(&self) {
+        if let Some(active) = &lock(&self.0.call).active {
+            active.call.hang_up();
+        }
+    }
+
+    /// Sends a piece of sound to the other side of the call.
+    pub fn speak(&self, voice: Vec<u8>) {
+        if let Some(active) = &lock(&self.0.call).active {
+            active.call.speak(voice);
+        }
+    }
+
     /// Deletes a chat, or an invite, from this device at once. The relay and the other
     /// side learn it as soon as the relay can be reached.
     pub fn delete_chat(&self, queue: QueueId) -> Result<()> {
@@ -361,6 +416,7 @@ impl Messenger {
 
 impl Drop for Messenger {
     fn drop(&mut self) {
+        self.hang_up();
         lock(&self.0.client).take();
         self.0.alarm.ring();
     }
@@ -592,7 +648,7 @@ impl Shared {
         problem.map_or(Ok(()), |error| Err(error.into()))
     }
 
-    fn keep_receiving(&self, mailbox: &Mailbox, generation: u64) {
+    fn keep_receiving(self: &Arc<Self>, mailbox: &Mailbox, generation: u64) {
         let connection = Connection::new(mailbox.address().relay());
         let (queue, key) = (mailbox.address().queue(), mailbox.read_key());
         let mut retry = Retry::default();
@@ -639,7 +695,7 @@ impl Shared {
 
     /// Fetches, saves and only then confirms one envelope. `false` if there is none.
     fn receive_one(
-        &self,
+        self: &Arc<Self>,
         connection: &Connection,
         mailbox: &Mailbox,
         wait: Duration,
@@ -651,7 +707,9 @@ impl Shared {
         let event = self.with_client(|client| client.receive(queue, id, &payload))?;
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
-        if let Some(event) = event {
+        if let Some(Event::Call(conversation, incoming)) = event {
+            self.clone().receive_call(conversation, incoming)?;
+        } else if let Some(event) = event {
             if matches!(
                 event,
                 Event::Connected(_) | Event::Group(_) | Event::Message(_, Content::Media(_))
@@ -673,7 +731,7 @@ impl Shared {
 
     fn report(&self, error: Error) {
         match error {
-            Error::Closed | Error::Dns(_) => {}
+            Error::Closed | Error::Dns(_) | Error::InCall => {}
             Error::Core(error) => (self.on_update)(Update::NotSaved(error)),
             // The relay is there; it just has no such queue, or no room.
             Error::Relay(error) if error.is_refusal() => self.now_online(),

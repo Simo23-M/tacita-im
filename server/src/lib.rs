@@ -1,12 +1,13 @@
 //! A store-and-forward relay for opaque envelopes. See ADR 0008, ADR 0012 and, for
 //! the encryption of connections, [`tls`]. It also keeps slots that can be written
 //! only once, which let the members of a group agree on an order (ADR 0022), and parts
-//! of files (ADR 0024).
+//! of files (ADR 0024), and passes on the packets of calls (ADR 0028).
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
 
 pub mod files;
 pub mod limits;
+mod rooms;
 pub mod store;
 pub mod tls;
 
@@ -27,11 +28,13 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::serve::{IncomingStream, Listener};
+use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 use files::Files;
 use limits::Clients;
+use rooms::Rooms;
 use store::{Error, Id, Store, today};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
@@ -46,6 +49,7 @@ struct Relay {
     store: Arc<Mutex<Store>>,
     files: Arc<Mutex<Files>>,
     waiting: Waiting,
+    rooms: Rooms,
     clients: Clients,
 }
 
@@ -165,6 +169,7 @@ pub fn app(store: Store, files: Files, clients: Clients) -> Router {
         .route("/q/{queue}/{envelope}", post(deliver))
         .route("/q/{queue}/{envelope}", delete(confirm))
         .route("/s/{slot}", get(read_slot).put(claim))
+        .route("/c/{room}/{side}", get(join_call))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
         .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
         .layer(middleware::from_fn_with_state(clients.clone(), limit))
@@ -172,6 +177,7 @@ pub fn app(store: Store, files: Files, clients: Clients) -> Router {
             store: Arc::new(Mutex::new(store)),
             files: Arc::new(Mutex::new(files)),
             waiting: Waiting::default(),
+            rooms: Rooms::default(),
             clients,
         })
 }
@@ -347,6 +353,44 @@ async fn erase_part(
     let (part, key) = (parse_id(&part)?, read_key(&headers)?);
     relay.files(move |files| files.erase(&part, &key)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Turns the connection into one side of a call: see [`rooms`]. Side 0 creates the room,
+/// and side 1 enters only if someone is there.
+async fn join_call(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, side)): Path<(String, String)>,
+    mut request: Request,
+) -> Result<Response, StatusCode> {
+    let room = parse_id(&room)?;
+    let side = match side.as_str() {
+        "0" => 0,
+        "1" => 1,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let wanted = request.headers().get(header::UPGRADE);
+    if wanted.is_none_or(|protocol| protocol != rooms::PROTOCOL) {
+        return Err(StatusCode::UPGRADE_REQUIRED);
+    }
+    let connection = request
+        .extensions_mut()
+        .remove::<hyper::upgrade::OnUpgrade>()
+        .ok_or(StatusCode::UPGRADE_REQUIRED)?;
+    let open = relay.clients.join_call(client.ip());
+    let open = open.ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+    let seat = relay.rooms.join(room, side)?;
+    tokio::spawn(async move {
+        let _open = open;
+        if let Ok(connection) = connection.await {
+            seat.pass_on(TokioIo::new(connection)).await;
+        }
+    });
+    let headers = [
+        (header::CONNECTION, "upgrade"),
+        (header::UPGRADE, rooms::PROTOCOL),
+    ];
+    Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
 }
 
 fn read_key(headers: &HeaderMap) -> Result<Id, StatusCode> {

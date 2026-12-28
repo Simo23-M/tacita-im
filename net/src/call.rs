@@ -1,0 +1,666 @@
+//! A call between two people, from the first ring to the end. See ADR 0028.
+//!
+//! [`Talk`] holds the rules and knows nothing of threads or networks. [`Call`] runs them:
+//! one thread decides, and for each line to the relay one reads and one writes.
+//!
+//! Every packet says what its sender is doing, so losing one, or the whole line for a
+//! while, does not leave the two sides in disagreement.
+
+use std::io;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tacita_core::address::RelayAddress;
+use tacita_core::call::{CallSecret, Cipher, Side};
+
+use crate::line::{self, Cutter};
+use crate::relay::Error;
+
+/// How long the phone of the other side rings.
+const RINGS_FOR: Duration = Duration::from_secs(60);
+/// How long to look for the caller before deciding that they gave up.
+const LOOK_FOR: Duration = Duration::from_secs(10);
+/// A caller silent for longer has gone.
+const GONE_AFTER: Duration = Duration::from_secs(15);
+/// The same once they are talking: a phone may be changing network.
+const LOST_AFTER: Duration = Duration::from_secs(30);
+/// How often to say what this side is doing, if there is nothing else to say.
+const REPEAT: Duration = Duration::from_secs(1);
+/// After this silence something is wrong with one of the two lines.
+const SUSPICIOUS: Duration = Duration::from_secs(4);
+/// Between two attempts to join.
+const RETRY: Duration = Duration::from_secs(1);
+/// How often to look at the clock.
+const TICK: Duration = Duration::from_millis(200);
+/// Packets that can wait to leave: a fifth of a second of voice. What comes later is lost,
+/// which is better than hearing everything late.
+const WAITING: usize = 10;
+
+/// What this side of a call is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// The caller is alone, or the callee is still looking for them.
+    Reaching,
+    /// The phone of the callee is ringing.
+    Ringing,
+    Talking,
+    Ended(Ending),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// One of the two hung up after talking.
+    HungUp,
+    /// Nobody answered, or whoever called gave up.
+    Unanswered,
+    Declined,
+    /// The callee is in another call.
+    Busy,
+    /// The network was missing for too long while talking.
+    Lost,
+    /// The relay cannot be used, so the call has not started.
+    Failed,
+}
+
+/// The first byte of a packet: what its sender is doing.
+const WAITS: u8 = 0;
+/// Followed by the sound, if there is any.
+const TALKS: u8 = 1;
+const HUNG_UP: u8 = 2;
+const DECLINED: u8 = 3;
+const BUSY: u8 = 4;
+
+/// The rules of a call, seen by one side.
+struct Talk {
+    side: Side,
+    phase: Phase,
+    started: Instant,
+    /// When the other side was last heard, if it ever was.
+    heard: Option<Instant>,
+    answered: Option<Instant>,
+}
+
+impl Talk {
+    fn new(side: Side, now: Instant) -> Self {
+        Self {
+            side,
+            phase: Phase::Reaching,
+            started: now,
+            heard: None,
+            answered: None,
+        }
+    }
+
+    /// What to tell the other side.
+    fn says(&self) -> u8 {
+        match self.phase {
+            Phase::Reaching | Phase::Ringing => WAITS,
+            Phase::Talking => TALKS,
+            Phase::Ended(Ending::Declined) => DECLINED,
+            Phase::Ended(Ending::Busy) => BUSY,
+            Phase::Ended(_) => HUNG_UP,
+        }
+    }
+
+    fn end(&mut self, ending: Ending) {
+        if !matches!(self.phase, Phase::Ended(_)) {
+            self.phase = Phase::Ended(ending);
+        }
+    }
+
+    /// The other side says what it is doing. Words from later versions are ignored.
+    fn hear(&mut self, says: u8, now: Instant) {
+        self.heard = Some(now);
+        let answered = self.phase == Phase::Talking;
+        match says {
+            WAITS if self.phase == Phase::Reaching => self.phase = Phase::Ringing,
+            // Only the callee can answer.
+            TALKS if self.side == Side::Caller => self.talk(now),
+            HUNG_UP if answered => self.end(Ending::HungUp),
+            HUNG_UP => self.end(Ending::Unanswered),
+            DECLINED if self.side == Side::Caller => self.end(Ending::Declined),
+            BUSY if self.side == Side::Caller => self.end(Ending::Busy),
+            _ => {}
+        }
+    }
+
+    fn talk(&mut self, now: Instant) {
+        if matches!(self.phase, Phase::Reaching | Phase::Ringing) {
+            self.phase = Phase::Talking;
+            self.answered = Some(now);
+            // It counts as heard: the time to lose each other starts here.
+            self.heard = Some(now);
+        }
+    }
+
+    fn answer(&mut self, now: Instant) {
+        if self.side == Side::Callee {
+            self.talk(now);
+        }
+    }
+
+    fn hang_up(&mut self) {
+        self.end(match (self.phase, self.side) {
+            (Phase::Talking, _) => Ending::HungUp,
+            (_, Side::Caller) => Ending::Unanswered,
+            (_, Side::Callee) => Ending::Declined,
+        });
+    }
+
+    /// Nobody is in the room.
+    fn find_nobody(&mut self) {
+        // If the other side has been there it may come back.
+        if self.heard.is_none() {
+            self.end(Ending::Unanswered);
+        }
+    }
+
+    fn pass_time(&mut self, now: Instant) {
+        let silence = now - self.heard.unwrap_or(self.started);
+        match (self.phase, self.side) {
+            (Phase::Talking, _) if silence >= LOST_AFTER => self.end(Ending::Lost),
+            (Phase::Reaching, Side::Callee) if silence >= LOOK_FOR => {
+                self.end(Ending::Unanswered);
+            }
+            (Phase::Ringing, Side::Callee) if silence >= GONE_AFTER => {
+                self.end(Ending::Unanswered);
+            }
+            (Phase::Reaching | Phase::Ringing, Side::Caller) if now - self.started >= RINGS_FOR => {
+                self.end(Ending::Unanswered);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the other side should have been heard by now. While nobody has answered the
+    /// caller may simply be alone.
+    fn is_suspicious(&self, now: Instant) -> bool {
+        let expects = self.side == Side::Callee || self.heard.is_some();
+        let silence = now - self.heard.unwrap_or(self.started);
+        expects && silence >= SUSPICIOUS
+    }
+}
+
+/// How a call is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct State {
+    pub phase: Phase,
+    /// The other side has not been heard for a while.
+    pub weak: bool,
+    /// How long they have been talking.
+    pub talked: Duration,
+}
+
+impl State {
+    pub(crate) fn new(phase: Phase) -> Self {
+        Self {
+            phase,
+            weak: false,
+            talked: Duration::ZERO,
+        }
+    }
+}
+
+/// What happens in a call.
+pub enum Event {
+    /// The caller is in the room: only now the callee can be told.
+    Joined,
+    /// After [`Phase::Ended`] nothing more follows.
+    Phase(State),
+    /// Sound from the other side, with a number that grows. Some may be missing.
+    Voice(u64, Vec<u8>),
+    /// Why it has [`Ending::Failed`]. Comes before that.
+    Failed(Error),
+}
+
+enum Command {
+    Answer,
+    HangUp,
+    Refuse,
+    Leave,
+    Voice(Vec<u8>),
+    /// From the line with this number.
+    Joined(u32, Result<Option<Line>, Error>),
+    Packet(u32, Vec<u8>),
+    Ended(u32),
+}
+
+/// A call that is running. Copies are of the same call.
+#[derive(Clone)]
+pub struct Call(Sender<Command>);
+
+impl Call {
+    /// Calls someone, or goes where someone is calling from. `on_event` is called from the
+    /// thread of the call, with the call itself: what takes time holds it up.
+    pub fn start(
+        relay: RelayAddress,
+        secret: CallSecret,
+        side: Side,
+        on_event: impl FnMut(&Self, Event) + Send + 'static,
+    ) -> tacita_core::Result<Self> {
+        let (commands, arriving) = mpsc::channel();
+        let call = Self(commands);
+        let running = Running {
+            cipher: secret.cipher(side)?,
+            relay,
+            secret,
+            talk: Talk::new(side, Instant::now()),
+            told: (Phase::Reaching, false),
+            on_event: Box::new(on_event),
+            itself: call.clone(),
+            attempt: 0,
+            joined: false,
+            line: None,
+            retry: None,
+        };
+        thread::spawn(move || running.run(&arriving));
+        Ok(call)
+    }
+
+    // If the call has ended nobody listens, and that is fine.
+
+    pub fn answer(&self) {
+        let _ = self.0.send(Command::Answer);
+    }
+
+    /// Ends the call, or declines it.
+    pub fn hang_up(&self) {
+        let _ = self.0.send(Command::HangUp);
+    }
+
+    /// Tells the caller that this device is in another call.
+    pub fn refuse(&self) {
+        let _ = self.0.send(Command::Refuse);
+    }
+
+    /// Ends the call without telling the other side, which is ending it too. No event
+    /// follows.
+    pub fn leave(&self) {
+        let _ = self.0.send(Command::Leave);
+    }
+
+    /// Sends a piece of sound. It is lost if nobody has answered yet.
+    pub fn speak(&self, voice: Vec<u8>) {
+        let _ = self.0.send(Command::Voice(voice));
+    }
+}
+
+/// A connection to the room.
+struct Line {
+    packets: SyncSender<Vec<u8>>,
+    cutter: Cutter,
+    since: Instant,
+}
+
+type OnEvent = Box<dyn FnMut(&Call, Event) + Send>;
+
+struct Running {
+    relay: RelayAddress,
+    secret: CallSecret,
+    cipher: Cipher,
+    talk: Talk,
+    /// The phase and weakness of the last event.
+    told: (Phase, bool),
+    on_event: OnEvent,
+    itself: Call,
+    /// Grows with each line. What comes from the old ones does not count.
+    attempt: u32,
+    joined: bool,
+    line: Option<Line>,
+    /// When to join again.
+    retry: Option<Instant>,
+}
+
+impl Running {
+    fn run(mut self, arriving: &Receiver<Command>) {
+        self.join();
+        let mut spoke = Instant::now();
+        let mut looked = Instant::now();
+        loop {
+            match arriving.recv_timeout(TICK.saturating_sub(looked.elapsed())) {
+                Ok(Command::Leave) => return,
+                Ok(Command::Voice(voice)) => {
+                    if self.talk.phase == Phase::Talking {
+                        self.say(&voice);
+                        spoke = Instant::now();
+                    }
+                }
+                Ok(command) => self.obey(command),
+                Err(RecvTimeoutError::Timeout) => {}
+                // Impossible while this holds a sender.
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            // Also if packets never stop coming.
+            if looked.elapsed() >= TICK {
+                looked = Instant::now();
+                self.look_around(looked);
+            }
+            let changed = self.told.0 != self.talk.phase;
+            self.tell();
+            if matches!(self.talk.phase, Phase::Ended(_)) {
+                return self.say_goodbye();
+            }
+            if changed || spoke.elapsed() >= REPEAT {
+                self.say(&[]);
+                spoke = Instant::now();
+            }
+        }
+    }
+
+    fn obey(&mut self, command: Command) {
+        let now = Instant::now();
+        match command {
+            Command::Answer => self.talk.answer(now),
+            Command::HangUp => self.talk.hang_up(),
+            Command::Refuse => self.talk.end(Ending::Busy),
+            Command::Joined(attempt, line) if attempt == self.attempt => match line {
+                Ok(Some(line)) => {
+                    self.line = Some(line);
+                    self.say(&[]);
+                    if !std::mem::replace(&mut self.joined, true) {
+                        self.report(Event::Joined);
+                    }
+                }
+                Ok(None) => {
+                    self.talk.find_nobody();
+                    self.retry = Some(now + RETRY);
+                }
+                // The callee keeps looking, for as long as the caller may be there.
+                Err(error) if !self.joined && self.talk.side == Side::Caller => {
+                    self.report(Event::Failed(error));
+                    self.talk.end(Ending::Failed);
+                }
+                Err(_) => self.retry = Some(now + RETRY),
+            },
+            Command::Packet(attempt, packet) if attempt == self.attempt => {
+                self.hear(&packet, now);
+            }
+            Command::Ended(attempt) if attempt == self.attempt => {
+                self.line = None;
+                self.retry = Some(now + RETRY);
+            }
+            // From a line that does not count any more.
+            Command::Joined(_, Ok(Some(line))) => line.cutter.cut(),
+            _ => {}
+        }
+    }
+
+    fn hear(&mut self, packet: &[u8], now: Instant) {
+        // Anything else did not come from the other side.
+        let Ok((number, packet)) = self.cipher.open(packet) else {
+            return;
+        };
+        let Some((&says, voice)) = packet.split_first() else {
+            return;
+        };
+        self.talk.hear(says, now);
+        if self.talk.phase == Phase::Talking && says == TALKS && !voice.is_empty() {
+            self.report(Event::Voice(number, voice.to_vec()));
+        }
+    }
+
+    fn look_around(&mut self, now: Instant) {
+        self.talk.pass_time(now);
+        if self.retry.is_some_and(|when| now >= when) {
+            self.join();
+        }
+        let old = |line: &Line| now - line.since >= SUSPICIOUS;
+        if self.talk.is_suspicious(now) && self.line.as_ref().is_some_and(old) {
+            // It may be this line, dead without a sign. A new one costs little.
+            if let Some(line) = self.line.take() {
+                line.cutter.cut();
+            }
+            self.join();
+        }
+    }
+
+    fn report(&mut self, event: Event) {
+        (self.on_event)(&self.itself, event);
+    }
+
+    fn join(&mut self) {
+        self.retry = None;
+        self.attempt += 1;
+        let (attempt, commands) = (self.attempt, self.itself.0.clone());
+        let (relay, room, side) = (self.relay.clone(), self.secret.room(), self.talk.side);
+        thread::spawn(move || {
+            let joined = line::join(&relay, room, side).map(|parts| {
+                parts.map(|(reader, writer)| {
+                    let line = Line {
+                        cutter: writer.cutter(),
+                        packets: start_writing(writer),
+                        since: Instant::now(),
+                    };
+                    (reader, line)
+                })
+            });
+            let (reader, line) = match joined {
+                Ok(Some((reader, line))) => (Some(reader), Ok(Some(line))),
+                Ok(None) => (None, Ok(None)),
+                Err(error) => (None, Err(error)),
+            };
+            let _ = commands.send(Command::Joined(attempt, line));
+            if let Some(reader) = reader {
+                let _ = read(reader, attempt, &commands);
+                let _ = commands.send(Command::Ended(attempt));
+            }
+        });
+    }
+
+    /// Tells the other side what this one is doing, with a piece of sound if there is one.
+    fn say(&mut self, voice: &[u8]) {
+        let Some(line) = &self.line else { return };
+        let packet = [&[self.talk.says()], voice].concat();
+        // Encrypting never fails with a good key, and the call would end by itself.
+        if let Ok(packet) = self.cipher.seal(&packet) {
+            let _ = line.packets.try_send(packet);
+        }
+    }
+
+    /// The same for the end of the call, which waits for its turn instead of being lost.
+    fn say_goodbye(&mut self) {
+        if let Some(line) = &self.line
+            && let Ok(packet) = self.cipher.seal(&[self.talk.says()])
+        {
+            let _ = line.packets.send(packet);
+        }
+    }
+
+    fn tell(&mut self) {
+        let now = Instant::now();
+        let phase = self.talk.phase;
+        let weak = phase == Phase::Talking && self.talk.is_suspicious(now);
+        if self.told != (phase, weak) {
+            self.told = (phase, weak);
+            let talked = self.talk.answered.map(|start| now - start);
+            self.report(Event::Phase(State {
+                phase,
+                weak,
+                talked: talked.unwrap_or_default(),
+            }));
+        }
+    }
+}
+
+/// Passes packets on until the line ends, or nobody wants them any more.
+fn read(mut reader: line::Reader, attempt: u32, commands: &Sender<Command>) -> io::Result<()> {
+    loop {
+        let packet = reader.receive()?;
+        if commands.send(Command::Packet(attempt, packet)).is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// The line ends after the last packet, when nobody has the result any more.
+fn start_writing(writer: line::Writer) -> SyncSender<Vec<u8>> {
+    let (packets, leaving) = mpsc::sync_channel::<Vec<u8>>(WAITING);
+    thread::spawn(move || {
+        for packet in leaving {
+            if writer.write(&packet).is_err() {
+                writer.cutter().cut();
+                return;
+            }
+        }
+    });
+    packets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seconds(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    /// Two sides that hear each other at once.
+    fn pair(now: Instant) -> (Talk, Talk) {
+        (Talk::new(Side::Caller, now), Talk::new(Side::Callee, now))
+    }
+
+    fn exchange(caller: &mut Talk, callee: &mut Talk, now: Instant) {
+        callee.hear(caller.says(), now);
+        caller.hear(callee.says(), now);
+    }
+
+    fn talking(now: Instant) -> (Talk, Talk) {
+        let (mut caller, mut callee) = pair(now);
+        exchange(&mut caller, &mut callee, now);
+        assert_eq!(
+            (caller.phase, callee.phase),
+            (Phase::Ringing, Phase::Ringing)
+        );
+        callee.answer(now);
+        exchange(&mut caller, &mut callee, now);
+        assert_eq!(
+            (caller.phase, callee.phase),
+            (Phase::Talking, Phase::Talking)
+        );
+        (caller, callee)
+    }
+
+    #[test]
+    fn either_side_can_hang_up() {
+        let now = Instant::now();
+        let hung_up = Phase::Ended(Ending::HungUp);
+        let (mut caller, mut callee) = talking(now);
+        caller.hang_up();
+        callee.hear(caller.says(), now);
+        assert_eq!((caller.phase, callee.phase), (hung_up, hung_up));
+        let (mut caller, mut callee) = talking(now);
+        callee.hang_up();
+        caller.hear(callee.says(), now);
+        assert_eq!((caller.phase, callee.phase), (hung_up, hung_up));
+        // It stays so, whatever arrives later.
+        caller.hear(TALKS, now);
+        caller.hear(BUSY, now);
+        caller.hang_up();
+        assert_eq!(caller.phase, hung_up);
+    }
+
+    #[test]
+    fn before_an_answer_the_end_says_who_did_not_want_it() {
+        let now = Instant::now();
+        let ring = || {
+            let (mut caller, mut callee) = pair(now);
+            exchange(&mut caller, &mut callee, now);
+            (caller, callee)
+        };
+        let (mut caller, mut callee) = ring();
+        callee.hang_up();
+        caller.hear(callee.says(), now);
+        assert_eq!(callee.phase, Phase::Ended(Ending::Declined));
+        assert_eq!(caller.phase, Phase::Ended(Ending::Declined));
+
+        let (mut caller, mut callee) = ring();
+        caller.hang_up();
+        callee.hear(caller.says(), now);
+        assert_eq!(callee.phase, Phase::Ended(Ending::Unanswered));
+        assert_eq!(caller.phase, Phase::Ended(Ending::Unanswered));
+
+        let (mut caller, mut callee) = ring();
+        callee.end(Ending::Busy);
+        caller.hear(callee.says(), now);
+        assert_eq!(caller.phase, Phase::Ended(Ending::Busy));
+    }
+
+    #[test]
+    fn nobody_can_answer_in_place_of_the_other() {
+        let now = Instant::now();
+        let (mut caller, mut callee) = pair(now);
+        caller.answer(now);
+        assert_eq!(caller.phase, Phase::Reaching);
+        // A caller with a modified app wants to open the microphone.
+        for says in [TALKS, DECLINED, BUSY, 99] {
+            callee.hear(says, now);
+            assert_eq!(callee.phase, Phase::Reaching);
+        }
+        callee.hear(WAITS, now);
+        callee.hear(TALKS, now);
+        assert_eq!(callee.phase, Phase::Ringing);
+    }
+
+    #[test]
+    fn waiting_has_an_end() {
+        let start = Instant::now();
+        let after = |talk: &mut Talk, time| {
+            talk.pass_time(start + time);
+            talk.phase
+        };
+        let unanswered = Phase::Ended(Ending::Unanswered);
+        let instant = Duration::from_millis(1);
+
+        let (mut caller, mut callee) = pair(start);
+        let last = RINGS_FOR - instant;
+        assert_eq!(after(&mut caller, last), Phase::Reaching);
+        assert_eq!(after(&mut caller, RINGS_FOR), unanswered);
+        assert_eq!(after(&mut callee, LOOK_FOR - instant), Phase::Reaching);
+        assert_eq!(after(&mut callee, LOOK_FOR), unanswered);
+
+        // However long it rings on the other side.
+        let (mut caller, mut callee) = pair(start);
+        callee.hear(WAITS, start + seconds(5));
+        caller.hear(WAITS, start + last);
+        assert_eq!(after(&mut caller, last), Phase::Ringing);
+        assert_eq!(after(&mut caller, RINGS_FOR), unanswered);
+        let silence = seconds(5) + GONE_AFTER;
+        assert_eq!(after(&mut callee, silence - instant), Phase::Ringing);
+        assert_eq!(after(&mut callee, silence), unanswered);
+
+        let (mut caller, mut callee) = talking(start);
+        for talk in [&mut caller, &mut callee] {
+            assert_eq!(after(talk, LOST_AFTER - instant), Phase::Talking);
+            talk.hear(TALKS, start + seconds(20));
+            assert_eq!(after(talk, LOST_AFTER), Phase::Talking);
+            let end = after(talk, seconds(20) + LOST_AFTER);
+            assert_eq!(end, Phase::Ended(Ending::Lost));
+        }
+    }
+
+    #[test]
+    fn silence_is_suspicious_only_if_someone_should_speak() {
+        let start = Instant::now();
+        let later = start + SUSPICIOUS;
+        let (mut caller, mut callee) = pair(start);
+        assert!(!caller.is_suspicious(later), "still alone");
+        assert!(callee.is_suspicious(later));
+        callee.hear(WAITS, start + seconds(1));
+        assert!(!callee.is_suspicious(later));
+        caller.hear(WAITS, start);
+        assert!(caller.is_suspicious(later));
+        assert!(!caller.is_suspicious(later - Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn an_empty_room_means_that_the_caller_gave_up_unless_they_were_there() {
+        let now = Instant::now();
+        let (_, mut callee) = pair(now);
+        callee.find_nobody();
+        assert_eq!(callee.phase, Phase::Ended(Ending::Unanswered));
+        let (_, mut callee) = talking(now);
+        callee.find_nobody();
+        assert_eq!(callee.phase, Phase::Talking);
+    }
+}
