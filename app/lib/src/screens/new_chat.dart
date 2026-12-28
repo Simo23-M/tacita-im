@@ -1,14 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
+import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
+import 'group.dart';
 import 'scan.dart';
 
 class NewChatScreen extends StatelessWidget {
@@ -21,13 +22,15 @@ class NewChatScreen extends StatelessWidget {
   );
 }
 
-/// The two ways to start: only one of the two people creates the invite.
+/// The ways to start. For a chat between two people, only one creates the invite. For a
+/// group there must be someone to invite.
 class NewChatOptions extends StatelessWidget {
   const NewChatOptions({super.key});
 
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
+    final chats = ModelScope.of(context).chats ?? const [];
     void open(Widget screen) => unawaited(
       Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => screen)),
@@ -44,13 +47,20 @@ class NewChatOptions extends StatelessWidget {
           onPressed: () => open(const AcceptScreen()),
           child: Text(strings.haveInvite),
         ),
+        if (chats.any(canBeInvited)) ...[
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: () => open(const NewGroupScreen()),
+            child: Text(strings.newGroup),
+          ),
+        ],
       ],
     );
   }
 }
 
 /// Runs one action at a time and shows what went wrong.
-mixin _Submitting<T extends StatefulWidget> on State<T> {
+mixin Submitting<T extends StatefulWidget> on State<T> {
   bool busy = false;
   String? problem;
 
@@ -67,6 +77,19 @@ mixin _Submitting<T extends StatefulWidget> on State<T> {
       if (mounted) problem = explain(error, Strings.of(context));
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Fills a field with what was used last.
+  Future<void> propose(
+    Future<String?> Function() read,
+    TextEditingController field,
+  ) async {
+    try {
+      final last = await read();
+      if (mounted && last != null && field.text.isEmpty) field.text = last;
+    } catch (_) {
+      // Only a convenience: the field stays empty.
     }
   }
 
@@ -96,7 +119,8 @@ class InviteScreen extends StatefulWidget {
   State<InviteScreen> createState() => _InviteScreenState();
 }
 
-class _InviteScreenState extends State<InviteScreen> with _Submitting {
+class _InviteScreenState extends State<InviteScreen> with Submitting {
+  final _contact = TextEditingController();
   final _name = TextEditingController();
   final _relay = TextEditingController();
   bool _proposed = false;
@@ -106,28 +130,28 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(_proposeRelay(ModelScope.of(context)));
-  }
-
-  Future<void> _proposeRelay(AppModel model) async {
-    try {
-      final last = await model.tacita.lastRelay();
-      if (mounted && last != null && _relay.text.isEmpty) _relay.text = last;
-    } catch (_) {
-      // Only a convenience: the field stays empty.
-    }
+    final model = ModelScope.of(context);
+    unawaited(propose(model.tacita.lastName, _name));
+    unawaited(propose(model.tacita.lastRelay, _relay));
   }
 
   @override
   void dispose() {
+    _contact.dispose();
     _name.dispose();
     _relay.dispose();
     super.dispose();
   }
 
+  Future<void> _pick(System system) async {
+    final name = await system.pickContact();
+    if (mounted && name != null) _contact.text = name;
+  }
+
   Future<void> _create() => submit((model) async {
     final chat = await model.tacita.invite(
-      name: _name.text,
+      name: _contact.text,
+      yourName: _name.text,
       relay: _relay.text,
     );
     await model.reload();
@@ -137,25 +161,29 @@ class _InviteScreenState extends State<InviteScreen> with _Submitting {
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
+    final system = ModelScope.of(context).system;
     return Scaffold(
       appBar: AppBar(title: Text(strings.createInvite)),
       body: SafeArea(
         child: PageList(
           children: [
-            _NameField(_name),
-            const SizedBox(height: 24),
-            _Label(strings.relayLabel),
-            TextField(
-              controller: _relay,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              keyboardType: TextInputType.multiline,
-              minLines: 2,
-              maxLines: 4,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
-              decoration: InputDecoration(helperText: strings.relayHelp),
+            NameField(
+              _contact,
+              label: strings.inviteeLabel,
+              help: strings.inviteeHelp,
+              autofocus: isDesktop,
+              button: system != null && system.hasContacts
+                  ? IconButton(
+                      tooltip: strings.pickContact,
+                      icon: const Icon(Icons.contacts_outlined),
+                      onPressed: () => unawaited(_pick(system)),
+                    )
+                  : null,
             ),
+            const SizedBox(height: 24),
+            NameField.yours(_name, strings),
+            const SizedBox(height: 24),
+            RelayField(_relay),
             const SizedBox(height: 32),
             FilledButton(
               onPressed: busy ? null : _create,
@@ -176,38 +204,79 @@ class AcceptScreen extends StatefulWidget {
   State<AcceptScreen> createState() => _AcceptScreenState();
 }
 
-class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
+class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   final _name = TextEditingController();
   final _invite = TextEditingController();
+  final _contact = TextEditingController();
+  final _message = TextEditingController();
+  bool _proposed = false;
 
-  /// Set once the invite has been read. Accepting shows this device's IP address
-  /// to that host, so people decide first (ADR 0007).
-  String? _host;
+  /// Set once the invite, or the public id, has been read. Going on shows this device's
+  /// IP address to that host, so people decide first (ADR 0007).
+  CodeInfo? _code;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_proposed) return;
+    _proposed = true;
+    unawaited(propose(ModelScope.of(context).tacita.lastName, _name));
+  }
 
   @override
   void dispose() {
     _name.dispose();
     _invite.dispose();
+    _contact.dispose();
+    _message.dispose();
     super.dispose();
   }
 
   Future<void> _scan() async {
-    final invite = await Navigator.of(context)
-        .push(MaterialPageRoute<String>(builder: (_) => const ScanScreen()));
+    final strings = Strings.of(context);
+    final invite = await Navigator.of(context).push(
+      MaterialPageRoute<String>(
+        builder: (_) => ScanScreen(
+          hint: strings.scanHint,
+          wrong: strings.scanNotInvite,
+          read: _inviteIn,
+        ),
+      ),
+    );
     if (invite == null || !mounted) return;
     _invite.text = invite;
     await _read();
   }
 
+  static Future<String?> _inviteIn(Tacita tacita, String text) async {
+    try {
+      await tacita.readCode(text: text);
+      return text;
+    } on Problem {
+      return null;
+    }
+  }
+
   Future<void> _read() => submit((model) async {
-    final host = await model.tacita.inviteHost(invite: _invite.text);
-    if (mounted) setState(() => _host = host);
+    final code = await model.tacita.readCode(text: _invite.text);
+    if (mounted) setState(() => _code = code);
   });
 
   Future<void> _accept() => submit((model) async {
     final chat = await model.tacita.accept(
-      name: _name.text,
+      yourName: _name.text,
       invite: _invite.text,
+    );
+    await model.reload();
+    showChat(chat);
+  });
+
+  Future<void> _ask() => submit((model) async {
+    final chat = await model.tacita.request(
+      code: _invite.text,
+      name: _contact.text,
+      yourName: _name.text,
+      text: _message.text.trim(),
     );
     await model.reload();
     showChat(chat);
@@ -216,16 +285,17 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final host = _host;
+    final code = _code;
+    final public = code?.public ?? false;
     return Scaffold(
       appBar: AppBar(title: Text(strings.haveInvite)),
       body: SafeArea(
         child: PageList(
           children: [
-            _NameField(_name),
+            NameField.yours(_name, strings, autofocus: isDesktop),
             const SizedBox(height: 24),
-            _Label(strings.inviteLabel),
-            if (defaultTargetPlatform == TargetPlatform.android) ...[
+            Label(strings.inviteLabel),
+            if (canScan) ...[
               OutlinedButton(
                 onPressed: busy ? null : _scan,
                 child: Text(strings.scan),
@@ -243,26 +313,59 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
               maxLines: 6,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
               decoration: InputDecoration(hintText: strings.inviteHint),
-              onChanged: (_) => setState(() => _host = null),
+              onChanged: (_) => setState(() => _code = null),
             ),
-            if (host != null) ...[
+            if (code != null) ...[
               const SizedBox(height: 24),
-              Text(host, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(
+                code.host,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
               const SizedBox(height: 4),
               Text(
                 strings.relayNotice,
                 style: TextStyle(color: Palette.of(context).muted),
               ),
             ],
+            if (public) ...[
+              const SizedBox(height: 24),
+              NameField(
+                _contact,
+                label: strings.nameLabel,
+                help: strings.nameHelp,
+              ),
+              const SizedBox(height: 24),
+              Label(strings.firstMessageLabel),
+              TextField(
+                controller: _message,
+                enableIMEPersonalizedLearning: false,
+                textCapitalization: TextCapitalization.sentences,
+                keyboardType: TextInputType.multiline,
+                minLines: 2,
+                maxLines: 6,
+                decoration: InputDecoration(helperText: strings.requestHelp),
+              ),
+            ],
             const SizedBox(height: 32),
-            FilledButton(
-              onPressed: busy ? null : (host == null ? _read : _accept),
-              child: Text(
-                busy
-                    ? strings.connecting
-                    : host == null
-                    ? strings.next
-                    : strings.accept,
+            ValueListenableBuilder(
+              valueListenable: _message,
+              builder: (context, message, _) => FilledButton(
+                onPressed: busy || (public && message.text.trim().isEmpty)
+                    ? null
+                    : code == null
+                    ? _read
+                    : public
+                    ? _ask
+                    : _accept,
+                child: Text(
+                  busy
+                      ? strings.connecting
+                      : code == null
+                      ? strings.next
+                      : public
+                      ? strings.send
+                      : strings.accept,
+                ),
               ),
             ),
             problemText,
@@ -273,8 +376,62 @@ class _AcceptScreenState extends State<AcceptScreen> with _Submitting {
   }
 }
 
-class _NameField extends StatelessWidget {
-  const _NameField(this.controller);
+class NameField extends StatelessWidget {
+  const NameField(
+    this.controller, {
+    required this.label,
+    required this.help,
+    this.autofocus = false,
+    this.button,
+    super.key,
+  });
+
+  NameField.yours(
+    TextEditingController controller,
+    Strings strings, {
+    bool autofocus = false,
+    String? help,
+    Key? key,
+  }) : this(
+         controller,
+         key: key,
+         label: strings.yourNameLabel,
+         help: help ?? strings.yourNameHelp,
+         autofocus: autofocus,
+       );
+
+  final TextEditingController controller;
+  final String label;
+  final String help;
+  final bool autofocus;
+  final Widget? button;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Label(label),
+        TextField(
+          controller: controller,
+          autofocus: autofocus,
+          maxLength: 60,
+          enableIMEPersonalizedLearning: false,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.next,
+          decoration: InputDecoration(
+            helperText: help,
+            suffixIcon: button,
+            counterText: '',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class RelayField extends StatelessWidget {
+  const RelayField(this.controller, {super.key});
 
   final TextEditingController controller;
 
@@ -284,26 +441,25 @@ class _NameField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Label(strings.nameLabel),
+        Label(strings.relayLabel),
         TextField(
           controller: controller,
-          autofocus: isDesktop,
-          maxLength: 60,
+          autocorrect: false,
+          enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            helperText: strings.nameHelp,
-            counterText: '',
-          ),
+          keyboardType: TextInputType.multiline,
+          minLines: 2,
+          maxLines: 4,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+          decoration: InputDecoration(helperText: strings.relayHelp),
         ),
       ],
     );
   }
 }
 
-class _Label extends StatelessWidget {
-  const _Label(this.text);
+class Label extends StatelessWidget {
+  const Label(this.text, {super.key});
 
   final String text;
 

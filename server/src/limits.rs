@@ -39,8 +39,15 @@ pub struct Limits {
     pub queues: Budget,
     /// Bytes of envelopes stored. Those collected in the meantime count too.
     pub bytes: Budget,
+    /// Bytes of files stored, which have a room of their own.
+    pub files: Budget,
     /// Open at the same time. The app uses one or two for each chat.
     pub connections: u32,
+    /// How many of them can be in calls, which use far more of the network.
+    pub calls: u32,
+    /// Bytes that each side of a call can send in a second. A voice needs 5 KiB, and the
+    /// app adds pictures as good as the rest allows.
+    pub call_rate: u32,
 }
 
 impl Default for Limits {
@@ -52,8 +59,11 @@ impl Default for Limits {
             // address.
             queues: budget(500, DAY),
             // Envelopes last 30 days: one client can hold a quarter of the database.
-            bytes: budget(8 * 1024 * 1024, DAY),
+            bytes: budget(32 * 1024 * 1024, DAY),
+            files: budget(1024 * 1024 * 1024, DAY),
             connections: 512,
+            calls: 16,
+            call_rate: 160 * 1024,
         }
     }
 }
@@ -69,7 +79,11 @@ impl Limits {
             requests: more(self.requests),
             queues: more(self.queues),
             bytes: more(self.bytes),
+            files: more(self.files),
             connections: self.connections.saturating_mul(people),
+            calls: self.calls.saturating_mul(people),
+            // It belongs to a call, not to an address.
+            ..self
         }
     }
 }
@@ -123,7 +137,9 @@ struct Client {
     requests: Used,
     queues: Used,
     bytes: Used,
+    files: Used,
     connections: u32,
+    calls: u32,
 }
 
 impl Client {
@@ -136,16 +152,20 @@ impl Client {
             requests: nothing,
             queues: nothing,
             bytes: nothing,
+            files: nothing,
             connections: 0,
+            calls: 0,
         }
     }
 
     /// Whether it is the same as a client never seen before.
     fn is_like_new(&self, limits: &Limits, now: Instant) -> bool {
         self.connections == 0
+            && self.calls == 0
             && self.requests.now(&limits.requests, now) == 0.0
             && self.queues.now(&limits.queues, now) == 0.0
             && self.bytes.now(&limits.bytes, now) == 0.0
+            && self.files.now(&limits.files, now) == 0.0
     }
 }
 
@@ -173,6 +193,10 @@ impl Clients {
         Self(Arc::new(Shared { limits, seen }))
     }
 
+    pub fn limits(&self) -> &Limits {
+        &self.0.limits
+    }
+
     /// Counts a connection until the result is dropped. `None` if there are too many.
     pub(crate) fn connect(&self, address: IpAddr) -> Option<OpenConnection> {
         let address = Address::from(address);
@@ -183,6 +207,20 @@ impl Clients {
             allowed.then(|| client.connections += 1)
         })?;
         Some(OpenConnection {
+            clients: self.clone(),
+            address,
+        })
+    }
+
+    /// Counts a side of a call until the result is dropped. `None` if there are too many.
+    pub(crate) fn join_call(&self, address: IpAddr) -> Option<OpenCall> {
+        let address = Address::from(address);
+        let limit = self.0.limits.calls;
+        self.with(address, Instant::now(), |client, _| {
+            let allowed = client.calls < limit;
+            allowed.then(|| client.calls += 1)
+        })?;
+        Some(OpenCall {
             clients: self.clone(),
             address,
         })
@@ -215,6 +253,18 @@ impl Clients {
         let size = (payload + ENVELOPE_OVERHEAD) as f64;
         self.with(address.into(), now, |client, now| {
             client.bytes.take(budget, size, now)
+        })
+    }
+
+    pub(crate) fn may_store_file(&self, address: IpAddr, payload: usize) -> bool {
+        self.may_store_file_at(address, payload, Instant::now())
+    }
+
+    fn may_store_file_at(&self, address: IpAddr, payload: usize, now: Instant) -> bool {
+        let budget = &self.0.limits.files;
+        let size = (payload + ENVELOPE_OVERHEAD) as f64;
+        self.with(address.into(), now, |client, now| {
+            client.files.take(budget, size, now)
         })
     }
 
@@ -255,6 +305,21 @@ impl Drop for OpenConnection {
     }
 }
 
+/// Counts as one side of a call until dropped.
+pub(crate) struct OpenCall {
+    clients: Clients,
+    address: Address,
+}
+
+impl Drop for OpenCall {
+    fn drop(&mut self) {
+        // As above.
+        if let Some(client) = self.clients.lock().clients.get_mut(&self.address) {
+            client.calls -= 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,7 +337,13 @@ mod tests {
             amount: 10_000,
             refill: DAY,
         },
+        files: Budget {
+            amount: 20_000,
+            refill: DAY,
+        },
         connections: 2,
+        calls: 1,
+        call_rate: 1000,
     };
 
     fn ip(text: &str) -> IpAddr {
@@ -320,6 +391,18 @@ mod tests {
     }
 
     #[test]
+    fn files_do_not_use_up_what_is_for_messages() {
+        let clients = Clients::new(LIMITS);
+        let (me, now) = (ip("192.0.2.1"), Instant::now());
+        assert!(clients.may_store_file_at(me, 19_000, now));
+        assert!(!clients.may_store_file_at(me, 1_000, now));
+        assert!(clients.may_store_at(me, 9_000, now));
+        // And they are remembered as long as they count.
+        clients.may_store_file_at(ip("192.0.2.9"), 0, now + DAY / 2);
+        assert!(!clients.may_store_file_at(me, 19_000, now + DAY / 2));
+    }
+
+    #[test]
     fn connections_count_only_while_open() {
         let clients = Clients::new(LIMITS);
         let connect = || clients.connect(ip("192.0.2.1"));
@@ -329,6 +412,20 @@ mod tests {
         assert!(clients.connect(ip("192.0.2.2")).is_some());
         drop(first);
         assert!(connect().is_some());
+    }
+
+    #[test]
+    fn calls_count_only_while_they_last() {
+        let clients = Clients::new(LIMITS);
+        let join = || clients.join_call(ip("192.0.2.1"));
+        let first = join();
+        assert!(first.is_some() && join().is_none());
+        assert!(clients.join_call(ip("192.0.2.2")).is_some());
+        // Forgetting the client would let it join again.
+        clients.may_request_at(ip("192.0.2.9"), Instant::now() + DAY);
+        assert!(join().is_none());
+        drop(first);
+        assert!(join().is_some());
     }
 
     #[test]
@@ -356,7 +453,9 @@ mod tests {
         let limits = LIMITS.shared_by(3);
         assert_eq!(limits.requests.amount, 30);
         assert_eq!(limits.bytes.amount, 30_000);
+        assert_eq!(limits.files.amount, 60_000);
         assert_eq!((limits.queues.amount, limits.connections), (3, 6));
+        assert_eq!((limits.calls, limits.call_rate), (3, 1000));
         assert_eq!(
             Limits::default().shared_by(u32::MAX).queues.amount,
             u32::MAX

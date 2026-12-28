@@ -4,10 +4,10 @@
   "retry": "Try again",
   "newChat": "New chat",
   "emptyTitle": "No chats yet",
-  "emptyBody": "A chat starts with an invite. One person creates it, the other uses it.",
+  "emptyBody": "Create an invite and write the first message: it arrives as soon as they use it.",
   "experimental": "Tacita is experimental and nobody has audited it yet. Do not use it for anything sensitive. A message that is not collected within 30 days is lost.",
   "createInvite": "Create an invite",
-  "haveInvite": "I have an invite",
+  "haveInvite": "I have an invite or an ID",
   "unnamed": "No name",
   "stateInvited": "Waiting for them to use the invite",
   "stateConnecting": "Connecting…",
@@ -22,20 +22,20 @@
   },
   "bannerOffline": "Offline. Your messages will leave as soon as the relay answers.",
   "bannerStorage": "This device cannot save messages. Free some space.",
-  "nameLabel": "Name",
-  "nameHelp": "Only you see it.",
+  "nameLabel": "What you call this person",
+  "nameHelp": "Only you see it. If you leave it empty, you see the name they give.",
   "relayLabel": "Relay address",
   "relayHelp": "The relay prints it when it starts: a long key, @, and where it is.",
   "create": "Create",
   "connecting": "Connecting…",
-  "inviteLabel": "Invite",
+  "inviteLabel": "Invite or public ID",
   "inviteHint": "Or paste it here",
   "next": "Next",
   "accept": "Accept",
   "relayNotice": "This relay will carry your messages. Whoever runs it sees your IP address and when you connect, but cannot read what you write.",
   "details": "Details",
   "inviteTitle": "Invite one person",
-  "inviteBody": "Let them scan this code, or send them the invite. It works once: do not show it to anyone else. This chat opens as soon as they use it.",
+  "inviteBody": "Let them scan this code, or send them the invite. It works once: do not show it to anyone else. You can already write: your messages leave as soon as they use it.",
   "share": "Share",
   "copy": "Copy",
   "copied": "Invite copied",
@@ -53,7 +53,7 @@
   "save": "Save",
   "saved": "Name saved",
   "problemInvalidRelay": "This is not a relay address. Copy the whole line that the relay prints.",
-  "problemInvalidInvite": "This invite is not valid. Check that you copied all of it, that it is not one of yours, and that both apps are up to date.",
+  "problemInvalidInvite": "This invite or ID is not valid. Check that you copied all of it, that it is not one of yours, and that both apps are up to date.",
   "problemOtherRelay": "The other person uses a different relay. This is not supported yet.",
   "problemUnreachable": "The relay does not answer. Check the connection and that the relay is running.",
   "problemBusy": "The relay cannot accept more for now. Try again later.",
@@ -64,10 +64,10 @@
   "problemStorage": "This device could not save or read the data. Check the free space and try again.",
   "problemUnexpected": "Something unexpected went wrong. Try again.",
   "scan": "Scan a QR code",
-  "scanHint": "Point the camera at the other person's invite.",
-  "scanNotInvite": "This QR code is not a Tacita invite.",
-  "cameraDenied": "Tacita may not use the camera. Allow it in the system settings, or go back and paste the invite.",
-  "cameraFailed": "The camera does not work right now. Go back and paste the invite.",
+  "scanHint": "Point the camera at the other person's invite or ID.",
+  "scanNotInvite": "This QR code is not from Tacita.",
+  "cameraDenied": "Tacita may not use the camera. Allow it in the system settings, or go back and do without it.",
+  "cameraFailed": "The camera does not work right now. Go back and do without it.",
   "qrLabel": "QR code of the invite",
   "notifications": "Notifications",
   "backgroundTitle": "Receive messages when Tacita is closed",
@@ -103,5 +103,466 @@
         "type": "int"
       }
     }
-  }
+  },
+  "nameHelpIntroduced": "Only you see it. They call themselves “{name}”.",
+  "yourNameLabel": "Your name",
+  "yourNameHelp": "The other person sees it. The relay does not.",
+  "invite": "Invite",
+  "@nameHelpIntroduced": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteeLabel": "Who you are inviting",
+  "inviteeHelp": "Only you see it.",
+  "pickContact": "Choose from contacts",
+  "newGroup": "New group",
+  "groupNameLabel": "Group name",
+  "groupNameHelp": "The people you invite and the members see it.",
+  "groupPeopleLabel": "Who to invite",
+  "groupPeopleHelp": "Only people you already have a chat with. Each one decides whether to join.",
+  "groupYourNameHelp": "All the members see it. The relay does not.",
+  "createGroup": "Create group",
+  "members": "Members",
+  "you": "You",
+  "admin": "Administrator",
+  "stranger": "You have no chat with this person",
+  "callsThemselves": "Calls themselves “{name}”",
+  "@callsThemselves": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "memberActions": "Change {name}",
+  "@memberActions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "makeAdmin": "Make administrator",
+  "dismissAdmin": "No longer administrator",
+  "removeMember": "Remove from group",
+  "removeMemberBody": "{name} will no longer receive messages, and keeps those already received.",
+  "@removeMemberBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "everyoneAdds": "Everyone can add people",
+  "everyoneAddsHelp": "If it is off, only administrators can.",
+  "addPeople": "Add people",
+  "noContacts": "Everyone you have a chat with on this relay is here or has been invited.",
+  "invitedPeople": "Invited",
+  "cancelInvite": "Cancel the invite to {name}",
+  "@cancelInvite": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupChanging": "Saving the change…",
+  "leaveGroup": "Leave group",
+  "leaveGroupBody": "Its messages and keys disappear from this device. The others see that you left.",
+  "leave": "Leave",
+  "stateWaitingGroup": "Waiting to be let in",
+  "waitingGroupBody": "It opens as soon as the phone of whoever invited you is online.",
+  "stateRemoved": "You are no longer in this group",
+  "removedNotice": "You are no longer in this group. You can still read it. To come back, first delete it and then use a new invite.",
+  "deleteGroup": "Delete group",
+  "groupInvite": "Invites you to the group “{name}”",
+  "@groupInvite": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupInviteSent": "You sent an invite to the group “{name}”",
+  "@groupInviteSent": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "join": "Join",
+  "joinBody": "The members will see your name and write to you here. You do not need a chat with each of them.",
+  "previewFrom": "{name}: {text}",
+  "@previewFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "problemOldRelay": "This relay is too old for this. Whoever runs it must update it.",
+  "problemNotAdmin": "Only an administrator can do this.",
+  "problemAlreadyInGroup": "Already in this group. If you were removed, first delete the old copy.",
+  "problemGroupFull": "The group is full: 32 people at most.",
+  "problemLastAdmin": "You are the only administrator. Choose another first.",
+  "eventCreated": "You created the group",
+  "eventAdded": "{who, select, you{You added {person}} toYou{{actor} added you} other{{actor} added {person}}}",
+  "@eventAdded": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventRemoved": "{who, select, you{You removed {person}} toYou{{actor} removed you} other{{actor} removed {person}}}",
+  "@eventRemoved": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventLeft": "{actor} left the group",
+  "@eventLeft": {
+    "placeholders": {
+      "actor": {
+        "type": "String"
+      }
+    }
+  },
+  "eventRenamed": "{who, select, you{You renamed the group “{person}”} toYou{} other{{actor} renamed the group “{person}”}}",
+  "@eventRenamed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventAppointed": "{who, select, you{You made {person} an administrator} toYou{{actor} made you an administrator} other{{actor} made {person} an administrator}}",
+  "@eventAppointed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDismissed": "{who, select, you{{person} is no longer an administrator} toYou{You are no longer an administrator} other{{person} is no longer an administrator}}",
+  "@eventDismissed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventOpened": "Now everyone can add people",
+  "eventRestricted": "Now only administrators can add people",
+  "verified": "Codes compared",
+  "verifiedHelp": "Turn it on only if you read them to each other, in person or on a call.",
+  "compareWithCamera": "Compare with the camera",
+  "compareTitle": "Compare codes",
+  "compareBody": "When you are together, each of you scans the other's code. The phones do the comparing.",
+  "compareQrLabel": "QR code to compare",
+  "compareScan": "Scan their code",
+  "compareScanHint": "Point the camera at the “Compare codes” screen of the other phone.",
+  "compareNotCode": "This is not the code from the “Compare codes” screen.",
+  "compareSame": "The codes match: nobody is between you. If the other device has no camera, turn on “Codes compared” there by hand.",
+  "compareDifferent": "The codes differ. Check that you both opened the chat between the two of you. If it is the right one, someone is between you: do not write here.",
+  "companyBadge": "Verified company: {domain}",
+  "@companyBadge": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
+  "companyOld": "{domain}, to be verified again",
+  "@companyOld": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
+  "company": "Company",
+  "companyProven": "Whoever writes here does control this web domain. The name they give is not verified.",
+  "companyNotProven": "Tacita has not been able to verify it for over 30 days. The domain may have changed owner.",
+  "companyLimits": "A company can only answer you: at most 5 messages for each of yours. It cannot invite you to groups.",
+  "companyReady": "This is a company: it can write only after you do.",
+  "mustWait": "You can write when the other person writes to you. Companies can send 5 messages for each one they receive.",
+  "block": "Block",
+  "blockTitle": "Block {name}?",
+  "@blockTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "blockBody": "They can no longer write to you, and see that the chat is closed. The messages stay here. To talk again you need a new invite.",
+  "blockedNotice": "You blocked this chat. You can still read it. To talk again, use a new invite.",
+  "stateBlocked": "Blocked",
+  "menu": "More",
+  "companyMode": "Company mode",
+  "companyModeBody": "For those who use Tacita for work. Others see your web domain, verified, instead of the name you write. In exchange you can only answer: 5 messages for each one you receive, and no groups. It covers every chat on this device, so do not use it on your personal one.",
+  "domainLabel": "Your domain",
+  "domainHelp": "For example shop.com. It must use DNSSEC: turn it on where you bought the domain.",
+  "recordTitle": "Add this TXT record",
+  "recordBody": "In the DNS settings of the domain. It proves that the domain is yours, and can stay there forever.",
+  "recordName": "Name",
+  "recordValue": "Value",
+  "copyRecord": "Copy {what}",
+  "@copyRecord": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
+  "recordCopied": "Copied",
+  "check": "Verify",
+  "checking": "Verifying…",
+  "companyNow": "You are verified as {domain}",
+  "@companyNow": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
+  "companyNowBody": "Others see it from your next message on. Tacita verifies it again every week: leave the record in place. To let customers write to you, use your public ID.",
+  "leaveCompany": "Leave company mode",
+  "leaveCompanyBody": "New chats will be those of a person. The current ones keep the limits, and the badge disappears within 30 days.",
+  "problemInvalidDomain": "This is not a web domain. Write it like shop.com. If it has accented letters, use the form that starts with xn--.",
+  "problemNoRecord": "The record is not there yet, or has another value. If you have just added it, it may take a few hours.",
+  "problemNotSigned": "This domain does not use DNSSEC, so nobody can verify it. Turn it on in the domain's settings and try again tomorrow.",
+  "problemDns": "Cannot read the DNS from this network. Try later or from another network.",
+  "problemNoCompanies": "Companies cannot be in groups. To use company mode, first leave your groups or use another device.",
+  "attach": "Attach",
+  "sendMedia": "Photo, GIF or video",
+  "photo": "Photo",
+  "animation": "GIF",
+  "sticker": "Sticker",
+  "video": "Video",
+  "voice": "Voice message",
+  "videoNote": "Video message",
+  "captionHint": "Add a caption",
+  "cleaned": "Without place, date or device",
+  "megabytes": "{value} MB",
+  "@megabytes": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "fileSending": "Sending",
+  "fileFetching": "Receiving",
+  "fileGone": "No longer on the relay",
+  "fileSaved": "Saved. Outside of Tacita it is not protected.",
+  "keepSticker": "Keep this sticker?",
+  "keep": "Keep",
+  "stickerKept": "Added to your stickers",
+  "addSticker": "New sticker",
+  "noStickers": "No stickers yet. Make one from a picture, or tap one that you receive to keep it.",
+  "stickersHelp": "Hold one to remove it. They stay on this device.",
+  "removeSticker": "Remove this sticker?",
+  "removeStickerBody": "It stays in the messages where you used it.",
+  "removeIt": "Remove",
+  "problemFileTooLarge": "This file is too large.",
+  "problemBadPicture": "This picture cannot be read. It may be damaged or in an unknown format.",
+  "problemNoFile": "This file is not on this device.",
+  "recordVoice": "Record a voice message",
+  "discard": "Discard",
+  "play": "Play",
+  "pause": "Pause",
+  "record": "Record",
+  "stop": "Stop",
+  "download": "Download",
+  "videoNoteHint": "Up to one minute.",
+  "problemCannotPlay": "This phone cannot play it.",
+  "problemCannotPlayDesktop": "This computer cannot play it. The package gstreamer1.0-libav may be missing.",
+  "problemBadVideo": "This video cannot be sent: this phone cannot read it.",
+  "problemBadVideoDesktop": "This video cannot be sent. This computer may not know its format: on Linux, install the GStreamer plugins “libav”, “bad” and “ugly”.",
+  "problemNoMicrophone": "Tacita cannot use the microphone. Check that there is one, and that the system allows it.",
+  "problemNoCamera": "Tacita cannot use the camera and the microphone. Check that the system allows it.",
+  "stateAsked": "Waiting for them to accept",
+  "firstMessageLabel": "First message",
+  "inviteMessage": "I wrote to you on Tacita, an app for encrypted messages. To read it, open the app, choose “I have an invite or an ID” and paste this whole message.\n\n{code}",
+  "@inviteMessage": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "askedBody": "They can already read your first message. What you write now leaves if they accept. If they do not, you will not be told.",
+  "requestHelp": "They read it at once, even if they do not know you. The rest leaves if they accept.",
+  "deleteRequest": "Delete request",
+  "deleteRequestBody": "They will no longer be able to accept it, but may have read it already.",
+  "requests": "Requests",
+  "newRequests": "{count, plural, one{1 new request} other{{count} new requests}}",
+  "@newRequests": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsBody": "They wrote to your public ID. Nobody has checked their names. They only learn that you read them if you accept.",
+  "noRequests": "No requests.",
+  "acceptTitle": "Accept {name}?",
+  "@acceptTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "acceptBody": "The chat opens, and they learn that you accepted.",
+  "blockRequestBody": "The request is deleted, and no other will arrive from the same device. They will not be told.",
+  "publicId": "My public ID",
+  "publicIdBody": "Whoever has it can write to you without an invite. You read the message at once and decide whether to answer. You can put it on a website or a business card.",
+  "publicIdRisk": "Strangers can write too. And if whoever runs the relay finds your ID, they can link it to your IP address and see how many requests arrive, but not read them.",
+  "publicIdOn": "It works for everyone and does not expire. If you get unwanted requests, change it.",
+  "publicIdMessage": "Write to me on Tacita: open the app, choose “I have an invite or an ID” and paste this whole message.\n\n{code}",
+  "@publicIdMessage": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "publicIdQr": "QR code of your public ID",
+  "createId": "Create ID",
+  "replaceId": "Change ID",
+  "replaceIdBody": "The current one stops working wherever you put it. Chats and requests remain.",
+  "deleteId": "Remove ID",
+  "deleteIdBody": "Nobody will be able to write to you without an invite. Chats and requests remain.",
+  "problemAlreadyTalking": "You already have a chat with this person, or a request that they have not accepted yet. Look in your chats.",
+  "call": "Call",
+  "callIncoming": "Incoming call",
+  "callReaching": "Looking for their device…",
+  "callRinging": "Ringing…",
+  "callWeak": "Weak connection…",
+  "callAnswer": "Answer",
+  "callVideo": "Video call",
+  "callIncomingVideo": "Incoming video call",
+  "callAnswerVideo": "With video",
+  "callAnswerVoice": "Voice only",
+  "callCamera": "Camera",
+  "callTurnCamera": "Turn",
+  "callNoCamera": "Tacita cannot use the camera. Check that there is one, and that the system allows it.",
+  "callOldApp": "Their version of Tacita is too old for video.",
+  "callOwnPicture": "Your camera",
+  "callTheirPicture": "{name} on video",
+  "@callTheirPicture": { "placeholders": { "name": { "type": "String" } } },
+  "callDecline": "Decline",
+  "callHangUp": "Hang up",
+  "callMute": "Mute",
+  "callMuted": "Muted",
+  "callSpeaker": "Speaker",
+  "callClose": "Close",
+  "callBack": "Back to the chats",
+  "callOngoing": "On a call with {name}",
+  "@callOngoing": { "placeholders": { "name": { "type": "String" } } },
+  "callEnded": "Call ended",
+  "callNoAnswer": "No answer",
+  "callWasDeclined": "Call declined",
+  "callBusy": "They are on another call",
+  "callLost": "Connection lost",
+  "callFailed": "The call could not start",
+  "callIncomingGroup": "Incoming group call",
+  "callAlone": "Waiting for the others…",
+  "callSpeaking": "Speaking",
+  "callJoin": "Join",
+  "callLeave": "Leave",
+  "groupCallOpen": "Group call in progress",
+  "pastGroupCall": "Group call, {duration}",
+  "@pastGroupCall": { "placeholders": { "duration": { "type": "String" } } },
+  "pastCall": "Call, {duration}",
+  "@pastCall": { "placeholders": { "duration": { "type": "String" } } },
+  "pastCallAnswered": "Call",
+  "pastCallMissed": "Missed call",
+  "pastCallNoAnswer": "Call, no answer",
+  "pastCallDeclined": "Call, declined",
+  "pastCallBusy": "Call, busy",
+  "problemNoCalls": "This chat cannot have calls.",
+  "problemInCall": "There is already a call.",
+  "report": "Report a problem",
+  "reportBody": "Tacita collects nothing by itself. You write here, read all that will be sent, and decide.",
+  "reportStory": "What happened?",
+  "reportDetails": "Add technical details",
+  "reportDetailsHelp": "The version, the device and the latest errors. No messages, names or addresses.",
+  "reportPublish": "Continue on GitHub",
+  "reportPublic": "GitHub opens in the browser and asks for an account. What you publish there can be read by anyone: leave out names, invites and messages.",
+  "reportCopied": "Report copied",
+  "reportNoBrowser": "The page could not be opened. The report has been copied.",
+  "browser": "Use in a browser",
+  "browserOn": "A browser shows your chats",
+  "browserBody": "Read and write these chats from a computer too. There, open the web page of your relay and scan the code that it shows. This device must stay on: the page keeps nothing.",
+  "browserRisk": "Whoever is in front of that page can do whatever you do here. Use only computers that you trust, on relays that you trust.",
+  "browserCode": "Or paste the code of the page",
+  "browserLink": "Connect",
+  "browserScanHint": "Point the camera at the code on the page.",
+  "browserScanWrong": "This is not the code of a Tacita page.",
+  "browserConfirm": "Show your chats there?",
+  "browserConfirmBody": "Whoever has that page in front of them will read your chats and write in your name, until you disconnect it. Continue only if you have opened it yourself. If somebody asked you to scan the code, it is a trick.\n\nRelay: {host}",
+  "@browserConfirmBody": {"placeholders": {"host": {"type": "String"}}},
+  "browserMeeting": "Looking for the page…",
+  "browserLinked": "Connected",
+  "browserAway": "The page cannot be reached",
+  "browserLinkedBody": "A browser shows your chats and can write in them. It ends when you disconnect it, when the page or this app is closed, and in any case after twelve hours.",
+  "browserSleeps": "While this app is closed the page may stop answering. Turn on notifications to avoid it.",
+  "browserStop": "Disconnect",
+  "browserGone": "The page was not there any more.",
+  "browserExpired": "Twelve hours have passed. Scan a new code to go on.",
+  "browserOldRelay": "This relay must be updated before it can be used from a browser.",
+  "problemUnknownRelay": "That page is on a relay that you do not use. Open the page of your own.",
+  "problemCannotPlayBrowser": "This browser cannot play it. Open it on the other device.",
+  "pageTitle": "Your chats, in this browser",
+  "pageSteps": "1. Open Tacita on your phone.\n2. In the menu choose “Use in a browser”.\n3. Scan this code.",
+  "pageCode": "Code to connect the phone",
+  "pageCopy": "Copy the code",
+  "pageCopied": "Copied",
+  "pageNote": "The chats stay on your phone, which must be on. This page keeps nothing, and forgets everything when it is closed or loaded again.",
+  "pageUnreachable": "The relay does not answer.",
+  "pageAway": "Your phone cannot be reached. Trying again…",
+  "pageEnded": "Disconnected",
+  "pageEndedBody": "Nothing is left in this browser.",
+  "pageAgain": "Show a new code",
+  "pageOtherVersion": "The app and this page are of different versions. Update the app, or ask whoever runs the relay to update it."
 }

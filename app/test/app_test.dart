@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/l10n/strings.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/problem.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
@@ -29,7 +30,7 @@ void main() {
     final tacita = FakeTacita();
     prepare?.call(tacita);
     final app = TacitaApp(
-      open: () async => tacita,
+      open: () async => tacita.opened,
       system: (system ?? FakeSystem()).attach(tester),
     );
     await tester.pumpWidget(app);
@@ -65,20 +66,55 @@ void main() {
   });
 
   testWidgets('an invite is created and shown', (tester) async {
-    await start(tester);
+    final tacita = await start(tester);
     expect(find.text('No chats yet'), findsOneWidget);
     await tester.tap(find.text('Create an invite'));
     await tester.pumpAndSettle();
     expect(find.text(goodRelay), findsOneWidget, reason: 'proposed again');
-    await tester.enterText(find.byType(TextField).first, 'Bob');
+    await tester.enterText(find.byType(TextField).at(1), 'Alice');
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
+    expect(tacita.yourNames, {'new': 'Alice'});
     expect(find.byType(QrView), findsOneWidget);
     expect(find.text('Share'), findsOneWidget);
 
+    // One's own name is never taken for that of the other person.
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.text('Alice'), findsNothing);
+    expect(find.text('Invite'), findsOneWidget);
+    // They have accepted and introduced themselves.
+    tacita.theirNames['new'] = 'Bob';
+    tacita.update(AppUpdate.chats);
+    await tester.pumpAndSettle();
     expect(find.text('Bob'), findsOneWidget);
+
+    // The next time there is no need to write it again.
+    await tester.tap(find.byTooltip('New chat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I have an invite or an ID'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alice'), findsOneWidget);
+  });
+
+  testWidgets('a contact is invited by name', (tester) async {
+    final system = FakeSystem();
+    final tacita = await start(tester, null, const Size(360, 780), system);
+    await tester.tap(find.text('Create an invite'));
+    await tester.pumpAndSettle();
+    // Changing one's mind loses nothing.
+    await tester.enterText(find.byType(TextField).first, 'Mar');
+    await tester.tap(find.byTooltip('Choose from contacts'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mar'), findsOneWidget);
+
+    system.contact = 'Marta';
+    await tester.tap(find.byTooltip('Choose from contacts'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(tacita.chatList.single.name, 'Marta');
+    expect(tacita.yourNames, {'new': ''}, reason: 'it is not sent');
   });
 
   testWidgets('a wrong relay is explained and nothing typed is lost', (
@@ -98,7 +134,7 @@ void main() {
     tester,
   ) async {
     final tacita = await start(tester);
-    await tester.tap(find.text('I have an invite'));
+    await tester.tap(find.text('I have an invite or an ID'));
     await tester.pumpAndSettle();
     final field = find.byType(TextField).last;
     await tester.enterText(field, goodInvite);
@@ -126,7 +162,7 @@ void main() {
       final fake = camera ?? FakeCamera();
       CameraPlatform.instance = fake;
       await start(tester);
-      await tester.tap(find.text('I have an invite'));
+      await tester.tap(find.text('I have an invite or an ID'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Scan a QR code'));
       await tester.pumpAndSettle();
@@ -139,7 +175,7 @@ void main() {
       camera.show('');
       camera.show('https://example.com');
       await tester.pumpAndSettle();
-      expect(find.textContaining('not a Tacita invite'), findsOneWidget);
+      expect(find.textContaining('not from Tacita'), findsOneWidget);
       // More pictures than can be read at once.
       for (var i = 0; i < 5; i++) {
         camera.show(goodInvite);
@@ -149,7 +185,7 @@ void main() {
       expect(find.text('Accept'), findsOneWidget);
       expect(camera.open, 0);
       expect(camera.streaming, isFalse);
-    });
+    }, skip: inBrowser);
 
     testWidgets('the camera is released in the background', (tester) async {
       final camera = await scan(tester);
@@ -302,7 +338,7 @@ void main() {
       expect(tacita.idle, isFalse);
       expect(tacita.unread, isEmpty);
       expect(system.shown, isEmpty);
-    });
+    }, skip: inBrowser);
 
     testWidgets('do not appear if turned off', (tester) async {
       final system = FakeSystem();
@@ -380,6 +416,7 @@ void main() {
     await tester.tap(find.text('Bob'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '  eccomi  ');
+    await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pumpAndSettle();
     expect(tacita.sent, ['eccomi']);
@@ -404,6 +441,7 @@ void main() {
     await tester.pumpAndSettle();
     tacita.failure = Problem.messageTooLong;
     await tester.enterText(find.byType(TextField), 'long');
+    await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pumpAndSettle();
     expect(find.textContaining('too long'), findsOneWidget);
@@ -454,7 +492,7 @@ void main() {
     await comeBack(tester);
     expect(tacita.refreshes, refreshes + 1);
     expect(tacita.idle, isFalse);
-  });
+  }, skip: inBrowser);
 
   testWidgets('a chat can be renamed and shows both codes', (tester) async {
     await start(tester, (tacita) => tacita.add('Bob', ChatState.ready));
@@ -464,12 +502,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('11'), findsOneWidget);
     expect(find.textContaining('33'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Roberto');
-    await tester.tap(find.byTooltip('Save'));
+    await tester.enterText(find.byType(TextField).first, 'Roberto');
+    await tester.tap(find.byTooltip('Save').first);
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Roberto'), findsOneWidget);
+  });
+
+  testWidgets('the name a person gives is used until another is chosen', (
+    tester,
+  ) async {
+    final tacita = await start(tester, (tacita) {
+      tacita.add('', ChatState.ready);
+      tacita.theirNames[''] = 'Bob';
+    });
+    await tester.tap(find.text('Bob'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Details'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('call themselves “Bob”'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Alice');
+    await tester.tap(find.byTooltip('Save').last);
+    await tester.pumpAndSettle();
+    expect(tacita.yourNames, {'': 'Alice'});
+    await tester.enterText(find.byType(TextField).first, 'Roberto');
+    await tester.tap(find.byTooltip('Save').first);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Roberto'), findsOneWidget);
+    expect(find.text('Bob'), findsNothing);
   });
 
   group('deleting', () {
@@ -481,6 +544,14 @@ void main() {
     }
 
     Future<void> press(WidgetTester tester, String button) async {
+      if (find.text(button).evaluate().isEmpty) {
+        await tester.dragUntilVisible(
+          find.text(button),
+          find.byType(PageList),
+          const Offset(0, -100),
+        );
+        await tester.pumpAndSettle();
+      }
       await tester.ensureVisible(find.text(button).last);
       await tester.tap(find.text(button).last);
       await tester.pumpAndSettle();

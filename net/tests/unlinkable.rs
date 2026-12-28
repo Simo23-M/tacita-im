@@ -9,6 +9,8 @@ use axum::extract::{ConnectInfo, Request};
 use axum::middleware::{self, Next};
 use common::{User, connect};
 use tacita_core::address::RelayAddress;
+use tacita_core::client::Event;
+use tacita_net::messenger::Update;
 use tacita_relay::Peer;
 use tacita_relay::limits::{Clients, Limits};
 use tacita_relay::store::Store;
@@ -20,9 +22,16 @@ fn no_connection_touches_two_queues() {
     let seen: Arc<Mutex<HashMap<Peer, HashSet<String>>>> = Arc::default();
     let record = seen.clone();
     let clients = Clients::new(Limits::default());
-    let app = tacita_relay::app(Store::in_memory(), clients.clone()).layer(middleware::from_fn(
+    let app = tacita_relay::app(
+        Store::in_memory(),
+        tacita_relay::files::Files::in_memory(),
+        clients.clone(),
+    )
+    .layer(middleware::from_fn(
         move |ConnectInfo(client): ConnectInfo<Peer>, request: Request, next: Next| {
-            let queue = request.uri().path().split('/').nth(2);
+            // The first letter says whether it is a queue or a part of a file.
+            let queue = request.uri().path().strip_prefix('/');
+            let queue = queue.and_then(|path| path.get(..34));
             // The first request only checks that the relay is there.
             if let Some(queue) = queue {
                 let mut seen = record.lock().unwrap();
@@ -54,9 +63,31 @@ fn no_connection_touches_two_queues() {
     alice.send(0, "a dopo");
     assert_eq!(bob.wait_text(), "a dopo");
 
+    let about = tacita_core::media::About {
+        kind: tacita_core::media::Kind::Voice,
+        format: tacita_core::media::Format::Ogg,
+        width: 0,
+        height: 0,
+        duration: 1000,
+        preview: Vec::new(),
+        caption: String::new(),
+    };
+    for chat in [0, 1] {
+        let conversation = alice.chats()[chat].conversation.clone().unwrap();
+        let messenger = &alice.messenger;
+        messenger
+            .send_file(&conversation, about.clone(), b"voice")
+            .unwrap();
+    }
+    for friend in [&bob, &carol] {
+        let here = |update| matches!(update, Update::Received(Event::File(_)));
+        friend.wait(|update| here(update).then_some(()));
+    }
+
     let seen = seen.lock().unwrap();
     let queues: HashSet<_> = seen.values().flatten().collect();
-    assert_eq!(queues.len(), 4); // Two for each chat.
+    // Two queues for each chat, and two files of one part.
+    assert_eq!(queues.len(), 4 + 2);
     for queues in seen.values() {
         assert_eq!(queues.len(), 1);
     }

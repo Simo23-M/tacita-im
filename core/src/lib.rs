@@ -10,18 +10,28 @@
 //! | [`delivery`] | Resending and recognising repeats |
 //! | [`device`] | Encrypted conversations (the only module that uses MLS) |
 //! | [`content`] | What a decrypted message means |
+//! | [`media`] | Files too large for a message, in encrypted parts |
+//! | [`call`] | What protects a call |
+//! | [`group_call`] | What protects a call in a group |
 //! | [`invite`] | Starting a conversation from a link or QR code |
+//! | `request` | What someone without an invite sends to a public id |
 
 pub mod address;
+pub mod call;
 pub mod client;
 pub mod content;
 pub mod delivery;
 pub mod device;
+pub mod domain;
 mod error;
+pub mod group_call;
 mod hex;
 pub mod invite;
 pub mod mailbox;
+pub mod media;
 mod random;
+mod request;
 pub mod store;
 
 pub use error::{Error, Result};
+pub use request::MAX_REQUEST;

@@ -2,10 +2,10 @@
 
 > Development tools: nothing has been audited.
 
-Building needs a C compiler, `make` and Perl. On Debian and Ubuntu:
+Building needs a C compiler, CMake, `make` and Perl. On Debian and Ubuntu:
 
 ```bash
-sudo apt install build-essential perl
+sudo apt install build-essential cmake perl
 ```
 
 Check first that the tests pass:
@@ -47,7 +47,8 @@ cargo run -p tacita-cli -- join --relay ADDRESS
 ```
 
 Both screens show two codes: *you* on one must match *them* on the other. Then write
-a message and press Enter. Ctrl+D quits.
+a message and press Enter. Ctrl+D quits. A can write before B is there: the messages leave
+as soon as B joins.
 
 ## Continuing later
 
@@ -63,6 +64,14 @@ or to try both sides on the same computer, choose a different folder:
 
 ```bash
 cargo run -p tacita-cli -- --data /tmp/tacita-b join --relay ADDRESS
+```
+
+## Space for photos and videos
+
+The relay keeps at most 16 GiB of files from the app, in its folder. To change it, in GiB:
+
+```bash
+cargo run -p tacita-relay -- --listen 0.0.0.0:8080 --file-space 4
 ```
 
 ## Deleting

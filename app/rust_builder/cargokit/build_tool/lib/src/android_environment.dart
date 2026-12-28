@@ -159,6 +159,10 @@ class AndroidEnvironment {
       ranlibKey: ranlibValue,
       rustFlagsKey: rustFlagsValue,
       linkerKey: selfPath,
+      // Added for Tacita: the Opus library is built with CMake, which looks for
+      // the NDK on its own.
+      'ANDROID_NDK_HOME': ndkPath,
+      'ANDROID_PLATFORM': 'android-$minSdkVersion',
       // Recognized by main() so we know when we're acting as a wrapper
       '_CARGOKIT_NDK_LINK_TARGET': targetArg,
       '_CARGOKIT_NDK_LINK_CLANG': ccValue,

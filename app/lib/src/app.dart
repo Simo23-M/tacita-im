@@ -4,11 +4,15 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
+import 'journal.dart';
 import 'layout.dart';
 import 'model.dart';
 import 'problem.dart';
 import 'rust/api.dart';
+import 'screens/call.dart';
 import 'screens/chats.dart';
+import 'screens/report.dart';
+import 'screens/requests.dart';
 import 'system.dart';
 import 'theme.dart';
 
@@ -22,7 +26,7 @@ class TacitaApp extends StatefulWidget {
   State<TacitaApp> createState() => _TacitaAppState();
 }
 
-class _TacitaAppState extends State<TacitaApp> {
+class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   AppModel? _model;
   StreamSubscription<SystemEvent>? _events;
   Object? _error;
@@ -32,7 +36,18 @@ class _TacitaAppState extends State<TacitaApp> {
   @override
   void initState() {
     super.initState();
+    // Before the navigator, which is created later.
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_open());
+  }
+
+  /// The back button of a phone. A call covers the screens it would close.
+  @override
+  Future<bool> didPopRoute() async {
+    final calls = _model?.calls;
+    if (calls == null || !calls.shown) return false;
+    if (!calls.incoming) await calls.hide();
+    return true;
   }
 
   Future<void> _open() async {
@@ -47,7 +62,8 @@ class _TacitaAppState extends State<TacitaApp> {
       });
       await model.reload();
       await _openChat(model);
-    } catch (error) {
+    } catch (error, stack) {
+      journal.note(error, stack);
       // Includes failures of the system's key store.
       final known = error is PlatformException ? Problem.locked : error;
       if (mounted) setState(() => _error = known);
@@ -57,16 +73,22 @@ class _TacitaAppState extends State<TacitaApp> {
   /// Shows the chat whose notification was tapped, if any.
   Future<void> _openChat(AppModel model) async {
     final id = await widget.system?.takeOpened();
-    if (!mounted || id == null || model.chat(id) == null) return;
+    if (!mounted || id == null) return;
+    final requests = id == requestsNotification;
+    if (!requests && model.chat(id) == null) return;
     // At the start the screens may not have been drawn yet.
     if (_navigator.currentState == null) {
       await WidgetsBinding.instance.endOfFrame;
     }
-    _navigator.currentState?.openChat(id);
+    final navigator = _navigator.currentState;
+    requests
+        ? navigator?.open(const RequestsScreen())
+        : navigator?.openChat(id);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_events?.cancel());
     _model?.dispose();
     super.dispose();
@@ -86,24 +108,53 @@ class _TacitaAppState extends State<TacitaApp> {
     builder: (context, child) => switch (_model) {
       final model? => ModelScope(
         model: model,
-        child: AppLayout(navigator: _navigator, opened: _opened, child: child!),
+        child: CallLayer(
+          child: AppLayout(
+            navigator: _navigator,
+            opened: _opened,
+            child: child!,
+          ),
+        ),
       ),
-      null => _Opening(error: _error, onRetry: _open),
+      null => _Opening(error: _error, system: widget.system, onRetry: _open),
     },
     home: const ChatsScreen(),
   );
 }
 
-class _Opening extends StatelessWidget {
-  const _Opening({required this.error, required this.onRetry});
+class _Opening extends StatefulWidget {
+  const _Opening({
+    required this.error,
+    required this.system,
+    required this.onRetry,
+  });
 
   final Object? error;
+  final System? system;
   final VoidCallback onRetry;
 
   @override
+  State<_Opening> createState() => _OpeningState();
+}
+
+class _OpeningState extends State<_Opening> {
+  bool _reporting = false;
+
+  @override
   Widget build(BuildContext context) {
-    final error = this.error;
+    final error = widget.error;
     final strings = Strings.of(context);
+    if (_reporting) {
+      // The app's own navigator comes only after the chats are open.
+      return Navigator(
+        onGenerateRoute: (_) => MaterialPageRoute<void>(
+          builder: (_) => ReportScreen(
+            system: widget.system,
+            onClose: () => setState(() => _reporting = false),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       body: SafeArea(
         child: error == null
@@ -121,8 +172,13 @@ class _Opening extends StatelessWidget {
                       ),
                       const SizedBox(height: 24),
                       OutlinedButton(
-                        onPressed: onRetry,
+                        onPressed: widget.onRetry,
                         child: Text(strings.retry),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: () => setState(() => _reporting = true),
+                        child: Text(strings.report),
                       ),
                     ],
                   ),

@@ -38,13 +38,13 @@ Version: $version
 Architecture: $arch
 Maintainer: Simo23-M <76664967+Simo23-M@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/opt" | cut -f1)
-Depends: libc6 (>= $glibc), libstdc++6, libgcc-s1, libgtk-3-0 | libgtk-3-0t64, libsecret-1-0
-Recommends: gnome-keyring | kwalletmanager | keepassxc
+Depends: libc6 (>= $glibc), libstdc++6, libgcc-s1, libgtk-3-0 | libgtk-3-0t64, libsecret-1-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Recommends: gstreamer1.0-libav, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gnome-keyring | kwalletmanager | keepassxc
 Section: net
 Priority: optional
 Homepage: https://github.com/Simo23-M/tacita-im
 Description: experimental private messenger
- End-to-end encrypted messages through a relay that anyone can run and that learns
+ End-to-end encrypted messages and calls through a relay that anyone can run and that learns
  as little as possible. Nobody has audited it yet.
 CONTROL
 

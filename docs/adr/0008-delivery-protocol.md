@@ -27,7 +27,7 @@ own destination *inside* an encrypted message, so that the relay cannot read it.
 ## Alternatives
 
 - **Key packages stored on the relay:** shorter invites, but more for the relay to
-  see and to abuse. Needed later for reusable invites.
+  see and to abuse. [Public ids](0027-public-ids.md) do without them.
 - **WebSocket:** more efficient, but more to build. Can replace `GET` later.
 
 ## Consequences

@@ -16,7 +16,8 @@ any address. The relay has nothing else to go by, and must not ask for more.
 |---|---|---|
 | Requests and new connections | 600 | A minute |
 | New queues | 500 | A day |
-| Stored envelopes, 256 bytes added to each | 8 MiB | A day |
+| Stored envelopes and slots, 256 bytes added to each | 32 MiB | A day |
+| Stored parts of files ([ADR 0024](0024-files.md)) | 1 GiB | A day |
 | Open connections | 512 | When they close |
 
 What has been used comes back evenly, not at midnight. Envelopes last 30 days, so one

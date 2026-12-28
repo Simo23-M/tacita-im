@@ -98,6 +98,9 @@ impl<'a> Outbox<'a> {
     /// Forgets a delivered envelope. Returns `false` if the id is not pending,
     /// which is normal when a confirmation arrives twice.
     pub fn confirm(&self, id: EnvelopeId) -> Result<bool> {
+        let sql = "UPDATE messages SET delivered = 1
+                   WHERE number = (SELECT message FROM outbox WHERE id = ?1)";
+        self.0.sql.execute(sql, [id.0])?;
         let sql = "DELETE FROM outbox WHERE id = ?1";
         Ok(self.0.sql.execute(sql, [id.0])? > 0)
     }

@@ -23,7 +23,10 @@ impl Updates {
     }
 
     pub fn send(&mut self, update: AppUpdate) {
-        if !matches!(update, AppUpdate::Chats | AppUpdate::NotSaved) {
+        if !matches!(
+            update,
+            AppUpdate::Chats | AppUpdate::NotSaved | AppUpdate::Call
+        ) {
             self.connection = Some(update);
         }
         if let Some(sink) = &self.sink {
@@ -33,6 +36,6 @@ impl Updates {
     }
 }
 
-pub fn lock(updates: &Mutex<Updates>) -> MutexGuard<'_, Updates> {
-    updates.lock().unwrap_or_else(PoisonError::into_inner)
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

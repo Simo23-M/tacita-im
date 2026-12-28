@@ -2,36 +2,44 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include "calls.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "player.h"
+#include "recorder.h"
 #include "system.h"
+#include "video.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   // The only window. It exists also while nobody sees it.
-  GtkWindow* window;
-  System* system;
-  FlBasicMessageChannel* lifecycle;
+  GtkWindow *window;
+  System *system;
+  Player *player;
+  Recorder *recorder;
+  Calls *calls;
+  Video *video;
+  FlBasicMessageChannel *lifecycle;
   // Started with the session: show nothing until asked.
   gboolean in_background;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
-static void show_window(MyApplication* self) {
+static void show_window(MyApplication *self) {
   self->in_background = FALSE;
   gtk_window_present(self->window);
 }
 
 // Called when first Flutter frame received.
-static void first_frame_cb(MyApplication* self) {
+static void first_frame_cb(MyApplication *self) {
   if (!self->in_background) show_window(self);
 }
 
 // Tells Flutter whether the window has the focus. Flutter's own answer comes
 // from the window manager, and with some, such as Openbox, it is always yes:
 // the messages that arrive would be marked as read, without a notification.
-static void send_focus(MyApplication* self) {
-  GdkWindow* surface = gtk_widget_get_window(GTK_WIDGET(self->window));
+static void send_focus(MyApplication *self) {
+  GdkWindow *surface = gtk_widget_get_window(GTK_WIDGET(self->window));
   constexpr int kHidden =
       GDK_WINDOW_STATE_WITHDRAWN | GDK_WINDOW_STATE_ICONIFIED;
   // Flutter gets this one right.
@@ -43,28 +51,28 @@ static void send_focus(MyApplication* self) {
                                 nullptr);
 }
 
-static gboolean window_state_cb(MyApplication* self) {
+static gboolean window_state_cb(MyApplication *self) {
   send_focus(self);
   return FALSE;
 }
 
-static gboolean close_cb(GtkWidget* window, GdkEvent* event, gpointer self) {
+static gboolean close_cb(GtkWidget *window, GdkEvent *event, gpointer self) {
   if (!System::StaysRunning()) return FALSE;  // Closes, and the program ends.
   gtk_widget_hide(window);
   return TRUE;
 }
 
-static void create_window(MyApplication* self) {
+static void create_window(MyApplication *self) {
   self->window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(self)));
   g_object_add_weak_pointer(G_OBJECT(self->window),
-                            reinterpret_cast<gpointer*>(&self->window));
+                            reinterpret_cast<gpointer *>(&self->window));
   gtk_window_set_title(self->window, "Tacita");
   gtk_window_set_icon_name(self->window, APPLICATION_ID);
   gtk_window_set_default_size(self->window, 1000, 700);
   g_signal_connect(self->window, "delete-event", G_CALLBACK(close_cb), self);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
-  FlView* view = fl_view_new(project);
+  FlView *view = fl_view_new(project);
   gtk_widget_set_size_request(GTK_WIDGET(view), 360, 480);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(self->window), GTK_WIDGET(view));
@@ -76,10 +84,20 @@ static void create_window(MyApplication* self) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-  FlBinaryMessenger* messenger =
+  FlBinaryMessenger *messenger =
       fl_engine_get_binary_messenger(fl_view_get_engine(view));
   self->system =
       new System(G_APPLICATION(self), messenger, [self] { show_window(self); });
+
+  gst_init(nullptr, nullptr);
+  self->player = new Player(
+      messenger, fl_engine_get_texture_registrar(fl_view_get_engine(view)));
+  self->recorder = new Recorder(messenger);
+  self->calls =
+      new Calls(G_APPLICATION(self), messenger, [self] { show_window(self); });
+
+  self->video = new Video(
+      messenger, fl_engine_get_texture_registrar(fl_view_get_engine(view)));
 
   g_autoptr(FlStringCodec) codec = fl_string_codec_new();
   self->lifecycle = fl_basic_message_channel_new(messenger, "flutter/lifecycle",
@@ -96,8 +114,8 @@ static void create_window(MyApplication* self) {
 
 // Implements GApplication::activate. Runs again when Tacita is started while it
 // is already running.
-static void my_application_activate(GApplication* application) {
-  MyApplication* self = MY_APPLICATION(application);
+static void my_application_activate(GApplication *application) {
+  MyApplication *self = MY_APPLICATION(application);
   if (self->window == nullptr) {
     create_window(self);
   } else {
@@ -106,11 +124,11 @@ static void my_application_activate(GApplication* application) {
 }
 
 // Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
-  MyApplication* self = MY_APPLICATION(application);
-  const gchar* const* options = *arguments;
+static gboolean my_application_local_command_line(GApplication *application,
+                                                  gchar ***arguments,
+                                                  int *exit_status) {
+  MyApplication *self = MY_APPLICATION(application);
+  const gchar *const *options = *arguments;
   self->in_background = g_strv_contains(options, "--background");
   gboolean quit = g_strv_contains(options, "--quit");
 
@@ -134,34 +152,42 @@ static gboolean my_application_local_command_line(GApplication* application,
   return TRUE;
 }
 
-static void quit_cb(GSimpleAction* action, GVariant* parameter,
+static void quit_cb(GSimpleAction *action, GVariant *parameter,
                     gpointer application) {
   g_application_quit(G_APPLICATION(application));
 }
 
 // Implements GApplication::startup.
-static void my_application_startup(GApplication* application) {
+static void my_application_startup(GApplication *application) {
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
 
   g_autoptr(GSimpleAction) quit = g_simple_action_new("quit", nullptr);
   g_signal_connect(quit, "activate", G_CALLBACK(quit_cb), application);
   g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(quit));
-  const gchar* const keys[] = {"<Primary>q", nullptr};
+  const gchar *const keys[] = {"<Primary>q", nullptr};
   gtk_application_set_accels_for_action(GTK_APPLICATION(application),
                                         "app.quit", keys);
 }
 
 // Implements GApplication::shutdown.
-static void my_application_shutdown(GApplication* application) {
-  MyApplication* self = MY_APPLICATION(application);
+static void my_application_shutdown(GApplication *application) {
+  MyApplication *self = MY_APPLICATION(application);
   // Before the window, whose engine it talks to.
+  delete self->video;
+  self->video = nullptr;
+  delete self->calls;
+  self->calls = nullptr;
+  delete self->recorder;
+  self->recorder = nullptr;
+  delete self->player;
+  self->player = nullptr;
   delete self->system;
   self->system = nullptr;
   g_clear_object(&self->lifecycle);
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
 
-static void my_application_class_init(MyApplicationClass* klass) {
+static void my_application_class_init(MyApplicationClass *klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
   G_APPLICATION_CLASS(klass)->local_command_line =
       my_application_local_command_line;
@@ -169,9 +195,9 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication *self) {}
 
-MyApplication* my_application_new() {
+MyApplication *my_application_new() {
   // Set the program name to the application ID, which helps various systems
   // like GTK and desktop environments map this running application to its
   // corresponding .desktop file. This ensures better integration by allowing

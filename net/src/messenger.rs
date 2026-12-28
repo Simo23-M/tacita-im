@@ -1,20 +1,38 @@
 //! Keeps the device's chats in step with the relay, in the background.
 //!
-//! One thread sends and one per chat receives. They share the [`Client`], which
-//! saves every step, so stopping at any moment loses nothing.
+//! One thread sends messages, two move files, and one per chat receives. They share the
+//! [`Client`], which saves every step, so stopping at any moment loses nothing. A call has
+//! threads of its own while it lasts: see [`crate::call`].
+
+mod calls;
+mod group_calls;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::net::SocketAddr;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::call::{CallSecret, RoomId, Side};
+use tacita_core::client::calls::IncomingCall;
+use tacita_core::client::files::{Direction, Outcome, Work};
+use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
+use tacita_core::content::{CallOutcome, Content};
 use tacita_core::device::ConversationId;
-use tacita_core::invite::Invite;
+use tacita_core::domain::Domain;
+use tacita_core::invite::{Invite, PublicId};
 use tacita_core::mailbox::Mailbox;
+use tacita_core::media::About;
 
+use crate::call::{self, Call, Ending, Phase, State};
+use crate::dns;
+use crate::group_call::Attendee;
+use crate::link::lock;
 use crate::relay::{self, Connection};
+use crate::video::Picture;
+pub use calls::AnyCall;
 
 /// How long a request for new envelopes stays open. Short enough to soon notice a
 /// connection that died in silence.
@@ -24,6 +42,8 @@ const IDLE_POLL: Duration = Duration::from_secs(4 * 60);
 /// Waits between attempts double from the first to the second.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
+/// How often a company's device looks whether to prove its domain again.
+const PROVE_POLL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -31,6 +51,11 @@ pub enum Error {
     Core(#[from] tacita_core::Error),
     #[error(transparent)]
     Relay(#[from] relay::Error),
+    #[error(transparent)]
+    Dns(#[from] dns::Error),
+    /// One at a time.
+    #[error("there is already a call")]
+    InCall,
     #[error("already closed")]
     Closed,
 }
@@ -49,6 +74,31 @@ pub enum Update {
     /// This device could not save something, for example because its disk is full.
     /// The message stays on the relay and is tried again.
     NotSaved(tacita_core::Error),
+    /// A call has started, changed or ended.
+    Call(CallStatus),
+    /// Someone has called while this device's owner did not or could not answer.
+    MissedCall(ConversationId),
+    /// Sound of the call: who it is from, a number that grows, and the sound. Some may be
+    /// missing. It comes many times a second, so do not take long. In a call between two it
+    /// is always from zero, and in a group see [`Tag::to_number`].
+    ///
+    /// [`Tag::to_number`]: tacita_core::group_call::Tag::to_number
+    Voice(u64, u64, Vec<u8>),
+    /// What the camera of the other side sees. The same.
+    Picture(Picture),
+}
+
+/// The call of this moment, or the one that has just ended.
+#[derive(Debug)]
+pub struct CallStatus {
+    pub conversation: ConversationId,
+    /// Started by this device.
+    pub outgoing: bool,
+    pub state: State,
+    /// Who else is in the call, if it is of a group.
+    pub people: Option<Vec<Attendee>>,
+    /// Why the relay cannot be used, with [`Ending::Failed`].
+    pub problem: Option<relay::Error>,
 }
 
 /// Closes the database when dropped. Threads that are still waiting for the relay
@@ -62,6 +112,10 @@ struct Shared {
     online: Mutex<bool>,
     alarm: Alarm,
     receivers: Mutex<Receivers>,
+    resolvers: Vec<SocketAddr>,
+    /// The relays known to take files.
+    take_files: Mutex<HashSet<RelayAddress>>,
+    call: Mutex<calls::Calls>,
 }
 
 /// The threads that receive, one per queue.
@@ -77,7 +131,16 @@ impl Messenger {
     /// Starts sending and receiving. `on_update` is called from other threads and
     /// may call the messenger.
     pub fn start(
+        client: Client,
+        on_update: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::start_asking(client, dns::RESOLVERS.to_vec(), on_update)
+    }
+
+    /// Like [`Messenger::start`], but asks other DNS servers. For tests.
+    pub fn start_asking(
         mut client: Client,
+        resolvers: Vec<SocketAddr>,
         on_update: impl Fn(Update) + Send + Sync + 'static,
     ) -> Result<Self> {
         let mailboxes = client.mailboxes()?;
@@ -87,9 +150,18 @@ impl Messenger {
             online: Mutex::new(true),
             alarm: Alarm::default(),
             receivers: Mutex::default(),
+            resolvers,
+            take_files: Mutex::default(),
+            call: Mutex::default(),
         }));
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_sending());
+        let shared = messenger.0.clone();
+        thread::spawn(move || shared.keep_proving());
+        for direction in [Direction::Up, Direction::Down] {
+            let shared = messenger.0.clone();
+            thread::spawn(move || shared.keep_moving(direction));
+        }
         for mailbox in mailboxes {
             messenger.receive_on(mailbox);
         }
@@ -130,6 +202,108 @@ impl Messenger {
         Ok(queue)
     }
 
+    /// Creates a public id, or replaces it. Saves nothing if the relay does not answer. See
+    /// [`Client::publish`].
+    pub fn publish(&self, relay: &RelayAddress) -> Result<PublicId> {
+        Connection::new(relay).check()?;
+        let id = self.with_client(|client| client.publish(relay))?;
+        self.receive_on_new(id.destination.address().queue())?;
+        // The old one, if any, must be deleted.
+        self.0.alarm.ring();
+        Ok(id)
+    }
+
+    /// See [`Client::unpublish`].
+    pub fn unpublish(&self) -> Result<()> {
+        self.with_client(Client::unpublish)?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Writes to someone by their public id, receiving on `relay`. Saves nothing if the
+    /// relay does not answer. See [`Client::request`].
+    pub fn request(
+        &self,
+        id: &PublicId,
+        relay: &RelayAddress,
+        own_name: &str,
+        text: &str,
+    ) -> Result<QueueId> {
+        Connection::new(relay).check()?;
+        let queue = self.with_client(|client| client.request(id, relay, own_name, text))?;
+        self.receive_on_new(queue)?;
+        self.0.alarm.ring();
+        Ok(queue)
+    }
+
+    /// See [`Client::accept_stranger`].
+    pub fn accept_stranger(&self, number: i64) -> Result<QueueId> {
+        let queue = self.with_client(|client| client.accept_stranger(number))?;
+        self.receive_on_new(queue)?;
+        self.0.alarm.ring();
+        Ok(queue)
+    }
+
+    /// Chooses how the other side sees this device's owner. See [`Client::introduce`].
+    pub fn introduce(&self, queue: QueueId, name: &str) -> Result<()> {
+        self.with_client(|client| client.introduce(queue, name))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Creates a group with only this device in it. Saves nothing if the relay does not
+    /// answer. Returns the queue that identifies it.
+    pub fn create_group(
+        &self,
+        relay: &RelayAddress,
+        name: &str,
+        own_name: &str,
+    ) -> Result<QueueId> {
+        Connection::new(relay).check_slots()?;
+        let queue = self.with_client(|client| client.create_group(relay, name, own_name))?;
+        self.receive_on_new(queue)?;
+        Ok(queue)
+    }
+
+    /// See [`Client::invite_to_group`].
+    pub fn invite_to_group(&self, group: QueueId, contact: &ConversationId) -> Result<()> {
+        self.with_client(|client| client.invite_to_group(group, contact))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::join_group`].
+    pub fn join_group(&self, group: &ConversationId, own_name: &str) -> Result<QueueId> {
+        let queue = self.with_client(|client| client.join_group(group, own_name))?;
+        self.receive_on_new(queue)?;
+        self.0.alarm.ring();
+        Ok(queue)
+    }
+
+    /// See [`Client::change_group`].
+    pub fn change_group(&self, group: QueueId, change: &GroupChange) -> Result<()> {
+        self.with_client(|client| client.change_group(group, change))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Asks the DNS for the proof that the domain names this device, and makes this the
+    /// device of a company. See [`Client::become_company`].
+    pub fn become_company(&self, domain: &Domain) -> Result<()> {
+        let proof = dns::prove(domain, &self.0.resolvers)?;
+        self.with_client(|client| client.become_company(domain, &proof))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::block`]. The relay and the other side learn it as soon as the relay can
+    /// be reached.
+    pub fn block(&self, queue: QueueId) -> Result<()> {
+        self.with_client(|client| client.block(queue))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Saves a text, which leaves as soon as the relay can be reached.
     pub fn send(&self, conversation: &ConversationId, text: &str) -> Result<()> {
         self.with_client(|client| client.send(conversation, text))?;
@@ -137,9 +311,95 @@ impl Messenger {
         Ok(())
     }
 
+    /// The same for a chat that perhaps nobody has joined yet. See [`Client::write`].
+    pub fn write(&self, queue: QueueId, text: &str) -> Result<()> {
+        self.with_client(|client| client.write(queue, text))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Saves a file, which leaves as soon as the relay can be reached, followed by the
+    /// message that tells of it. See [`Client::send_file`].
+    pub fn send_file(
+        &self,
+        conversation: &ConversationId,
+        about: About,
+        data: &[u8],
+    ) -> Result<()> {
+        self.0.check_files(conversation)?;
+        self.with_client(|client| client.send_file(conversation, about, data))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::fetch_file`].
+    pub fn fetch_file(&self, message: i64) -> Result<()> {
+        self.with_client(|client| client.fetch_file(message))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Calls the other person of a chat. What follows arrives as [`Update::Call`]. With
+    /// `films` it is a video call: the camera of this device is on.
+    pub fn call(&self, conversation: &ConversationId, films: bool) -> Result<()> {
+        self.0.call(conversation, films)
+    }
+
+    /// Enters the call of a group, or starts one if there is none. The rest is as with
+    /// [`Messenger::call`], but it goes on also if this device leaves.
+    pub fn call_group(&self, group: &ConversationId) -> Result<()> {
+        self.0.call_group(group)
+    }
+
+    /// Finds out, in the background, whether the calls of a group that seem to be going on
+    /// are over. Call it when they are on the screen.
+    pub fn check_group_calls(&self, group: &ConversationId) {
+        let (shared, group) = (self.0.clone(), group.clone());
+        thread::spawn(move || shared.check_group_calls(&group));
+    }
+
+    /// Tells the others in a call of a group that this device is silent on purpose.
+    pub fn mute(&self, muted: bool) {
+        if let Some(active) = &mut lock(&self.0.call).active {
+            active.muted = muted;
+            if let AnyCall::Group(call) = &active.call {
+                call.mute(muted);
+            }
+        }
+    }
+
+    /// Answers whoever is calling.
+    pub fn answer(&self) {
+        if let Some(call) = self.active_call() {
+            call.answer();
+        }
+    }
+
+    /// The call of this moment. While someone is calling it has not been answered yet.
+    pub fn active_call(&self) -> Option<AnyCall> {
+        let calls = lock(&self.0.call);
+        calls.active.as_ref().map(|active| active.call.clone())
+    }
+
+    /// Ends the call, or declines it.
+    pub fn hang_up(&self) {
+        if let Some(call) = self.active_call() {
+            call.hang_up();
+        }
+    }
+
     /// Deletes a chat, or an invite, from this device at once. The relay and the other
     /// side learn it as soon as the relay can be reached.
     pub fn delete_chat(&self, queue: QueueId) -> Result<()> {
+        let chats = self.with_client(Client::chats)?;
+        let chat = chats.into_iter().find(|chat| chat.queue == queue);
+        let calls = lock(&self.0.call);
+        if let (Some(chat), Some(call)) = (chat, &calls.active)
+            && chat.conversation.as_ref() == Some(&call.conversation)
+        {
+            call.call.hang_up();
+        }
+        drop(calls);
         self.with_client(|client| client.delete_chat(queue))?;
         self.0.alarm.ring();
         Ok(())
@@ -200,6 +460,7 @@ impl Messenger {
 
 impl Drop for Messenger {
     fn drop(&mut self) {
+        self.hang_up();
         lock(&self.0.client).take();
         self.0.alarm.ring();
     }
@@ -220,8 +481,10 @@ impl Shared {
         let mut connections = HashMap::new();
         loop {
             let rings = self.alarm.rings();
+            // Groups first: once a change is made there are envelopes to send.
+            let changed = self.change_groups();
             let (sent, deleted) = (self.flush(&mut connections), self.delete_queues());
-            match sent.and(deleted) {
+            match changed.and(sent).and(deleted) {
                 Ok(()) => {
                     retry = Retry::default();
                     self.alarm.wait(rings, None);
@@ -234,6 +497,131 @@ impl Shared {
                 }
             }
         }
+    }
+
+    /// Moves files one part at a time.
+    fn keep_moving(&self, direction: Direction) {
+        let mut retry = Retry::default();
+        loop {
+            let rings = self.alarm.rings();
+            match self.move_files(direction) {
+                Ok(()) => {
+                    retry = Retry::default();
+                    self.alarm.wait(rings, None);
+                }
+                Err(Error::Closed) => return,
+                Err(error) => {
+                    self.report(error);
+                    retry.wait(&self.alarm, rings);
+                }
+            }
+        }
+    }
+
+    fn move_files(&self, direction: Direction) -> Result<()> {
+        let mut refused = Vec::new();
+        let mut problem = None;
+        // One for each file, so that the relay does not learn that two are related.
+        let mut connection: Option<(i64, Connection)> = None;
+        while let Some(transfer) =
+            self.with_client(|client| client.next_transfer(direction, &refused))?
+        {
+            let (_, relay) = match connection.take() {
+                Some(open) if open.0 == transfer.message => connection.insert(open),
+                _ => connection.insert((transfer.message, Connection::new(&transfer.relay))),
+            };
+            let result = match &transfer.work {
+                Work::Send(payload, key) => {
+                    let sent = relay.send_part(transfer.part, *key, payload);
+                    sent.map(|()| Outcome::Done)
+                }
+                Work::Fetch => relay.fetch_part(transfer.part).map(|part| match part {
+                    Some(part) => Outcome::Fetched(part),
+                    None => Outcome::Missing,
+                }),
+                Work::Erase(key) => {
+                    let erased = relay.erase_part(transfer.part, *key);
+                    erased.map(|()| Outcome::Done)
+                }
+            };
+            match result {
+                Ok(outcome) => {
+                    let event =
+                        self.with_client(|client| client.transferred(&transfer, outcome))?;
+                    self.now_online();
+                    if let Some(event) = event {
+                        if direction == Direction::Up {
+                            // Perhaps the message can leave now.
+                            self.alarm.ring();
+                        }
+                        (self.on_update)(Update::Received(event));
+                    }
+                }
+                Err(error) if error.is_refusal() => {
+                    refused.push(transfer.message);
+                    problem = Some(error);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        problem.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    /// Fails if the relay of a chat is too old for files. If it cannot be reached there is
+    /// no way to know, and the file waits like any message.
+    fn check_files(&self, conversation: &ConversationId) -> Result<()> {
+        let mailbox = self.with_client(|client| {
+            let mut chats = client.chats()?.into_iter();
+            let chat = chats.find(|chat| chat.conversation.as_ref() == Some(conversation));
+            let queue = chat.ok_or(tacita_core::Error::UnknownConversation)?.queue;
+            let mut mailboxes = client.mailboxes()?.into_iter();
+            // Missing if the chat is blocked: the core then refuses the file.
+            Ok(mailboxes.find(|mailbox| mailbox.address().queue() == queue))
+        })?;
+        let Some(mailbox) = mailbox else {
+            return Ok(());
+        };
+        let relay = mailbox.address().relay();
+        if lock(&self.take_files).contains(relay) || !*lock(&self.online) {
+            return Ok(());
+        }
+        match Connection::new(relay).check_files() {
+            Ok(()) => {
+                lock(&self.take_files).insert(relay.clone());
+                Ok(())
+            }
+            Err(relay::Error::TooOld) => Err(relay::Error::TooOld.into()),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// If this is a company's device, proves its domain again when it is time.
+    fn keep_proving(&self) {
+        let mut failed: Option<Instant> = None;
+        loop {
+            let rings = self.alarm.rings();
+            let resting = failed.is_some_and(|when| when.elapsed() < PROVE_POLL);
+            let due = match self.with_client(Client::company_to_prove) {
+                Err(Error::Closed) => return,
+                due => due.unwrap_or_default().filter(|_| !resting),
+            };
+            if let Some(domain) = due {
+                failed = self.prove_again(&domain).is_err().then(Instant::now);
+            }
+            // For anyone else there is nothing to do until something changes.
+            let company = self.with_client(Client::company);
+            let limit = (!matches!(company, Ok(None))).then_some(PROVE_POLL);
+            self.alarm.wait(rings, limit);
+        }
+    }
+
+    fn prove_again(&self, domain: &Domain) -> Result<()> {
+        let proof = dns::prove(domain, &self.resolvers)?;
+        self.with_client(|client| match client.company()? {
+            Some(current) if current == *domain => client.become_company(domain, &proof),
+            // Changed while asking.
+            _ => Ok(()),
+        })
     }
 
     /// Sends what is waiting, in order for each recipient.
@@ -264,6 +652,38 @@ impl Shared {
         problem.map_or(Ok(()), |error| Err(error.into()))
     }
 
+    /// Makes the changes to groups that are waiting, and finds out those that this device
+    /// has missed.
+    fn change_groups(&self) -> Result<()> {
+        loop {
+            let tasks = self.with_client(Client::slot_tasks)?;
+            if tasks.is_empty() {
+                return Ok(());
+            }
+            for task in tasks {
+                // A new connection for each: slots must not look related.
+                let connection = Connection::new(task.slot.relay());
+                let slot = task.slot.queue();
+                let held = match &task.offer {
+                    Some(offer) => Some(connection.claim_slot(slot, offer)?),
+                    None => connection.read_slot(slot)?,
+                };
+                let event = self.with_client(|client| client.slot_holds(&task, held.as_deref()))?;
+                self.now_online();
+                if let Some(event) = event {
+                    self.received(event);
+                }
+            }
+        }
+    }
+
+    fn received(&self, event: Event) {
+        if let Event::Group(group) = &event {
+            self.follow_group(group);
+        }
+        (self.on_update)(Update::Received(event));
+    }
+
     /// Deletes from the relay the queues of deleted chats.
     fn delete_queues(&self) -> Result<()> {
         let mut problem = None;
@@ -279,7 +699,7 @@ impl Shared {
         problem.map_or(Ok(()), |error| Err(error.into()))
     }
 
-    fn keep_receiving(&self, mailbox: &Mailbox, generation: u64) {
+    fn keep_receiving(self: &Arc<Self>, mailbox: &Mailbox, generation: u64) {
         let connection = Connection::new(mailbox.address().relay());
         let (queue, key) = (mailbox.address().queue(), mailbox.read_key());
         let mut retry = Retry::default();
@@ -326,7 +746,7 @@ impl Shared {
 
     /// Fetches, saves and only then confirms one envelope. `false` if there is none.
     fn receive_one(
-        &self,
+        self: &Arc<Self>,
         connection: &Connection,
         mailbox: &Mailbox,
         wait: Duration,
@@ -338,8 +758,25 @@ impl Shared {
         let event = self.with_client(|client| client.receive(queue, id, &payload))?;
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
-        if let Some(event) = event {
-            (self.on_update)(Update::Received(event));
+        if let Some(Event::Call(conversation, incoming)) = event {
+            self.clone().receive_call(conversation, incoming)?;
+        } else if let Some(Event::GroupCall(group, call)) = event {
+            // It may ask the relay, and the queue of the group must not wait.
+            let shared = self.clone();
+            thread::spawn(move || {
+                let received = shared.receive_group_call(&group, call);
+                shared.report_if_failed(received);
+            });
+        } else if let Some(event) = event {
+            if matches!(
+                event,
+                Event::Connected(_) | Event::Group(_) | Event::Message(_, Content::Media(_))
+            ) {
+                // Perhaps a name was waiting to be sent, a change to be made or a file to
+                // be fetched.
+                self.alarm.ring();
+            }
+            self.received(event);
         }
         Ok(true)
     }
@@ -352,7 +789,7 @@ impl Shared {
 
     fn report(&self, error: Error) {
         match error {
-            Error::Closed => {}
+            Error::Closed | Error::Dns(_) | Error::InCall => {}
             Error::Core(error) => (self.on_update)(Update::NotSaved(error)),
             // The relay is there; it just has no such queue, or no room.
             Error::Relay(error) if error.is_refusal() => self.now_online(),
@@ -433,13 +870,44 @@ impl Retry {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_dns;
+
+    #[test]
+    fn proving_again_does_not_bring_a_company_back() {
+        use dnssec_prover::rr::{RR, Txt};
+        use tacita_core::domain::{Answer, record_value};
+
+        let store = tacita_core::store::Store::in_memory().unwrap();
+        let answer = |proof: &[u8], _: &str| {
+            // The text is the last record, after its length in one byte.
+            let text = proof[proof.len() - 71..].to_vec();
+            Ok(Answer {
+                texts: vec![String::from_utf8(text).unwrap()],
+                signed: 0..=u64::MAX,
+            })
+        };
+        let mut client = Client::trusting(store, answer).unwrap();
+        let text = record_value(&client.identity().unwrap());
+        assert_eq!(text.len(), 71);
+        let records = vec![RR::Txt(Txt {
+            name: "_tacita.shop.example.".try_into().unwrap(),
+            data: text.as_str().try_into().unwrap(),
+        })];
+        let dns = fake_dns::serve(records);
+        let messenger = Messenger::start_asking(client, vec![dns.address], |_| {}).unwrap();
+        let domain: Domain = "shop.example".parse().unwrap();
+        let company = || messenger.with_client(Client::company).unwrap();
+
+        messenger.become_company(&domain).unwrap();
+        messenger.0.prove_again(&domain).unwrap();
+        assert_eq!(company(), Some(domain.clone()));
+        messenger.with_client(Client::leave_company).unwrap();
+        messenger.0.prove_again(&domain).unwrap();
+        assert_eq!(company(), None);
+    }
 
     #[test]
     fn receivers_from_before_an_absence_end() {

@@ -24,3 +24,17 @@ add a new record that supersedes the old one.
 | [0017](0017-relay-limits.md) | Limits for each client of a relay | Accepted for development |
 | [0018](0018-renewing-keys.md) | Renewing keys | Accepted for development |
 | [0019](0019-linux-app.md) | The Linux app | Accepted for development |
+| [0020](0020-names.md) | Names | Accepted for development |
+| [0021](0021-inviting-contacts.md) | Inviting from the phone's contacts | Accepted for development |
+| [0022](0022-groups.md) | Groups | Accepted for development |
+| [0023](0023-badges.md) | Badges, companies and blocking | Accepted for development |
+| [0024](0024-files.md) | Photos and other files | Accepted for development |
+| [0025](0025-voices-and-videos.md) | Voices and videos | Accepted for development |
+| [0026](0026-first-messages.md) | Writing before the other person joins | Accepted for development |
+| [0027](0027-public-ids.md) | Public ids and requests | Accepted for development |
+| [0028](0028-calls.md) | Voice calls | Accepted for development |
+| [0029](0029-video-calls.md) | Video calls | Accepted for development |
+| [0030](0030-formats.md) | Formats of photos and videos | Accepted for development |
+| [0031](0031-group-calls.md) | Group calls | Accepted for development |
+| [0032](0032-problem-reports.md) | Problem reports | Accepted for development |
+| [0033](0033-browser.md) | The chats of a phone in a browser | Accepted for development |

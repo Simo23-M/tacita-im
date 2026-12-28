@@ -2,22 +2,32 @@
 //! run `flutter_rust_bridge_codegen generate` in `app` after changing it.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::SystemTime;
 
 use flutter_rust_bridge::frb;
-use tacita_core::address::RelayAddress;
+use tacita_browser as browser;
+use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::files;
+use tacita_core::client::groups::{Group, GroupChange, Person};
+use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
-use tacita_core::content::Content;
-use tacita_core::device::Identity;
-use tacita_core::invite::Invite;
+use tacita_core::content::{self, Content, Note, clean_name};
+use tacita_core::device::{ConversationId, Identity};
+use tacita_core::domain::{Domain, record_value};
+use tacita_core::invite::{Code, Invite, PublicId};
+use tacita_core::media;
 use tacita_core::store::{Secret, Store};
-use tacita_net::messenger::{self, Messenger, Update};
-use tacita_net::relay;
-use tacita_qr::Code;
+use tacita_media::Frames;
+use tacita_net::browser::{self as link, BrowserLink};
+use tacita_net::call::{Ending, Phase};
+use tacita_net::group_call::Attendee;
+use tacita_net::messenger::{self, CallStatus, Messenger, Update};
+use tacita_net::{dns, relay};
 
 use crate::frb_generated::StreamSink;
 use crate::updates::{Updates, lock};
+use crate::{picture, sound, troubles};
 
 /// What went wrong, in the terms of someone using the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,9 +41,43 @@ pub enum Problem {
     RelayBusy,
     /// Something else is answering in the relay's place.
     WrongRelay,
+    /// It must be updated before it can be used for groups or files.
+    OldRelay,
     MessageTooLong,
+    FileTooLarge,
+    /// Broken, or of a kind that is not known.
+    BadPicture,
+    /// Not on this device, or no longer.
+    NoFile,
     /// The other side has deleted the chat.
     ChatClosed,
+    /// Only an administrator can do it.
+    NotAdmin,
+    /// Already in the group, or still there as a deleted member.
+    AlreadyInGroup,
+    GroupFull,
+    /// The only administrator must first choose another.
+    LastAdmin,
+    /// The page of a relay that this device does not use, and that would see its address.
+    UnknownRelay,
+    /// Not a web domain.
+    InvalidDomain,
+    /// The domain does not name this device, or not yet.
+    NoRecord,
+    /// The domain does not sign its records with DNSSEC.
+    NotSigned,
+    /// No DNS server answers.
+    DnsUnreachable,
+    /// A company must wait for the other person to write.
+    MustWait,
+    /// There is already a chat with this person, or a request to them.
+    AlreadyTalking,
+    /// Companies cannot be in groups.
+    NoCompanies,
+    /// This chat cannot have calls.
+    NoCalls,
+    /// There is already a call.
+    InCall,
     /// The key does not open the database.
     Locked,
     /// Written by a later version of the app.
@@ -53,12 +97,41 @@ pub enum AppUpdate {
     WrongRelay,
     /// A message could not be saved. It stays on the relay and is tried again.
     NotSaved,
+    /// The call: see [`Tacita::current_call`].
+    Call,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserNews {
+    /// The page is there, also again. What it was not told is lost.
+    Linked,
+    /// With a message from it.
+    Message,
+    /// It cannot be reached, but may come back.
+    Away,
+    /// This device has closed it, as after all of the next ones.
+    Closed,
+    /// The page was not there for too long.
+    Gone,
+    /// It has lasted enough.
+    Expired,
+    /// The relay cannot be used, and the problem says why.
+    Failed,
+}
+
+/// From the browser that shows the chats of this device. See ADR 0033.
+pub struct BrowserEvent {
+    pub news: BrowserNews,
+    pub message: Vec<u8>,
+    pub problem: Option<Problem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatState {
     /// Nobody has used the invite yet.
     Invited,
+    /// They have not accepted the request yet.
+    Asked,
     /// The other side is still telling us where to write.
     Connecting,
     Ready,
@@ -69,20 +142,357 @@ pub enum ChatState {
 pub struct ChatSummary {
     /// Identifies the chat on this device.
     pub id: String,
+    /// Whether it is a group. Then `name` is the group's, the same for everyone.
+    pub group: bool,
+    /// What this device's owner calls the other person, or empty. Only they see it.
     pub name: String,
+    /// How the other person introduces themselves, or empty. Nobody has checked it.
+    pub their_name: String,
+    /// What the other person sees, or empty.
+    pub your_name: String,
+    /// Whether this device's owner has compared the codes with the other person.
+    pub verified: bool,
+    /// Set if the other side is a company.
+    pub company: Option<Company>,
     pub state: ChatState,
+    /// Closed by this device's owner, and not by the other side.
+    pub blocked: bool,
+    /// This device is a company's, and can write only after the other side does.
+    pub must_wait: bool,
     /// How many messages nobody has looked at yet.
     pub unread: u32,
     pub last: Option<ChatMessage>,
 }
 
-pub struct ChatMessage {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallPhase {
+    /// Looking for the other person's phone.
+    Reaching,
+    Ringing,
+    Talking,
+    /// The others are ways to end.
+    HungUp,
+    Unanswered,
+    Declined,
+    Busy,
+    /// The network was missing for too long.
+    Lost,
+    /// See `problem`.
+    Failed,
+}
+
+/// Runs before anything else.
+#[frb(init)]
+pub fn prepare() {
+    troubles::listen();
+}
+
+/// Where the core has stopped by mistake since the app started, if ever. Nothing about what
+/// it was doing.
+#[frb(sync)]
+pub fn core_troubles() -> Vec<String> {
+    troubles::all()
+}
+
+/// The call of this moment, or the last one if it has ended.
+pub struct CallInfo {
+    pub chat: String,
+    pub outgoing: bool,
+    pub phase: CallPhase,
+    /// The other side has not been heard for a while.
+    pub weak: bool,
+    /// How long they have been talking, in seconds.
+    pub talked: u32,
+    /// The other person's camera is on. While it rings, it will be.
+    pub films: bool,
+    /// The other app can receive pictures. Known only while talking.
+    pub sees: bool,
+    /// Who else is in the call, if it is of a group.
+    pub people: Option<Vec<CallPerson>>,
+    /// Why it could not start.
+    pub problem: Option<Problem>,
+}
+
+/// Someone who takes part in the call of a group.
+pub struct CallPerson {
+    /// As in [`Tacita::speaking`].
+    pub id: String,
+    pub name: String,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallOutcome {
+    Unanswered,
+    Declined,
+    Busy,
+    Answered,
+}
+
+/// A call of a group in the history.
+pub struct PastGroupCall {
+    /// Nobody is there any more. Until then one can still enter.
+    pub over: bool,
+    /// How long this device took part, in seconds. Zero if never.
+    pub talked: u32,
+}
+
+/// A call in the history.
+pub struct PastCall {
+    pub outcome: CallOutcome,
+    /// How long it lasted, in seconds.
+    pub talked: u32,
+}
+
+/// Someone who has written to this device's public id.
+pub struct ContactRequest {
+    /// To pass to the methods that answer.
+    pub id: i64,
+    /// How they introduce themselves, or empty. Nobody has checked it.
+    pub name: String,
     pub text: String,
+    /// Seconds since 1970, by this device's clock.
+    pub time: i64,
+    /// Whether this device's owner has already looked at it.
+    pub seen: bool,
+}
+
+/// What is known of an invite, or of a public id, before using it.
+pub struct CodeInfo {
+    /// The host that will see this device's IP address.
+    pub host: String,
+    /// Whether it is a public id: pass it to [`Tacita::request`], and not to
+    /// [`Tacita::accept`].
+    pub public: bool,
+}
+
+pub struct Company {
+    /// Checked, unlike the name.
+    pub domain: String,
+    /// Whether it was checked recently. If not, the domain may have changed hands.
+    pub proven: bool,
+}
+
+/// What the owner of a domain must publish in the DNS.
+pub struct DnsRecord {
+    pub name: String,
+    pub value: String,
+}
+
+pub struct ChatMessage {
+    /// Empty for events and invites. With a file, what the sender wrote below it.
+    pub text: String,
+    /// In a group, who wrote it. `None` for this device's owner and between two people.
+    pub author: Option<String>,
+    /// Something that happened in the group, instead of a message.
+    pub event: Option<GroupEvent>,
+    /// An invite to a group, instead of a message.
+    pub invite: Option<GroupInvite>,
+    pub file: Option<ChatFile>,
+    /// A call, instead of a message.
+    pub call: Option<PastCall>,
+    /// The same, in a group.
+    pub group_call: Option<PastGroupCall>,
     pub outgoing: bool,
     /// Not yet with the relay.
     pub waiting: bool,
     /// Seconds since 1970, by this device's clock.
     pub time: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Photo,
+    /// Moves and repeats, without sound.
+    Animation,
+    Sticker,
+    Video,
+    Voice,
+    /// A short video, shown as a circle.
+    VideoNote,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileState {
+    Sending,
+    /// It is large, so it waits for [`Tacita::fetch_file`].
+    Offered,
+    Fetching,
+    Here,
+    /// No longer on the relay. It can be asked for again.
+    Gone,
+}
+
+pub struct ChatFile {
+    /// To pass to the methods about files.
+    pub message: i64,
+    pub kind: FileKind,
+    pub format: FileFormat,
+    pub state: FileState,
+    /// How much of it has been sent or fetched, from 0 to 1.
+    pub progress: f64,
+    /// In pixels, or zero.
+    pub width: u32,
+    pub height: u32,
+    /// In milliseconds, or zero.
+    pub duration: u32,
+    /// In bytes.
+    pub size: i64,
+    /// To show until the file is here: see [`Tacita::preview`]. For a voice, how loud it is
+    /// over time, from 0 to 255.
+    pub preview: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileFormat {
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    Mp4,
+    M4a,
+    Ogg,
+}
+
+/// A file ready to be sent, without anything hidden in it.
+pub struct Draft {
+    pub kind: FileKind,
+    pub format: FileFormat,
+    pub width: u32,
+    pub height: u32,
+    pub duration: u32,
+    pub preview: Vec<u8>,
+    pub data: Vec<u8>,
+}
+
+/// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+pub struct Frame {
+    pub picture: Picture,
+    /// How long to show it, in milliseconds.
+    pub duration: u32,
+}
+
+/// A picture that moves, read one moment at a time.
+#[frb(opaque)]
+pub struct Animation {
+    data: Arc<[u8]>,
+    side: u32,
+    /// Only one thread at a time can read them.
+    frames: Mutex<Frames>,
+}
+
+impl Animation {
+    fn new(data: Vec<u8>, side: u32) -> Result<Animation, Problem> {
+        let data: Arc<[u8]> = data.into();
+        let frames = Frames::new(data.clone(), side).map_err(from_media)?;
+        Ok(Animation {
+            data,
+            side,
+            frames: Mutex::new(frames),
+        })
+    }
+
+    /// The next moment. After the last it starts again.
+    pub fn advance(&mut self) -> Result<Frame, Problem> {
+        let frames = self
+            .frames
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let next = match frames.next() {
+            Some(next) => next,
+            None => {
+                *frames = Frames::new(self.data.clone(), self.side).map_err(from_media)?;
+                frames.next().ok_or(Problem::BadPicture)?
+            }
+        };
+        let (picture, duration) = next;
+        Ok(Frame {
+            picture: from_picture(picture),
+            duration: u32::try_from(duration.as_millis()).unwrap_or(u32::MAX),
+        })
+    }
+}
+
+pub struct Sticker {
+    pub id: i64,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupEventKind {
+    Created,
+    Added,
+    Removed,
+    Left,
+    Renamed,
+    /// Made an administrator, or no longer one.
+    Appointed,
+    Dismissed,
+    /// Everyone can add people, or only administrators.
+    Opened,
+    Restricted,
+}
+
+/// Its author is that of the message.
+pub struct GroupEvent {
+    pub kind: GroupEventKind,
+    /// Who it is about, if not the author. `None` can also mean this device's owner: see
+    /// `about_you`.
+    pub person: Option<String>,
+    pub about_you: bool,
+    /// The new name, if the group was renamed.
+    pub name: String,
+}
+
+pub struct GroupInvite {
+    /// To pass to [`Tacita::join_group`].
+    pub group: String,
+    pub name: String,
+    /// Whether it can still be accepted.
+    pub open: bool,
+}
+
+pub struct GroupMember {
+    /// To pass to the methods that change the group.
+    pub id: String,
+    /// What the chat with them is called here, or how they introduce themselves.
+    pub name: String,
+    /// How they introduce themselves, if it is not `name`.
+    pub their_name: Option<String>,
+    /// Whether there is a chat with them on this device.
+    pub known: bool,
+    /// Whether this device's owner has compared the codes with them.
+    pub verified: bool,
+    pub you: bool,
+    pub admin: bool,
+}
+
+/// A chat with someone who is not in the group.
+pub struct GroupGuest {
+    pub chat: String,
+    pub name: String,
+}
+
+pub struct GroupInfo {
+    /// Empty until this device is let in.
+    pub members: Vec<GroupMember>,
+    /// Invited from this device, and still to accept.
+    pub invited: Vec<GroupGuest>,
+    /// Who could be invited.
+    pub contacts: Vec<GroupGuest>,
+    /// Whether everyone can add people, and not only administrators.
+    pub open: bool,
+    pub you_admin: bool,
+    pub you_can_add: bool,
+    /// Whether changes made here have not reached the relay yet.
+    pub changing: bool,
 }
 
 /// What two people compare to be sure that nobody is between them.
@@ -103,8 +513,10 @@ pub struct QrCode {
 /// The running messenger. The app has one, open as long as it runs.
 #[frb(opaque)]
 pub struct Tacita {
-    messenger: Messenger,
+    messenger: Arc<Messenger>,
     updates: Arc<Mutex<Updates>>,
+    call: Arc<Mutex<Option<CallStatus>>>,
+    browser: Mutex<Option<BrowserLink>>,
 }
 
 impl Tacita {
@@ -115,20 +527,37 @@ impl Tacita {
         let store = Store::open(Path::new(&path), &Secret::Key(key)).map_err(from_core)?;
         let client = Client::open(store).map_err(from_core)?;
         let updates = Arc::new(Mutex::new(Updates::default()));
-        let sender = updates.clone();
+        let call = Arc::new(Mutex::default());
+        let (sender, last_call) = (updates.clone(), call.clone());
+        // It must first exist.
+        let itself = Arc::new(OnceLock::<Weak<Messenger>>::new());
+        let known = itself.clone();
         let messenger = Messenger::start(client, move |update| {
             lock(&sender).send(match update {
                 Update::Received(Event::Refused(_)) => return,
-                Update::Received(_) | Update::Sent => AppUpdate::Chats,
+                Update::Received(_) | Update::Sent | Update::MissedCall(_) => AppUpdate::Chats,
                 Update::Online => AppUpdate::Online,
                 Update::Offline(relay::Error::WrongKey) => AppUpdate::WrongRelay,
                 Update::Offline(_) => AppUpdate::Offline,
                 Update::NotSaved(_) => AppUpdate::NotSaved,
+                Update::Voice(from, number, packet) => {
+                    return sound::arrived(from, number, packet);
+                }
+                Update::Picture(picture) => return picture::arrived(picture),
+                Update::Call(status) => {
+                    sound::follow(&status, known.get().unwrap_or(&Weak::new()));
+                    *lock(&last_call) = Some(status);
+                    AppUpdate::Call
+                }
             });
         });
+        let messenger = Arc::new(messenger.map_err(from_messenger)?);
+        let _ = itself.set(Arc::downgrade(&messenger));
         Ok(Tacita {
-            messenger: messenger.map_err(from_messenger)?,
+            messenger,
             updates,
+            call,
+            browser: Mutex::default(),
         })
     }
 
@@ -147,23 +576,301 @@ impl Tacita {
             let time = chat.last.as_ref().map(|message| message.time);
             std::cmp::Reverse(time.unwrap_or(SystemTime::now()))
         });
-        Ok(chats.into_iter().map(summary).collect())
+        chats.into_iter().map(|chat| self.summary(chat)).collect()
     }
 
     /// The last `limit` messages, the most recent first.
     pub fn messages(&self, chat: String, limit: u32) -> Result<Vec<ChatMessage>, Problem> {
-        let Some(conversation) = self.find(&chat)?.conversation else {
-            return Ok(Vec::new());
-        };
-        let history = self.with_client(|client| client.history(&conversation, limit))?;
-        Ok(history.into_iter().rev().filter_map(message).collect())
+        let chat = self.find(&chat)?;
+        let messages = self.with_client(|client| {
+            let mut messages = match &chat.conversation {
+                Some(conversation) => client.history(conversation, limit)?,
+                None => Vec::new(),
+            };
+            messages.extend(client.drafts(chat.queue)?);
+            Ok(messages)
+        })?;
+        let people = self.people(&chat)?;
+        let messages = messages.into_iter().rev();
+        messages
+            .filter_map(|message| self.message(message, &people).transpose())
+            .collect()
     }
 
+    /// If the other person has not joined yet, the text leaves as soon as they do.
     pub fn send(&self, chat: String, text: String) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.messenger.write(queue, &text).map_err(from_messenger)
+    }
+
+    /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
+    /// if it moves, an animation, or a sticker.
+    pub fn prepare(&self, data: Vec<u8>, sticker: bool) -> Result<Draft, Problem> {
+        let prepared = match sticker {
+            true => tacita_media::sticker(&data),
+            false => tacita_media::prepare(&data),
+        };
+        let prepared = prepared.map_err(from_media)?;
+        let kind = match (sticker, prepared.animated) {
+            (true, _) => FileKind::Sticker,
+            (false, true) => FileKind::Animation,
+            (false, false) => FileKind::Photo,
+        };
+        Ok(draft(kind, prepared))
+    }
+
+    /// The same for a picture that only the system can read. `pixels` has red, green, blue
+    /// and alpha for each, not multiplied.
+    pub fn prepare_pixels(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        sticker: bool,
+    ) -> Result<Draft, Problem> {
+        let (kind, prepared) = match sticker {
+            true => (
+                FileKind::Sticker,
+                tacita_media::sticker_pixels(width, height, pixels),
+            ),
+            false => (
+                FileKind::Photo,
+                tacita_media::prepare_pixels(width, height, pixels),
+            ),
+        };
+        Ok(draft(kind, prepared.map_err(from_media)?))
+    }
+
+    /// Whether a file that this device's owner has chosen is a video.
+    pub fn is_video(&self, data: Vec<u8>) -> bool {
+        tacita_media::is_video(&data)
+    }
+
+    /// Makes a video ready to be sent. The system has read `moment`, at its full size, and
+    /// how long it lasts, in milliseconds.
+    pub fn prepare_video(
+        &self,
+        data: Vec<u8>,
+        note: bool,
+        moment: Picture,
+        duration: u32,
+    ) -> Result<Draft, Problem> {
+        let kind = match note {
+            true => FileKind::VideoNote,
+            false => FileKind::Video,
+        };
+        let prepared = tacita_media::video(data, moment.width, moment.height, moment.pixels);
+        Ok(Draft {
+            duration,
+            ..draft(kind, prepared.map_err(from_media)?)
+        })
+    }
+
+    /// Makes a voice ready to be sent. `levels` say how loud it was, from 0 to 255.
+    pub fn prepare_voice(
+        &self,
+        data: Vec<u8>,
+        levels: Vec<u8>,
+        duration: u32,
+    ) -> Result<Draft, Problem> {
+        let prepared = tacita_media::voice(data, &levels).map_err(from_media)?;
+        Ok(Draft {
+            duration,
+            ..draft(FileKind::Voice, prepared)
+        })
+    }
+
+    pub fn send_file(&self, chat: String, draft: Draft, caption: String) -> Result<(), Problem> {
+        if draft.data.len() as u64 > media::MAX_FILE {
+            return Err(Problem::FileTooLarge);
+        }
+        let side = |length: u32| u16::try_from(length).map_err(|_| Problem::BadPicture);
+        let about = media::About {
+            kind: to_kind(draft.kind),
+            format: to_format(draft.format),
+            width: side(draft.width)?,
+            height: side(draft.height)?,
+            duration: draft.duration,
+            preview: draft.preview,
+            caption: caption.trim().to_owned(),
+        };
         let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
         self.messenger
-            .send(&conversation, &text)
+            .send_file(&conversation, about, &draft.data)
             .map_err(from_messenger)
+    }
+
+    /// Calls the other person, or enters the call of a group, starting it if there is none.
+    /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
+    /// camera is on: groups have no pictures.
+    pub fn start_call(&self, chat: String, video: bool) -> Result<(), Problem> {
+        let chat = self.find(&chat)?;
+        let conversation = chat.conversation.ok_or(Problem::NoCalls)?;
+        let started = match chat.group {
+            Some(_) => self.messenger.call_group(&conversation),
+            None => self.messenger.call(&conversation, video),
+        };
+        started.map_err(from_messenger)
+    }
+
+    /// Finds out whether the calls of a group that seem to be going on are over. If so,
+    /// [`AppUpdate::Chats`] follows.
+    pub fn check_group_calls(&self, chat: String) -> Result<(), Problem> {
+        if let Some(group) = self.find(&chat)?.conversation {
+            self.messenger.check_group_calls(&group);
+        }
+        Ok(())
+    }
+
+    /// Who is speaking in the call of a group. There is no update about it: ask while it is
+    /// on the screen.
+    #[frb(sync)]
+    pub fn speaking(&self) -> Vec<String> {
+        sound::speaking().into_iter().map(call_id).collect()
+    }
+
+    /// The call of this moment, or the last one if it has ended. `None` if there has been
+    /// none since the app started, or its chat has been deleted.
+    pub fn current_call(&self) -> Result<Option<CallInfo>, Problem> {
+        let chats = self.with_client(Client::chats)?;
+        let of = |status: &CallStatus| {
+            let with = Some(&status.conversation);
+            let mut chats = chats.iter();
+            chats.find(|it| it.conversation.as_ref() == with)
+        };
+        // Not while holding the call, which changes wait for.
+        let group = (lock(&self.call).as_ref().and_then(of)).filter(|it| it.group.is_some());
+        let members = match group {
+            Some(chat) => self.with_client(|client| client.group(chat.queue))?.people,
+            None => Vec::new(),
+        };
+        let person = |attendee: &Attendee| {
+            let mut members = members.iter();
+            let member = members.find(|it| it.identity == attendee.who);
+            CallPerson {
+                id: call_id(attendee.tag.to_number()),
+                name: member.map_or_else(|| short_code(&attendee.who), shown),
+                muted: attendee.muted,
+            }
+        };
+        let call = lock(&self.call);
+        Ok(call.as_ref().and_then(|status| {
+            let chat = of(status)?;
+            let people = status.people.as_ref();
+            Some(CallInfo {
+                people: people.map(|people| people.iter().map(person).collect()),
+                chat: hex(&chat.queue.to_bytes()),
+                outgoing: status.outgoing,
+                phase: call_phase(status.state.phase),
+                weak: status.state.weak,
+                talked: u32::try_from(status.state.talked.as_secs()).unwrap_or(u32::MAX),
+                films: status.state.films,
+                sees: status.state.sees,
+                problem: status.problem.as_ref().map(from_relay),
+            })
+        }))
+    }
+
+    /// Answers whoever is calling. The microphone must be allowed.
+    pub fn answer_call(&self) {
+        self.messenger.answer();
+    }
+
+    /// Ends the call, or declines it.
+    pub fn hang_up(&self) {
+        self.messenger.hang_up();
+    }
+
+    /// The others hear silence. In a group they also see why.
+    pub fn mute_call(&self, muted: bool) {
+        sound::mute(muted);
+        self.messenger.mute(muted);
+    }
+
+    /// Says whether this device's camera is on.
+    pub fn film_call(&self, filming: bool) {
+        picture::film(filming);
+    }
+
+    /// Says whether the other person's camera is on the screen. Without, nothing is sent.
+    pub fn look_at_call(&self, looking: bool) {
+        picture::look(looking);
+    }
+
+    /// Asks for a file that was not fetched alone, or tries again.
+    pub fn fetch_file(&self, message: i64) -> Result<(), Problem> {
+        self.messenger.fetch_file(message).map_err(from_messenger)
+    }
+
+    /// The whole file, to be saved elsewhere.
+    pub fn file(&self, message: i64) -> Result<Vec<u8>, Problem> {
+        self.with_client(|client| client.file(message))
+    }
+
+    /// The picture in a message, at most `side` pixels long. If it moves, its first moment.
+    pub fn picture(&self, message: i64, side: u32) -> Result<Picture, Problem> {
+        self.preview(self.file(message)?, side)
+    }
+
+    /// The same moving, or `None` if it does not.
+    pub fn animation(&self, message: i64, side: u32) -> Result<Option<Animation>, Problem> {
+        Ok(Animation::new(self.file(message)?, side).ok())
+    }
+
+    /// Reads a small picture, or one just prepared.
+    pub fn preview(&self, data: Vec<u8>, side: u32) -> Result<Picture, Problem> {
+        let picture = tacita_media::view(&data, side).map_err(from_media)?;
+        Ok(from_picture(picture))
+    }
+
+    /// The same moving, or `None` if it does not.
+    pub fn preview_animation(
+        &self,
+        data: Vec<u8>,
+        side: u32,
+    ) -> Result<Option<Animation>, Problem> {
+        Ok(Animation::new(data, side).ok())
+    }
+
+    /// The stickers kept on this device, the last used first.
+    pub fn stickers(&self) -> Result<Vec<Sticker>, Problem> {
+        let stickers = self.with_client(Client::stickers)?.into_iter();
+        Ok(stickers
+            .map(|sticker| Sticker {
+                id: sticker.id,
+                width: sticker.width.into(),
+                height: sticker.height.into(),
+            })
+            .collect())
+    }
+
+    pub fn sticker(&self, id: i64) -> Result<Vec<u8>, Problem> {
+        self.with_client(|client| client.sticker(id))
+    }
+
+    /// Adds a new sticker to those kept.
+    pub fn add_sticker(&self, draft: Draft) -> Result<(), Problem> {
+        if draft.data.len() > MAX_STICKER {
+            return Err(Problem::FileTooLarge);
+        }
+        self.keep_sticker(&draft)
+    }
+
+    /// Adds the sticker in a message to those kept.
+    pub fn add_received_sticker(&self, message: i64) -> Result<(), Problem> {
+        // Prepared again: whoever sent it may have hidden something in it.
+        self.add_sticker(self.prepare(self.file(message)?, true)?)
+    }
+
+    pub fn send_sticker(&self, chat: String, id: i64) -> Result<(), Problem> {
+        let draft = self.prepare(self.sticker(id)?, true)?;
+        // It becomes the last used.
+        self.keep_sticker(&draft)?;
+        self.send_file(chat, draft, String::new())
+    }
+
+    pub fn forget_sticker(&self, id: i64) -> Result<(), Problem> {
+        self.with_client(|client| client.forget_sticker(id))
     }
 
     /// The relay used last, to propose it again.
@@ -172,12 +879,26 @@ impl Tacita {
         Ok(last.map(|mailbox| mailbox.address().relay().to_string()))
     }
 
-    /// Creates a chat and the invite for it. Returns the chat's id.
-    pub fn invite(&self, name: String, relay: String) -> Result<String, Problem> {
+    /// The name used last to introduce oneself, to propose it again.
+    pub fn last_name(&self) -> Result<Option<String>, Problem> {
+        let chats = self.with_client(Client::chats)?.into_iter();
+        let mut names = chats.map(|chat| chat.own_name).rev();
+        Ok(names.find(|name| !name.is_empty()))
+    }
+
+    /// Creates a chat and the invite for it. The other person will see `your_name`, and
+    /// never `name`, which is for this device's owner. Returns the chat's id.
+    pub fn invite(
+        &self,
+        name: String,
+        your_name: String,
+        relay: String,
+    ) -> Result<String, Problem> {
         let relay: RelayAddress = relay.trim().parse().map_err(|_| Problem::InvalidRelay)?;
         let invite = self.messenger.invite(&relay).map_err(from_messenger)?;
         let queue = invite.destination.address().queue();
         self.with_client(|client| client.rename(queue, name.trim()))?;
+        self.introduce_on(queue, &your_name)?;
         Ok(hex(&queue.to_bytes()))
     }
 
@@ -192,12 +913,7 @@ impl Tacita {
 
     /// The same invite as [`Tacita::invite_text`], for a camera.
     pub fn invite_qr(&self, chat: String) -> Result<Option<QrCode>, Problem> {
-        let code = self.invite_text(chat)?.and_then(|text| Code::new(&text));
-        Ok(code.map(|code| QrCode {
-            size: code.size() as u32,
-            border: tacita_qr::BORDER as u32,
-            squares: code.squares().iter().copied().map(u8::from).collect(),
-        }))
+        Ok(self.invite_text(chat)?.and_then(|text| qr(&text)))
     }
 
     /// Looks for a QR code in a camera image and returns its text. `luma` holds one
@@ -206,22 +922,105 @@ impl Tacita {
         tacita_qr::read(&luma, width as usize, height as usize, stride as usize)
     }
 
-    /// The host that will see this device's IP address if the invite is accepted.
-    pub fn invite_host(&self, invite: String) -> Result<String, Problem> {
-        let invite = parse_invite(&invite)?;
-        Ok(invite.destination.address().relay().host().to_owned())
+    /// Reads an invite or a public id, also from the message that it came with.
+    pub fn read_code(&self, text: String) -> Result<CodeInfo, Problem> {
+        let code = Code::find(&text).map_err(|_| Problem::InvalidInvite)?;
+        Ok(CodeInfo {
+            host: code.destination().address().relay().host().to_owned(),
+            public: matches!(code, Code::PublicId(_)),
+        })
     }
 
-    /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
-    /// first. Returns the chat's id.
-    pub fn accept(&self, name: String, invite: String) -> Result<String, Problem> {
+    /// Writes to someone by their public id, and receives on its relay. Show
+    /// [`Tacita::read_code`] first. They will see `your_name`, and never `name`. Returns
+    /// the chat's id.
+    pub fn request(
+        &self,
+        code: String,
+        name: String,
+        your_name: String,
+        text: String,
+    ) -> Result<String, Problem> {
+        let Ok(Code::PublicId(id)) = Code::find(&code) else {
+            return Err(Problem::InvalidInvite);
+        };
+        let relay = id.destination.address().relay();
+        let queue = self
+            .messenger
+            .request(&id, relay, &your_name, &text)
+            .map_err(from_messenger)?;
+        self.with_client(|client| client.rename(queue, name.trim()))?;
+        Ok(hex(&queue.to_bytes()))
+    }
+
+    /// Those who have written to the public id and wait for an answer, the most recent
+    /// first.
+    pub fn requests(&self) -> Result<Vec<ContactRequest>, Problem> {
+        let strangers = self.with_client(Client::strangers)?.into_iter().rev();
+        Ok(strangers
+            .map(|stranger| ContactRequest {
+                id: stranger.number,
+                name: stranger.name,
+                text: stranger.text,
+                time: seconds(stranger.time),
+                seen: stranger.seen,
+            })
+            .collect())
+    }
+
+    /// Call it when the requests have been on the screen.
+    pub fn mark_requests_seen(&self) -> Result<(), Problem> {
+        self.with_client(Client::mark_strangers_seen)
+    }
+
+    /// Starts the chat. The other person will see `your_name`. Returns the chat's id.
+    pub fn accept_request(&self, id: i64, your_name: String) -> Result<String, Problem> {
+        let queue = self.messenger.accept_stranger(id).map_err(from_messenger)?;
+        self.introduce_on(queue, &your_name)?;
+        Ok(hex(&queue.to_bytes()))
+    }
+
+    /// Deletes a request without telling who sent it. If `block` is set, they cannot send
+    /// another.
+    pub fn refuse_request(&self, id: i64, block: bool) -> Result<(), Problem> {
+        self.with_client(|client| client.refuse_stranger(id, block))
+    }
+
+    /// The text that lets anyone write to this device, if there is one.
+    pub fn public_id(&self) -> Result<Option<String>, Problem> {
+        let id: Option<PublicId> = self.with_client(Client::public_id)?;
+        Ok(id.map(|id| id.to_string()))
+    }
+
+    /// The same as [`Tacita::public_id`], for a camera.
+    pub fn public_id_qr(&self) -> Result<Option<QrCode>, Problem> {
+        Ok(self.public_id()?.and_then(|text| qr(&text)))
+    }
+
+    /// Creates the public id. If there is one already, it stops working.
+    pub fn create_public_id(&self, relay: String) -> Result<(), Problem> {
+        let relay: RelayAddress = relay.trim().parse().map_err(|_| Problem::InvalidRelay)?;
+        self.messenger
+            .publish(&relay)
+            .map(drop)
+            .map_err(from_messenger)
+    }
+
+    /// Nobody can use the public id any more. The requests already here remain.
+    pub fn delete_public_id(&self) -> Result<(), Problem> {
+        self.messenger.unpublish().map_err(from_messenger)
+    }
+
+    /// Accepts an invite and receives on its relay. Show [`Tacita::read_code`]
+    /// first. The other person will see `your_name`. Returns the chat's id.
+    pub fn accept(&self, your_name: String, invite: String) -> Result<String, Problem> {
         let invite = parse_invite(&invite)?;
         let relay = invite.destination.address().relay();
         let queue = self
             .messenger
             .accept(&invite, relay)
             .map_err(from_messenger)?;
-        self.with_client(|client| client.rename(queue, name.trim()))?;
+        self.introduce_on(queue, &your_name)?;
         Ok(hex(&queue.to_bytes()))
     }
 
@@ -231,9 +1030,15 @@ impl Tacita {
         self.with_client(|client| client.mark_read(queue))
     }
 
+    /// Changes what this device's owner calls the other person.
     pub fn rename(&self, chat: String, name: String) -> Result<(), Problem> {
         let queue = self.find(&chat)?.queue;
         self.with_client(|client| client.rename(queue, name.trim()))
+    }
+
+    /// Changes what the other person sees.
+    pub fn introduce(&self, chat: String, your_name: String) -> Result<(), Problem> {
+        self.introduce_on(self.find(&chat)?.queue, &your_name)
     }
 
     /// Deletes a chat, or an invite, with its messages. The relay and the other person
@@ -256,6 +1061,243 @@ impl Tacita {
         }))
     }
 
+    /// Notes whether this device's owner has compared the codes with the other person.
+    pub fn set_verified(&self, chat: String, verified: bool) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.with_client(|client| client.set_verified(&conversation, verified))
+    }
+
+    /// What the other device must scan to compare the codes by itself.
+    pub fn comparison_qr(&self, chat: String) -> Result<Option<QrCode>, Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        let text = self.with_client(|client| client.comparison(&conversation))?;
+        Ok(qr(&text))
+    }
+
+    /// Compares the codes with what the other device shows. If they match the other
+    /// person is verified. `None` if it is not a code for this.
+    pub fn compare(&self, chat: String, scanned: String) -> Result<Option<bool>, Problem> {
+        let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.with_client(|client| match client.compare(&conversation, &scanned) {
+            Err(tacita_core::Error::Malformed) => Ok(None),
+            result => result.map(Some),
+        })
+    }
+
+    /// Closes a chat for good, keeping its messages. The other side can no longer write.
+    pub fn block(&self, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.messenger.block(queue).map_err(from_messenger)
+    }
+
+    /// The domain that this device speaks for, if it is a company's.
+    pub fn company(&self) -> Result<Option<String>, Problem> {
+        let domain = self.with_client(Client::company)?;
+        Ok(domain.map(|domain| domain.to_string()))
+    }
+
+    /// What to publish so that a domain names this device. Accepts a web address too.
+    pub fn company_record(&self, domain: String) -> Result<DnsRecord, Problem> {
+        let identity = self.with_client(Client::identity)?;
+        Ok(DnsRecord {
+            name: parse_domain(&domain)?.record_name(),
+            value: record_value(&identity),
+        })
+    }
+
+    /// Makes this the device of a company, if the domain names it. Asks the DNS.
+    pub fn become_company(&self, domain: String) -> Result<(), Problem> {
+        let domain = parse_domain(&domain)?;
+        self.messenger
+            .become_company(&domain)
+            .map_err(|error| match error {
+                messenger::Error::Core(tacita_core::Error::Rejected) => Problem::NoRecord,
+                error => from_messenger(error),
+            })
+    }
+
+    pub fn leave_company(&self) -> Result<(), Problem> {
+        self.with_client(Client::leave_company)
+    }
+
+    /// Creates a group and invites the people in `chats`, at least one. It uses the relay
+    /// of the first. Returns the group's id, to use as that of a chat.
+    pub fn create_group(
+        &self,
+        name: String,
+        your_name: String,
+        chats: Vec<String>,
+    ) -> Result<String, Problem> {
+        let mut contacts = Vec::new();
+        for chat in &chats {
+            let chat = self.find(chat)?;
+            let conversation = chat.conversation.ok_or(Problem::Storage)?;
+            contacts.push((self.relay_of(chat.queue)?, conversation));
+        }
+        let relay = contacts.first().ok_or(Problem::Storage)?.0.clone();
+        // Before creating anything.
+        if contacts.iter().any(|(other, _)| *other != relay) {
+            return Err(Problem::OtherRelay);
+        }
+        let group = self
+            .messenger
+            .create_group(&relay, &name, &your_name)
+            .map_err(from_messenger)?;
+        for (_, contact) in &contacts {
+            self.messenger
+                .invite_to_group(group, contact)
+                .map_err(from_messenger)?;
+        }
+        Ok(hex(&group.to_bytes()))
+    }
+
+    pub fn group(&self, group: String) -> Result<GroupInfo, Problem> {
+        let queue = self.find(&group)?.queue;
+        let relay = self.relay_of(queue)?;
+        let me = self.with_client(Client::identity)?;
+        let info = self.with_client(|client| client.group(queue))?;
+        let admin = |person: &Person| person.identity == me && person.admin;
+        let you_admin = info.people.iter().any(admin);
+        let mut contacts = Vec::new();
+        for chat in self.with_client(Client::chats)? {
+            let Some(conversation) = &chat.conversation else {
+                continue;
+            };
+            let person = chat.group.is_none() && chat.company.is_none();
+            let ready = person && chat.connected && !chat.closed;
+            if !ready || info.invited.contains(&chat.queue) || self.relay_of(chat.queue)? != relay {
+                continue;
+            }
+            let peer = self.with_client(|client| client.peer(conversation))?;
+            if !info.people.iter().any(|p| p.member && p.identity == peer) {
+                contacts.push(guest(&chat));
+            }
+        }
+        let chats = self.with_client(Client::chats)?;
+        let invited = chats
+            .iter()
+            .filter(|chat| info.invited.contains(&chat.queue));
+        let mut members: Vec<_> = (info.people.iter())
+            .filter(|person| person.member)
+            .map(|person| GroupMember {
+                id: hex(person.identity.as_bytes()),
+                name: shown(person),
+                their_name: Some(person.name.clone())
+                    .filter(|name| !name.is_empty() && *name != shown(person)),
+                known: person.known_as.is_some(),
+                verified: person.verified,
+                you: person.identity == me,
+                admin: person.admin,
+            })
+            .collect();
+        members.sort_by_key(|member| (!member.you, member.name.to_lowercase()));
+        Ok(GroupInfo {
+            members,
+            invited: invited.map(guest).collect(),
+            contacts,
+            open: info.open,
+            you_admin,
+            you_can_add: you_admin || info.open,
+            changing: info.changing,
+        })
+    }
+
+    pub fn invite_to_group(&self, group: String, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&group)?.queue;
+        let contact = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.messenger
+            .invite_to_group(queue, &contact)
+            .map_err(from_messenger)
+    }
+
+    pub fn cancel_group_invite(&self, group: String, chat: String) -> Result<(), Problem> {
+        let queue = self.find(&group)?.queue;
+        let contact = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
+        self.with_client(|client| client.cancel_group_invite(queue, &contact))
+    }
+
+    /// Accepts a [`GroupInvite`]. The other members will see `your_name`. Returns the id
+    /// to use as that of a chat.
+    pub fn join_group(&self, group: String, your_name: String) -> Result<String, Problem> {
+        let group = ConversationId::from_bytes(unhex(&group)?);
+        let queue = self
+            .messenger
+            .join_group(&group, &your_name)
+            .map_err(from_messenger)?;
+        Ok(hex(&queue.to_bytes()))
+    }
+
+    pub fn rename_group(&self, group: String, name: String) -> Result<(), Problem> {
+        self.change_group(&group, &GroupChange::Rename(name))
+    }
+
+    /// Chooses whether everyone can add people, or only administrators.
+    pub fn open_group(&self, group: String, open: bool) -> Result<(), Problem> {
+        self.change_group(&group, &GroupChange::Open(open))
+    }
+
+    pub fn set_group_admin(
+        &self,
+        group: String,
+        member: String,
+        admin: bool,
+    ) -> Result<(), Problem> {
+        let member = Identity::from_bytes(&unhex(&member)?);
+        self.change_group(&group, &GroupChange::Admin(member, admin))
+    }
+
+    pub fn remove_from_group(&self, group: String, member: String) -> Result<(), Problem> {
+        let member = Identity::from_bytes(&unhex(&member)?);
+        self.change_group(&group, &GroupChange::Remove(member))
+    }
+
+    /// Reads what a page shows in order to be linked. Returns the host of its relay, which
+    /// must be one that this device uses.
+    pub fn read_browser_code(&self, text: String) -> Result<String, Problem> {
+        let (_, relay) = self.browser_code(&text)?;
+        Ok(relay.host().to_owned())
+    }
+
+    /// Links the page that shows this code, in place of the last one. Whoever is in front of
+    /// it will do what the app answers to its messages.
+    pub fn link_browser(
+        &self,
+        code: String,
+        events: StreamSink<BrowserEvent>,
+    ) -> Result<(), Problem> {
+        let (code, relay) = self.browser_code(&code)?;
+        // The last one must end first, or it could take the events of this one.
+        *lock(&self.browser) = None;
+        let link = BrowserLink::start(relay, &code, move |event| {
+            // Fails only while the app is closing.
+            let _ = events.add(browser_event(event));
+        });
+        *lock(&self.browser) = Some(link.map_err(|_| Problem::Storage)?);
+        Ok(())
+    }
+
+    /// Sends a message to the page. Those sent while it is away are lost. Not in the
+    /// background, so that they leave in order.
+    #[frb(sync)]
+    pub fn tell_browser(&self, message: Vec<u8>) {
+        if let Some(link) = &*lock(&self.browser) {
+            link.send(message);
+        }
+    }
+
+    #[frb(sync)]
+    pub fn close_browser(&self) {
+        *lock(&self.browser) = None;
+    }
+
+    fn browser_code(&self, text: &str) -> Result<(browser::Code, RelayAddress), Problem> {
+        let code: browser::Code = text.parse().map_err(|_| Problem::InvalidInvite)?;
+        let mailboxes = self.with_client(Client::mailboxes)?.into_iter().rev();
+        let mut relays = mailboxes.map(|mailbox| mailbox.address().relay().clone());
+        let relay = relays.find(|relay| *relay.key() == code.relay);
+        Ok((code, relay.ok_or(Problem::UnknownRelay)?))
+    }
+
     /// Looks for messages right now. Call it when the app returns to the screen.
     pub fn refresh(&self) -> Result<(), Problem> {
         self.messenger.refresh().map_err(from_messenger)
@@ -265,6 +1307,131 @@ impl Tacita {
     /// that in the background it uses the battery sparingly.
     pub fn set_idle(&self, idle: bool) -> Result<(), Problem> {
         self.messenger.set_idle(idle).map_err(from_messenger)
+    }
+
+    fn change_group(&self, group: &str, change: &GroupChange) -> Result<(), Problem> {
+        let queue = self.find(group)?.queue;
+        self.messenger
+            .change_group(queue, change)
+            .map_err(from_messenger)
+    }
+
+    fn relay_of(&self, queue: QueueId) -> Result<RelayAddress, Problem> {
+        let mut mailboxes = self.with_client(Client::mailboxes)?.into_iter();
+        let mailbox = mailboxes.find(|mailbox| mailbox.address().queue() == queue);
+        Ok(mailbox.ok_or(Problem::Storage)?.address().relay().clone())
+    }
+
+    /// Everyone who is or was in a group. Nobody, for a chat between two people.
+    fn people(&self, chat: &client::Chat) -> Result<Vec<Person>, Problem> {
+        if chat.group.is_none() {
+            return Ok(Vec::new());
+        }
+        let group: Group = self.with_client(|client| client.group(chat.queue))?;
+        Ok(group.people)
+    }
+
+    fn summary(&self, chat: client::Chat) -> Result<ChatSummary, Problem> {
+        let last = match chat.last.clone() {
+            Some(last) => self.message(last, &self.people(&chat)?)?,
+            None => None,
+        };
+        Ok(ChatSummary {
+            id: hex(&chat.queue.to_bytes()),
+            state: match (&chat.conversation, chat.connected) {
+                _ if chat.closed => ChatState::Closed,
+                (None, _) if chat.asked => ChatState::Asked,
+                (None, _) if chat.group.is_none() => ChatState::Invited,
+                (_, false) => ChatState::Connecting,
+                (_, true) => ChatState::Ready,
+            },
+            group: chat.group.is_some(),
+            name: chat.group.unwrap_or(chat.name),
+            their_name: chat.peer_name,
+            your_name: chat.own_name,
+            verified: chat.verified,
+            company: chat.company.map(|company| Company {
+                domain: company.domain.to_string(),
+                proven: company.proven,
+            }),
+            blocked: chat.blocked,
+            must_wait: chat.left == Some(0),
+            unread: chat.unread,
+            last,
+        })
+    }
+
+    /// `None` for content that is never shown.
+    fn message(
+        &self,
+        message: client::Message,
+        people: &[Person],
+    ) -> Result<Option<ChatMessage>, Problem> {
+        let name = |identity: &Identity| {
+            let person = people.iter().find(|person| person.identity == *identity);
+            person.map_or_else(|| short_code(identity), shown)
+        };
+        let mut shown = ChatMessage {
+            text: String::new(),
+            author: message.sender.as_ref().map(&name),
+            event: None,
+            invite: None,
+            file: None,
+            call: None,
+            group_call: None,
+            outgoing: message.outgoing,
+            waiting: message.waiting,
+            time: seconds(message.time),
+        };
+        match message.content {
+            Content::Text(text) => shown.text = text,
+            Content::Media(media) => {
+                shown.text.clone_from(&media.about.caption);
+                shown.file = Some(file(message.number, media, message.file));
+            }
+            Content::GroupInvite(group, name) => {
+                shown.invite = Some(GroupInvite {
+                    open: !message.outgoing
+                        && self.with_client(|client| client.can_join(&group))?,
+                    group: hex(group.as_bytes()),
+                    name: clean_name(&name),
+                });
+            }
+            Content::CallRecord(outcome) => {
+                let (outcome, talked) = match outcome {
+                    content::CallOutcome::Unanswered => (CallOutcome::Unanswered, 0),
+                    content::CallOutcome::Declined => (CallOutcome::Declined, 0),
+                    content::CallOutcome::Busy => (CallOutcome::Busy, 0),
+                    content::CallOutcome::Answered(talked) => (CallOutcome::Answered, talked),
+                };
+                shown.call = Some(PastCall { outcome, talked });
+            }
+            Content::GroupCallRecord(call) => {
+                shown.group_call = Some(PastGroupCall {
+                    over: call.over,
+                    talked: call.talked,
+                });
+            }
+            Content::Note(note) => {
+                let me = self.with_client(Client::identity)?;
+                shown.event = Some(event(&note, &me, name));
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(shown))
+    }
+
+    fn keep_sticker(&self, draft: &Draft) -> Result<(), Problem> {
+        let side = |length: u32| u16::try_from(length).map_err(|_| Problem::BadPicture);
+        let (width, height) = (side(draft.width)?, side(draft.height)?);
+        let format = to_format(draft.format);
+        self.with_client(|client| client.keep_sticker(format, width, height, &draft.data))
+    }
+
+    fn introduce_on(&self, queue: QueueId, name: &str) -> Result<(), Problem> {
+        self.messenger
+            .introduce(queue, name)
+            .map_err(from_messenger)
     }
 
     fn with_client<T>(
@@ -282,39 +1449,199 @@ impl Tacita {
     }
 }
 
-fn summary(chat: client::Chat) -> ChatSummary {
-    ChatSummary {
-        id: hex(&chat.queue.to_bytes()),
-        name: chat.name,
-        state: match (&chat.conversation, chat.connected) {
-            _ if chat.closed => ChatState::Closed,
-            (None, _) => ChatState::Invited,
-            (Some(_), false) => ChatState::Connecting,
-            (Some(_), true) => ChatState::Ready,
+fn seconds(time: SystemTime) -> i64 {
+    let time = time.duration_since(SystemTime::UNIX_EPOCH);
+    i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX)
+}
+
+fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> ChatFile {
+    use files::FileState::*;
+    let share = |done: u32, all: u32| f64::from(done) / f64::from(all.max(1));
+    let (state, progress) = match state {
+        Some(Sending(done, all)) => (FileState::Sending, share(done, all)),
+        Some(Fetching(done, all)) => (FileState::Fetching, share(done, all)),
+        Some(Offered) => (FileState::Offered, 0.0),
+        Some(Here) => (FileState::Here, 1.0),
+        Some(Gone) | None => (FileState::Gone, 0.0),
+    };
+    ChatFile {
+        message,
+        state,
+        progress,
+        kind: match media.about.kind {
+            media::Kind::Photo => FileKind::Photo,
+            media::Kind::Animation => FileKind::Animation,
+            media::Kind::Sticker => FileKind::Sticker,
+            media::Kind::Video => FileKind::Video,
+            media::Kind::Voice => FileKind::Voice,
+            media::Kind::VideoNote => FileKind::VideoNote,
         },
-        unread: chat.unread,
-        last: chat.last.and_then(message),
+        format: match media.about.format {
+            media::Format::Jpeg => FileFormat::Jpeg,
+            media::Format::Png => FileFormat::Png,
+            media::Format::Gif => FileFormat::Gif,
+            media::Format::Webp => FileFormat::Webp,
+            media::Format::Mp4 => FileFormat::Mp4,
+            media::Format::M4a => FileFormat::M4a,
+            media::Format::Ogg => FileFormat::Ogg,
+        },
+        width: media.about.width.into(),
+        height: media.about.height.into(),
+        duration: media.about.duration,
+        size: i64::try_from(media.size()).unwrap_or(i64::MAX),
+        preview: media.about.preview,
     }
 }
 
-/// `None` for content that this version of the app cannot show.
-fn message(message: client::Message) -> Option<ChatMessage> {
-    let Content::Text(text) = message.content else {
-        return None;
+fn call_phase(phase: Phase) -> CallPhase {
+    match phase {
+        Phase::Reaching => CallPhase::Reaching,
+        Phase::Ringing => CallPhase::Ringing,
+        Phase::Talking => CallPhase::Talking,
+        Phase::Ended(ending) => match ending {
+            Ending::HungUp => CallPhase::HungUp,
+            Ending::Unanswered => CallPhase::Unanswered,
+            Ending::Declined => CallPhase::Declined,
+            Ending::Busy => CallPhase::Busy,
+            Ending::Lost => CallPhase::Lost,
+            Ending::Failed => CallPhase::Failed,
+        },
+    }
+}
+
+fn to_kind(kind: FileKind) -> media::Kind {
+    match kind {
+        FileKind::Photo => media::Kind::Photo,
+        FileKind::Animation => media::Kind::Animation,
+        FileKind::Sticker => media::Kind::Sticker,
+        FileKind::Video => media::Kind::Video,
+        FileKind::Voice => media::Kind::Voice,
+        FileKind::VideoNote => media::Kind::VideoNote,
+    }
+}
+
+fn to_format(format: FileFormat) -> media::Format {
+    match format {
+        FileFormat::Jpeg => media::Format::Jpeg,
+        FileFormat::Png => media::Format::Png,
+        FileFormat::Gif => media::Format::Gif,
+        FileFormat::Webp => media::Format::Webp,
+        FileFormat::Mp4 => media::Format::Mp4,
+        FileFormat::M4a => media::Format::M4a,
+        FileFormat::Ogg => media::Format::Ogg,
+    }
+}
+
+fn draft(kind: FileKind, prepared: tacita_media::Prepared) -> Draft {
+    Draft {
+        kind,
+        format: match prepared.format {
+            tacita_media::Format::Jpeg => FileFormat::Jpeg,
+            tacita_media::Format::Png => FileFormat::Png,
+            tacita_media::Format::Gif => FileFormat::Gif,
+            tacita_media::Format::Webp => FileFormat::Webp,
+            tacita_media::Format::Mp4 => FileFormat::Mp4,
+            tacita_media::Format::M4a => FileFormat::M4a,
+            tacita_media::Format::Ogg => FileFormat::Ogg,
+        },
+        width: prepared.width,
+        height: prepared.height,
+        duration: 0,
+        preview: prepared.preview,
+        data: prepared.data,
+    }
+}
+
+fn from_picture(picture: tacita_media::Picture) -> Picture {
+    Picture {
+        width: picture.width,
+        height: picture.height,
+        pixels: picture.pixels,
+    }
+}
+
+fn from_media(error: tacita_media::Error) -> Problem {
+    match error {
+        tacita_media::Error::Unreadable => Problem::BadPicture,
+        tacita_media::Error::TooLarge => Problem::FileTooLarge,
+    }
+}
+
+fn event(note: &Note, me: &Identity, name: impl Fn(&Identity) -> String) -> GroupEvent {
+    use GroupEventKind::*;
+    let (kind, about) = match note {
+        Note::Created => (Created, None),
+        Note::Added(who) => (Added, Some(who)),
+        Note::Removed(who) => (Removed, Some(who)),
+        Note::Left => (Left, None),
+        Note::Renamed(_) => (Renamed, None),
+        Note::Admin(who, true) => (Appointed, Some(who)),
+        Note::Admin(who, false) => (Dismissed, Some(who)),
+        Note::Open(true) => (Opened, None),
+        Note::Open(false) => (Restricted, None),
     };
-    let time = message.time.duration_since(SystemTime::UNIX_EPOCH);
-    Some(ChatMessage {
-        text,
-        outgoing: message.outgoing,
-        waiting: message.waiting,
-        time: i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX),
-    })
+    GroupEvent {
+        kind,
+        about_you: about == Some(me),
+        person: about.filter(|who| *who != me).map(name),
+        name: match note {
+            Note::Renamed(name) => name.clone(),
+            _ => String::new(),
+        },
+    }
+}
+
+/// What this device's owner knows someone as, or how they introduce themselves.
+fn shown(person: &Person) -> String {
+    let names = [person.known_as.as_ref(), Some(&person.name)];
+    let name = names.into_iter().flatten().find(|name| !name.is_empty());
+    name.cloned()
+        .unwrap_or_else(|| short_code(&person.identity))
+}
+
+/// How the app knows someone in a call. In Dart a number could lose digits.
+fn call_id(number: u64) -> String {
+    format!("{number:016x}")
+}
+
+/// To tell apart people without a name.
+fn short_code(identity: &Identity) -> String {
+    code(identity).chars().take(9).collect()
+}
+
+fn guest(chat: &client::Chat) -> GroupGuest {
+    let names = [&chat.name, &chat.peer_name];
+    let name = names.into_iter().find(|name| !name.is_empty());
+    GroupGuest {
+        chat: hex(&chat.queue.to_bytes()),
+        name: name.cloned().unwrap_or_default(),
+    }
 }
 
 /// Chat apps may break a long text into lines.
 fn parse_invite(text: &str) -> Result<Invite, Problem> {
-    let text: String = text.split_whitespace().collect();
-    text.parse().map_err(|_| Problem::InvalidInvite)
+    match Code::find(text) {
+        Ok(Code::Invite(invite)) => Ok(invite),
+        _ => Err(Problem::InvalidInvite),
+    }
+}
+
+/// People may copy it from the address bar.
+fn parse_domain(text: &str) -> Result<Domain, Problem> {
+    let text = text.trim().to_lowercase();
+    let host = text
+        .split_once("://")
+        .map_or(text.as_str(), |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or_default();
+    host.parse().map_err(|_| Problem::InvalidDomain)
+}
+
+fn qr(text: &str) -> Option<QrCode> {
+    tacita_qr::Code::new(text).map(|code| QrCode {
+        size: code.size() as u32,
+        border: tacita_qr::BORDER as u32,
+        squares: code.squares().iter().copied().map(u8::from).collect(),
+    })
 }
 
 fn code(identity: &Identity) -> String {
@@ -326,13 +1653,57 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn browser_event(event: link::Event) -> BrowserEvent {
+    let (mut message, mut problem) = (Vec::new(), None);
+    let news = match event {
+        link::Event::Linked => BrowserNews::Linked,
+        link::Event::Message(said) => {
+            message = said;
+            BrowserNews::Message
+        }
+        link::Event::Away => BrowserNews::Away,
+        link::Event::Over(link::Ending::Closed) => BrowserNews::Closed,
+        link::Event::Over(link::Ending::Gone) => BrowserNews::Gone,
+        link::Event::Over(link::Ending::TooLong) => BrowserNews::Expired,
+        link::Event::Over(link::Ending::Failed(error)) => {
+            problem = Some(from_relay(&error));
+            BrowserNews::Failed
+        }
+    };
+    BrowserEvent {
+        news,
+        message,
+        problem,
+    }
+}
+
+fn unhex(text: &str) -> Result<Vec<u8>, Problem> {
+    let byte = |pair: &[u8]| {
+        let pair = std::str::from_utf8(pair).ok()?;
+        u8::from_str_radix(pair, 16).ok()
+    };
+    let bytes: Option<Vec<u8>> = text.as_bytes().chunks(2).map(byte).collect();
+    bytes.ok_or(Problem::Storage)
+}
+
 fn from_messenger(error: messenger::Error) -> Problem {
     match error {
         messenger::Error::Core(error) => from_core(error),
-        messenger::Error::Relay(relay::Error::WrongKey) => Problem::WrongRelay,
-        messenger::Error::Relay(error) if error.is_refusal() => Problem::RelayBusy,
-        messenger::Error::Relay(_) => Problem::RelayUnreachable,
+        messenger::Error::Relay(error) => from_relay(&error),
+        messenger::Error::Dns(dns::Error::NoRecord) => Problem::NoRecord,
+        messenger::Error::Dns(dns::Error::NotSigned) => Problem::NotSigned,
+        messenger::Error::Dns(dns::Error::Unreachable) => Problem::DnsUnreachable,
+        messenger::Error::InCall => Problem::InCall,
         messenger::Error::Closed => Problem::Storage,
+    }
+}
+
+fn from_relay(error: &relay::Error) -> Problem {
+    match error {
+        relay::Error::WrongKey => Problem::WrongRelay,
+        relay::Error::TooOld => Problem::OldRelay,
+        error if error.is_refusal() => Problem::RelayBusy,
+        _ => Problem::RelayUnreachable,
     }
 }
 
@@ -344,9 +1715,38 @@ fn from_core(error: tacita_core::Error) -> Problem {
         }
         Error::OtherRelay => Problem::OtherRelay,
         Error::Closed => Problem::ChatClosed,
+        Error::NotAllowed => Problem::NotAdmin,
+        Error::AlreadyMember => Problem::AlreadyInGroup,
+        Error::GroupFull => Problem::GroupFull,
+        Error::LastAdmin => Problem::LastAdmin,
+        Error::MustWait => Problem::MustWait,
+        Error::AlreadyTalking => Problem::AlreadyTalking,
+        Error::NoCompanies => Problem::NoCompanies,
+        Error::NoCalls | Error::NotConnected => Problem::NoCalls,
         Error::TooLong => Problem::MessageTooLong,
+        Error::NoFile => Problem::NoFile,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
         _ => Problem::Storage,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_domain_can_be_copied_from_the_address_bar() {
+        for text in [
+            "shop.example",
+            " Shop.Example ",
+            "https://shop.example/",
+            "http://shop.example/a?b=https://c",
+        ] {
+            assert_eq!(parse_domain(text).unwrap().to_string(), "shop.example");
+        }
+        for text in ["", "shop", "https://", "a b.example", "192.0.2.1"] {
+            assert!(parse_domain(text) == Err(Problem::InvalidDomain), "{text}");
+        }
     }
 }

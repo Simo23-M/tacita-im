@@ -1,0 +1,130 @@
+# Everything that must work before a change is merged. The same commands as in the guides.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# A newer push makes the older one pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Only names in the traces: it saves half of the disk and of the cache.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  # Newer ones have new warnings, which would stop a change that has nothing to do with them.
+  RUST: 1.97.0
+  FLUTTER: 3.50.4
+
+jobs:
+  rust:
+    name: Core, relay and media
+    # A pull request from this repository has been tested when it was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $RUST --profile minimal --component clippy,rustfmt && rustup default $RUST
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ env.RUST }}-
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- --deny warnings
+      - run: cargo test --workspace --locked
+
+  app:
+    name: App on Linux
+    # A pull request from this repository has been tested when it was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER }}
+      - run: >
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends
+          clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev
+          libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+          gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-plugins-bad
+          gstreamer1.0-plugins-ugly dbus xvfb
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
+        working-directory: app
+      - run: flutter analyze
+        working-directory: app
+      - run: flutter test
+        working-directory: app
+      # The screens as they are in the page. That has no calls.
+      - run: flutter test --dart-define=BROWSER=true $(ls test/*_test.dart | grep -v call_test)
+        working-directory: app
+      - name: The whole app with a real relay
+        run: .github/two-people.sh
+
+  page:
+    name: Page in a browser
+    # A pull request from this repository has been tested when it was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER }}
+      - run: >
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends
+          clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev
+          libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+          gstreamer1.0-plugins-good gstreamer1.0-libav dbus xvfb
+      - run: rustup toolchain install $RUST --profile minimal --target wasm32-unknown-unknown && rustup default $RUST
+      - run: cargo install wasm-bindgen-cli --locked --version 0.2.130
+      # Chrome is already there.
+      - run: npm install --prefix "$RUNNER_TEMP/node" playwright-core@1.63.0
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: app/tool/build_page.sh
+      - name: The whole app and the page, with a real relay
+        run: NODE_PATH="$RUNNER_TEMP/node/node_modules" BROWSER_CHANNEL=chrome .github/in-browser.sh
+
+  android:
+    name: App on Android
+    # A pull request from this repository has been tested when it was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER }}
+      # A tool that looks for mistakes in the Kotlin code needs it.
+      - run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      # Only to see that it can be built. It is signed with a key made on the spot, so it is
+      # not something to install.
+      - run: flutter build apk --release --target-platform android-arm64
+        working-directory: app

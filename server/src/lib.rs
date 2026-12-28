@@ -1,9 +1,15 @@
 //! A store-and-forward relay for opaque envelopes. See ADR 0008, ADR 0012 and, for
-//! the encryption of connections, [`tls`].
+//! the encryption of connections, [`tls`]. It also keeps slots that can be written
+//! only once, which let the members of a group agree on an order (ADR 0022), and parts
+//! of files (ADR 0024), and passes on the packets of calls (ADR 0028). It can also serve
+//! the [`page`] that shows the chats of a device in a browser (ADR 0033).
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
 
+pub mod files;
 pub mod limits;
+pub mod page;
+mod rooms;
 pub mod store;
 pub mod tls;
 
@@ -19,18 +25,23 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::{HeaderMap, HeaderName, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::serve::{IncomingStream, Listener};
+use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
+use files::Files;
 use limits::Clients;
+use rooms::{Kind, Rooms, Seat};
 use store::{Error, Id, Store, today};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
+/// Half a MiB, and what encryption adds.
+pub const MAX_PART: usize = 512 * 1024 + 64;
 /// Long, so that a phone can sleep between two requests. Connections that stay silent
 /// for longer are often cut by routers and mobile networks.
 const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -38,31 +49,57 @@ const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
 #[derive(Clone)]
 struct Relay {
     store: Arc<Mutex<Store>>,
+    files: Arc<Mutex<Files>>,
     waiting: Waiting,
+    rooms: Rooms,
     clients: Clients,
 }
 
 impl Relay {
-    /// Runs `work` where waiting for the disk does not hold up other requests.
+    fn new(store: Store, files: Files, clients: Clients) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            files: Arc::new(Mutex::new(files)),
+            waiting: Waiting::default(),
+            rooms: Rooms::new(clients.limits().call_rate),
+            clients,
+        }
+    }
+
     async fn store<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, StatusCode> {
-        let store = self.store.clone();
-        let task = tokio::task::spawn_blocking(move || work(&mut lock(&store)));
-        let result = task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        result.map_err(|error| match error {
-            Error::NotFound => StatusCode::NOT_FOUND,
-            Error::Taken => StatusCode::CONFLICT,
-            Error::NotAllowed => StatusCode::TOO_MANY_REQUESTS,
-            Error::Full => StatusCode::INSUFFICIENT_STORAGE,
-            Error::Database(error) => {
-                // Only the kind of failure: no ids, keys or addresses.
-                eprintln!("database error: {:?}", error.sqlite_error());
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        })
+        run(&self.store, work).await
     }
+
+    async fn files<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Files) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, StatusCode> {
+        run(&self.files, work).await
+    }
+}
+
+/// Runs `work` where waiting for the disk does not hold up other requests.
+async fn run<D: Send + 'static, T: Send + 'static>(
+    database: &Arc<Mutex<D>>,
+    work: impl FnOnce(&mut D) -> Result<T, Error> + Send + 'static,
+) -> Result<T, StatusCode> {
+    let database = database.clone();
+    let task = tokio::task::spawn_blocking(move || work(&mut lock(&database)));
+    let result = task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    result.map_err(|error| match error {
+        Error::NotFound => StatusCode::NOT_FOUND,
+        Error::Taken => StatusCode::CONFLICT,
+        Error::NotAllowed => StatusCode::TOO_MANY_REQUESTS,
+        Error::Full => StatusCode::INSUFFICIENT_STORAGE,
+        Error::Database(error) => {
+            // Only the kind of failure: no ids, keys or addresses.
+            eprintln!("database error: {:?}", error.sqlite_error());
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })
 }
 
 /// The queues whose owners are waiting for an envelope right now.
@@ -137,18 +174,38 @@ where
 }
 
 /// The relay's behaviour. Works only through [`serve`], which tells it who is asking.
-pub fn app(store: Store, clients: Clients) -> Router {
+pub fn app(store: Store, files: Files, clients: Clients) -> Router {
+    routes(Relay::new(store, files, clients))
+}
+
+/// The same, and what [`page`] serves to browsers, on another address.
+pub fn app_with_page(
+    store: Store,
+    files: Files,
+    clients: Clients,
+    page: &page::Page,
+) -> (Router, Router) {
+    let relay = Relay::new(store, files, clients);
+    (routes(relay.clone()), page::routes(relay, page))
+}
+
+fn routes(relay: Relay) -> Router {
+    let part = get(read_part).put(add_part).delete(erase_part);
     Router::new()
         .route("/q/{queue}", get(fetch).put(create).delete(remove))
         .route("/q/{queue}/{envelope}", post(deliver))
         .route("/q/{queue}/{envelope}", delete(confirm))
+        .route("/s/{slot}", get(read_slot).put(claim))
+        .route("/c/{room}/{side}", get(join_call))
+        .route(
+            "/g/{room}/{seat}",
+            get(join_group_call).put(start_group_call),
+        )
+        .route("/b/{room}", get(show_chats))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
-        .layer(middleware::from_fn_with_state(clients.clone(), limit))
-        .with_state(Relay {
-            store: Arc::new(Mutex::new(store)),
-            waiting: Waiting::default(),
-            clients,
-        })
+        .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
+        .layer(middleware::from_fn_with_state(relay.clients.clone(), limit))
+        .with_state(relay)
 }
 
 /// Turns away clients that ask too often, before doing any work for them.
@@ -257,6 +314,162 @@ async fn remove(
     // Whoever is waiting on it looks again and finds nothing.
     relay.waiting.wake(&queue);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Writes a slot. If it was already written, answers 409 with what it holds. Repeating
+/// the call is harmless.
+async fn claim(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(slot): Path<String>,
+    payload: Bytes,
+) -> Result<Response, StatusCode> {
+    let slot = parse_id(&slot)?;
+    let (clients, size) = (relay.clients.clone(), payload.len());
+    let allowed = move || clients.may_store(client.ip(), size);
+    let mine = payload.clone();
+    let work = move |store: &mut Store| store.claim(&slot, &payload, today(), allowed);
+    Ok(match relay.store(work).await? {
+        None => StatusCode::CREATED.into_response(),
+        Some(held) if held == mine => StatusCode::OK.into_response(),
+        Some(held) => (StatusCode::CONFLICT, held).into_response(),
+    })
+}
+
+async fn read_slot(
+    State(relay): State<Relay>,
+    Path(slot): Path<String>,
+) -> Result<Vec<u8>, StatusCode> {
+    let slot = parse_id(&slot)?;
+    let held = relay.store(move |store| store.slot(&slot, today())).await?;
+    held.ok_or(StatusCode::NOT_FOUND)
+}
+
+/// Stores a part of a file. The key allows erasing it. Repeating the call is harmless.
+async fn add_part(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(part): Path<String>,
+    headers: HeaderMap,
+    payload: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    let (part, key) = (parse_id(&part)?, read_key(&headers)?);
+    let (clients, size) = (relay.clients.clone(), payload.len());
+    let allowed = move || clients.may_store_file(client.ip(), size);
+    let work = move |files: &mut Files| files.add(&part, &key, &payload, today(), allowed);
+    Ok(match relay.files(work).await? {
+        true => StatusCode::CREATED,
+        false => StatusCode::OK,
+    })
+}
+
+async fn read_part(
+    State(relay): State<Relay>,
+    Path(part): Path<String>,
+) -> Result<Vec<u8>, StatusCode> {
+    let part = parse_id(&part)?;
+    relay.files(move |files| files.read(&part, today())).await
+}
+
+async fn erase_part(
+    State(relay): State<Relay>,
+    Path(part): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    let (part, key) = (parse_id(&part)?, read_key(&headers)?);
+    relay.files(move |files| files.erase(&part, &key)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Enters a call between two. Side 0 creates the room, and side 1 enters only if someone
+/// is there.
+async fn join_call(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, side)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let side = match side.as_str() {
+        "0" => 0,
+        "1" => 1,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Pair, room, [side; 16], side == 0);
+    enter(&relay, client, &room, request, Kind::Pair, sit)
+}
+
+/// Enters a call of a group, if someone is there. Each chooses a seat at random, and keeps
+/// it if the connection is lost.
+async fn join_group_call(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, seat)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let seat = parse_id(&seat)?;
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, false);
+    enter(&relay, client, &room, request, Kind::Group, sit)
+}
+
+/// The same, and creates the room if it does not exist.
+async fn start_group_call(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, seat)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let seat = parse_id(&seat)?;
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, true);
+    enter(&relay, client, &room, request, Kind::Group, sit)
+}
+
+/// Puts the device whose chats a browser shows in their room. Either can come first.
+async fn show_chats(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(room): Path<String>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Browser, room, page::DEVICE, true);
+    enter(&relay, client, &room, request, Kind::Browser, sit)
+}
+
+/// Turns the connection into a seat of a room: see [`rooms`].
+fn enter(
+    relay: &Relay,
+    client: SocketAddr,
+    room: &str,
+    mut request: Request,
+    kind: Kind,
+    sit: impl FnOnce(&Rooms, Id) -> Result<Seat, StatusCode>,
+) -> Result<Response, StatusCode> {
+    let room = parse_id(room)?;
+    let wanted = request.headers().get(header::UPGRADE);
+    if wanted.is_none_or(|protocol| protocol != rooms::PROTOCOL) {
+        return Err(StatusCode::UPGRADE_REQUIRED);
+    }
+    let connection = request
+        .extensions_mut()
+        .remove::<hyper::upgrade::OnUpgrade>()
+        .ok_or(StatusCode::UPGRADE_REQUIRED)?;
+    let open = relay.clients.join_call(client.ip());
+    let open = open.ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+    let seat = sit(&relay.rooms, room)?;
+    tokio::spawn(async move {
+        let _open = open;
+        if let Ok(connection) = connection.await {
+            seat.pass_on(TokioIo::new(connection)).await;
+        }
+    });
+    let headers = [
+        (header::CONNECTION, HeaderValue::from_static("upgrade")),
+        (header::UPGRADE, HeaderValue::from_static(rooms::PROTOCOL)),
+        (
+            HeaderName::from_static(rooms::RATE),
+            relay.rooms.rate(kind).into(),
+        ),
+    ];
+    Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
 }
 
 fn read_key(headers: &HeaderMap) -> Result<Id, StatusCode> {

@@ -2,12 +2,20 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../badge.dart';
+import '../browser/remote.dart';
+import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import 'browser.dart';
+import 'company.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
+import 'public_id.dart';
+import 'report.dart';
+import 'requests.dart';
 
 /// The first screen. Behind the others there is the list of chats, or nothing if the
 /// list is already beside them.
@@ -42,6 +50,11 @@ class ChatList extends StatelessWidget {
     final model = ModelScope.of(context);
     final strings = Strings.of(context);
     final chats = model.chats;
+    // This is itself in a browser.
+    final page = switch (model.tacita) {
+      final RemoteTacita page => page,
+      _ => null,
+    };
     NavigatorState navigate() =>
         navigator?.currentState ?? Navigator.of(context);
     return Scaffold(
@@ -49,7 +62,16 @@ class ChatList extends StatelessWidget {
         titleSpacing: 24,
         title: Text(strings.appName),
         actions: [
-          if (model.system != null)
+          if (model.browser.active)
+            IconButton(
+              tooltip: strings.browserOn,
+              icon: Icon(
+                Icons.computer,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              onPressed: () => navigate().open(const BrowserScreen()),
+            ),
+          if (model.system?.canNotify ?? false)
             IconButton(
               tooltip: strings.notifications,
               icon: Icon(
@@ -65,6 +87,32 @@ class ChatList extends StatelessWidget {
               icon: const Icon(Icons.add),
               onPressed: () => navigate().open(const NewChatScreen()),
             ),
+          // Not a `PopupMenuButton`, which needs a navigator above it: with enough space
+          // this list is beside the navigator.
+          MenuAnchor(
+            menuChildren: [
+              for (final (label, screen) in [
+                (strings.publicId, const PublicIdScreen()),
+                (strings.companyMode, const CompanyScreen()),
+                if (page == null) (strings.browser, const BrowserScreen()),
+                (strings.report, ReportScreen(system: model.system)),
+              ])
+                MenuItemButton(
+                  onPressed: () => navigate().open(screen),
+                  child: Text(label),
+                ),
+              if (page != null)
+                MenuItemButton(
+                  onPressed: page.bye,
+                  child: Text(strings.browserStop),
+                ),
+            ],
+            builder: (_, menu, _) => IconButton(
+              tooltip: strings.menu,
+              icon: const Icon(Icons.more_vert),
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+            ),
+          ),
           const SizedBox(width: 8),
         ],
       ),
@@ -72,6 +120,11 @@ class ChatList extends StatelessWidget {
         child: Column(
           children: [
             const ConnectionBanner(),
+            if (model.requests.isNotEmpty)
+              _RequestsRow(
+                model.requests,
+                onTap: () => navigate().open(const RequestsScreen()),
+              ),
             Expanded(
               child: switch (chats) {
                 null => const SizedBox.shrink(),
@@ -153,6 +206,40 @@ class _Warning extends StatelessWidget {
   );
 }
 
+/// Above the chats while strangers wait for an answer.
+class _RequestsRow extends StatelessWidget {
+  const _RequestsRow(this.requests, {required this.onTap});
+
+  final List<ContactRequest> requests;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final unseen = requests.where((request) => !request.seen).length;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+      leading: const Icon(Icons.person_add_alt),
+      title: Text(
+        strings.requests,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      ),
+      subtitle: unseen == 0 ? null : Text(strings.newRequests(unseen)),
+      trailing: Text(
+        '${requests.length}',
+        style: TextStyle(
+          color: unseen == 0
+              ? Palette.of(context).muted
+              : Theme.of(context).colorScheme.primary,
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
 class _ChatRow extends StatelessWidget {
   const _ChatRow(this.chat, {required this.selected, required this.onTap});
 
@@ -167,23 +254,39 @@ class _ChatRow extends StatelessWidget {
     final last = chat.last;
     final unread = chat.unread > 0;
     final preview = switch (chat.state) {
+      // What waits to be sent says more than why it waits.
+      ChatState.invited ||
+      ChatState.asked when last != null => describePreview(last, strings),
       ChatState.invited => strings.stateInvited,
+      ChatState.asked => strings.stateAsked,
+      ChatState.connecting when chat.group => strings.stateWaitingGroup,
       ChatState.connecting => strings.stateConnecting,
+      ChatState.closed when chat.group => strings.stateRemoved,
+      ChatState.closed when chat.blocked => strings.stateBlocked,
       ChatState.closed => strings.stateClosed,
       ChatState.ready when last == null => strings.stateReady,
-      ChatState.ready when last!.outgoing => strings.previewYou(last.text),
-      ChatState.ready => last!.text,
+      ChatState.ready => describePreview(last!, strings),
     };
     return ListTile(
       selected: selected,
       selectedTileColor: Palette.of(context).received,
       selectedColor: Theme.of(context).colorScheme.onSurface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-      title: Text(
-        chatName(chat, strings),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      title: Row(
+        children: [
+          if (chat.group) ...[
+            Icon(Icons.group_outlined, size: 18, color: muted),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: ChatTitleText(
+              chat,
+              chatName(chat, strings),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+          ),
+          ChatBadge(chat),
+        ],
       ),
       subtitle: Text(
         preview.replaceAll('\n', ' '),
@@ -230,8 +333,9 @@ class _Unread extends StatelessWidget {
 }
 
 String chatName(ChatSummary? chat, Strings strings) {
-  final name = chat?.name ?? '';
-  return name.isEmpty ? strings.unnamed : name;
+  final title = chat?.title ?? '';
+  if (title.isNotEmpty) return title;
+  return chat?.state == ChatState.invited ? strings.invite : strings.unnamed;
 }
 
 /// The time if it was today, otherwise the date.
@@ -256,6 +360,9 @@ class ConnectionBanner extends StatelessWidget {
         strings.problemWrongRelay,
         error,
       ),
+      AppModel(:final RemoteTacita tacita, connection: ConnectionStatus.offline)
+          when !tacita.linked =>
+        (strings.pageAway, error),
       AppModel(connection: ConnectionStatus.offline) => (
         strings.bannerOffline,
         Palette.of(context).muted,

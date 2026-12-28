@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use tacita_relay::files::Files;
 use tacita_relay::limits::{Budget, Clients, Limits};
 use tacita_relay::store::Store;
 use ureq::Agent;
@@ -21,7 +22,8 @@ fn start_with(limits: Limits) -> (Agent, String) {
     std::thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            let app = tacita_relay::app(Store::in_memory(), Clients::new(limits));
+            let app =
+                tacita_relay::app(Store::in_memory(), Files::in_memory(), Clients::new(limits));
             tacita_relay::serve(listener, app).await.unwrap();
         });
     });
@@ -40,7 +42,7 @@ fn create(agent: &Agent, base: &str, key: &str) -> u16 {
     response.status().as_u16()
 }
 
-fn deliver(agent: &Agent, base: &str, envelope: u8, payload: &[u8]) -> u16 {
+fn deliver(agent: &Agent, base: &str, envelope: u32, payload: &[u8]) -> u16 {
     let url = format!("{base}/q/{QUEUE}/{envelope:032x}");
     agent.post(url).send(payload).unwrap().status().as_u16()
 }
@@ -188,14 +190,49 @@ fn enforces_limits_and_rejects_bad_requests() {
     let response = agent.post(format!("{base}/q/{QUEUE}/xyz")).send_empty();
     assert_eq!(response.unwrap().status(), 400);
 
-    for envelope in 0..=255 {
+    let generous = Limits {
+        requests: budget(10_000),
+        ..Limits::default()
+    };
+    let (agent, base) = start_with(generous);
+    create(&agent, &base, KEY);
+    let full = tacita_relay::store::MAX_QUEUE_LEN as u32;
+    for envelope in 0..full {
         assert_eq!(deliver(&agent, &base, envelope, b"x"), 202);
     }
-    let url = format!(
-        "{base}/q/{QUEUE}/{:032x}",
-        tacita_relay::store::MAX_QUEUE_LEN
-    );
-    assert_eq!(agent.post(url).send(b"x").unwrap().status(), 507);
+    assert_eq!(deliver(&agent, &base, full, b"x"), 507);
+}
+
+fn claim(agent: &Agent, base: &str, slot: &str, payload: &[u8]) -> (u16, Vec<u8>) {
+    let mut response = agent.put(format!("{base}/s/{slot}")).send(payload).unwrap();
+    let body = response.body_mut().read_to_vec().unwrap();
+    (response.status().as_u16(), body)
+}
+
+#[test]
+fn only_the_first_to_write_a_slot_succeeds() {
+    let (agent, base) = start_with(Limits {
+        // Room for one of these, not for two.
+        bytes: budget(1500),
+        ..Limits::default()
+    });
+    let read = |slot: &str| {
+        let mut response = agent.get(format!("{base}/s/{slot}")).call().unwrap();
+        let body = response.body_mut().read_to_vec().unwrap();
+        (response.status().as_u16(), body)
+    };
+    let (mine, theirs) = (vec![1; 1000], vec![2; 1000]);
+    assert_eq!(read(QUEUE).0, 404);
+    assert_eq!(claim(&agent, &base, QUEUE, &mine), (201, vec![]));
+    // The answer may have been lost.
+    assert_eq!(claim(&agent, &base, QUEUE, &mine), (200, vec![]));
+    assert_eq!(claim(&agent, &base, QUEUE, &theirs), (409, mine.clone()));
+    assert_eq!(read(QUEUE), (200, mine));
+
+    assert_eq!(claim(&agent, &base, &format!("{:032x}", 1), &theirs).0, 429);
+    assert_eq!(claim(&agent, &base, "xyz", b"").0, 400);
+    let too_big = vec![0; tacita_relay::MAX_PAYLOAD + 1];
+    assert_eq!(claim(&agent, &base, QUEUE, &too_big).0, 413);
 }
 
 fn budget(amount: u32) -> Budget {
@@ -246,4 +283,48 @@ fn only_what_is_really_stored_counts() {
     assert_eq!(confirm(&agent, &base, KEY, 1), 204);
     assert_eq!(deliver(&agent, &base, 2, &[0; 1000]), 429);
     assert_eq!(fetch(&agent, &base, KEY, 0).0, 204);
+}
+
+#[test]
+fn parts_of_files_are_kept_apart_until_erased() {
+    let (agent, base) = start_with(Limits {
+        files: Budget {
+            amount: 700_000,
+            refill: Duration::from_secs(24 * 60 * 60),
+        },
+        ..Limits::default()
+    });
+    let url = |part: &str| format!("{base}/f/{part}");
+    let add = |part, payload: &[u8]| {
+        let request = agent.put(url(part)).header("Authorization", KEY);
+        request.send(payload).unwrap().status().as_u16()
+    };
+    let read = |part| {
+        let mut response = agent.get(url(part)).call().unwrap();
+        let body = response.body_mut().read_to_vec().unwrap();
+        (response.status().as_u16(), body)
+    };
+    let erase = |key| {
+        let request = agent.delete(url(QUEUE)).header("Authorization", key);
+        request.call().unwrap().status().as_u16()
+    };
+    // Far more than an envelope can be.
+    let part = vec![7; tacita_relay::MAX_PART];
+    assert_eq!(read(QUEUE).0, 404);
+    assert_eq!(add(QUEUE, &part), 201);
+    assert_eq!(add(QUEUE, &part), 200);
+    assert_eq!(read(QUEUE), (200, part.clone()));
+    let other = "ffffffffffffffffffffffffffffffff";
+    assert_eq!(add(other, &part), 429);
+    assert_eq!(add(other, &vec![7; part.len() + 1]), 413);
+    assert_eq!(add("none", &part), 400);
+    assert_eq!(agent.put(url(other)).send(b"x").unwrap().status(), 401);
+    assert_eq!(erase(OTHER_KEY), 404);
+    assert_eq!(erase(KEY), 204);
+    assert_eq!(read(QUEUE).0, 404);
+
+    // Envelopes have the same limits as before.
+    create(&agent, &base, KEY);
+    assert_eq!(deliver(&agent, &base, 1, &part), 413);
+    assert_eq!(deliver(&agent, &base, 1, b"one"), 202);
 }

@@ -7,30 +7,121 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `code`, `find`, `from_core`, `from_messenger`, `hex`, `message`, `parse_invite`, `summary`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Where the core has stopped by mistake since the app started, if ever. Nothing about what
+/// it was doing.
+List<String> coreTroubles() => RustLib.instance.api.crateApiCoreTroubles();
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Animation>>
+abstract class Animation implements RustOpaqueInterface {
+  /// The next moment. After the last it starts again.
+  Future<Frame> advance();
+}
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>>
 abstract class Tacita implements RustOpaqueInterface {
-  /// Accepts an invite and receives on its relay. Show [`Tacita::invite_host`]
-  /// first. Returns the chat's id.
-  Future<String> accept({required String name, required String invite});
+  /// Accepts an invite and receives on its relay. Show [`Tacita::read_code`]
+  /// first. The other person will see `your_name`. Returns the chat's id.
+  Future<String> accept({required String yourName, required String invite});
+
+  /// Starts the chat. The other person will see `your_name`. Returns the chat's id.
+  Future<String> acceptRequest({required int id, required String yourName});
+
+  /// Adds the sticker in a message to those kept.
+  Future<void> addReceivedSticker({required int message});
+
+  /// Adds a new sticker to those kept.
+  Future<void> addSticker({required Draft draft});
+
+  /// The same moving, or `None` if it does not.
+  Future<Animation?> animation({required int message, required int side});
+
+  /// Answers whoever is calling. The microphone must be allowed.
+  Future<void> answerCall();
+
+  /// Makes this the device of a company, if the domain names it. Asks the DNS.
+  Future<void> becomeCompany({required String domain});
+
+  /// Closes a chat for good, keeping its messages. The other side can no longer write.
+  Future<void> block({required String chat});
+
+  Future<void> cancelGroupInvite({required String group, required String chat});
 
   /// The most recent first.
   Future<List<ChatSummary>> chats();
 
+  /// Finds out whether the calls of a group that seem to be going on are over. If so,
+  /// [`AppUpdate::Chats`] follows.
+  Future<void> checkGroupCalls({required String chat});
+
+  void closeBrowser();
+
   /// Missing until someone has joined.
   Future<SafetyCodes?> codes({required String chat});
+
+  /// The domain that this device speaks for, if it is a company's.
+  Future<String?> company();
+
+  /// What to publish so that a domain names this device. Accepts a web address too.
+  Future<DnsRecord> companyRecord({required String domain});
+
+  /// Compares the codes with what the other device shows. If they match the other
+  /// person is verified. `None` if it is not a code for this.
+  Future<bool?> compare({required String chat, required String scanned});
+
+  /// What the other device must scan to compare the codes by itself.
+  Future<QrCode?> comparisonQr({required String chat});
+
+  /// Creates a group and invites the people in `chats`, at least one. It uses the relay
+  /// of the first. Returns the group's id, to use as that of a chat.
+  Future<String> createGroup({
+    required String name,
+    required String yourName,
+    required List<String> chats,
+  });
+
+  /// Creates the public id. If there is one already, it stops working.
+  Future<void> createPublicId({required String relay});
+
+  /// The call of this moment, or the last one if it has ended. `None` if there has been
+  /// none since the app started, or its chat has been deleted.
+  Future<CallInfo?> currentCall();
 
   /// Deletes a chat, or an invite, with its messages. The relay and the other person
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
 
-  /// Creates a chat and the invite for it. Returns the chat's id.
-  Future<String> invite({required String name, required String relay});
+  /// Nobody can use the public id any more. The requests already here remain.
+  Future<void> deletePublicId();
 
-  /// The host that will see this device's IP address if the invite is accepted.
-  Future<String> inviteHost({required String invite});
+  /// Asks for a file that was not fetched alone, or tries again.
+  Future<void> fetchFile({required int message});
+
+  /// The whole file, to be saved elsewhere.
+  Future<Uint8List> file({required int message});
+
+  /// Says whether this device's camera is on.
+  Future<void> filmCall({required bool filming});
+
+  Future<void> forgetSticker({required int id});
+
+  Future<GroupInfo> group({required String group});
+
+  /// Ends the call, or declines it.
+  Future<void> hangUp();
+
+  /// Changes what the other person sees.
+  Future<void> introduce({required String chat, required String yourName});
+
+  /// Creates a chat and the invite for it. The other person will see `your_name`, and
+  /// never `name`, which is for this device's owner. Returns the chat's id.
+  Future<String> invite({
+    required String name,
+    required String yourName,
+    required String relay,
+  });
 
   /// The same invite as [`Tacita::invite_text`], for a camera.
   Future<QrCode?> inviteQr({required String chat});
@@ -38,11 +129,35 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The text to send to the person invited, until they use it.
   Future<String?> inviteText({required String chat});
 
+  Future<void> inviteToGroup({required String group, required String chat});
+
+  /// Whether a file that this device's owner has chosen is a video.
+  Future<bool> isVideo({required List<int> data});
+
+  /// Accepts a [`GroupInvite`]. The other members will see `your_name`. Returns the id
+  /// to use as that of a chat.
+  Future<String> joinGroup({required String group, required String yourName});
+
+  /// The name used last to introduce oneself, to propose it again.
+  Future<String?> lastName();
+
   /// The relay used last, to propose it again.
   Future<String?> lastRelay();
 
+  Future<void> leaveCompany();
+
+  /// Links the page that shows this code, in place of the last one. Whoever is in front of
+  /// it will do what the app answers to its messages.
+  Stream<BrowserEvent> linkBrowser({required String code});
+
+  /// Says whether the other person's camera is on the screen. Without, nothing is sent.
+  Future<void> lookAtCall({required bool looking});
+
   /// Call it when every message of a chat has been on the screen.
   Future<void> markRead({required String chat});
+
+  /// Call it when the requests have been on the screen.
+  Future<void> markRequestsSeen();
 
   /// The last `limit` messages, the most recent first.
   Future<List<ChatMessage>> messages({
@@ -50,15 +165,98 @@ abstract class Tacita implements RustOpaqueInterface {
     required int limit,
   });
 
+  /// The others hear silence. In a group they also see why.
+  Future<void> muteCall({required bool muted});
+
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
   /// bytes kept by the system.
   static Future<Tacita> open({required String path, required List<int> key}) =>
       RustLib.instance.api.crateApiTacitaOpen(path: path, key: key);
 
+  /// Chooses whether everyone can add people, or only administrators.
+  Future<void> openGroup({required String group, required bool open});
+
+  /// The picture in a message, at most `side` pixels long. If it moves, its first moment.
+  Future<Picture> picture({required int message, required int side});
+
+  /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
+  /// if it moves, an animation, or a sticker.
+  Future<Draft> prepare({required List<int> data, required bool sticker});
+
+  /// The same for a picture that only the system can read. `pixels` has red, green, blue
+  /// and alpha for each, not multiplied.
+  Future<Draft> preparePixels({
+    required int width,
+    required int height,
+    required List<int> pixels,
+    required bool sticker,
+  });
+
+  /// Makes a video ready to be sent. The system has read `moment`, at its full size, and
+  /// how long it lasts, in milliseconds.
+  Future<Draft> prepareVideo({
+    required List<int> data,
+    required bool note,
+    required Picture moment,
+    required int duration,
+  });
+
+  /// Makes a voice ready to be sent. `levels` say how loud it was, from 0 to 255.
+  Future<Draft> prepareVoice({
+    required List<int> data,
+    required List<int> levels,
+    required int duration,
+  });
+
+  /// Reads a small picture, or one just prepared.
+  Future<Picture> preview({required List<int> data, required int side});
+
+  /// The same moving, or `None` if it does not.
+  Future<Animation?> previewAnimation({
+    required List<int> data,
+    required int side,
+  });
+
+  /// The text that lets anyone write to this device, if there is one.
+  Future<String?> publicId();
+
+  /// The same as [`Tacita::public_id`], for a camera.
+  Future<QrCode?> publicIdQr();
+
+  /// Reads what a page shows in order to be linked. Returns the host of its relay, which
+  /// must be one that this device uses.
+  Future<String> readBrowserCode({required String text});
+
+  /// Reads an invite or a public id, also from the message that it came with.
+  Future<CodeInfo> readCode({required String text});
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
 
+  /// Deletes a request without telling who sent it. If `block` is set, they cannot send
+  /// another.
+  Future<void> refuseRequest({required int id, required bool block});
+
+  Future<void> removeFromGroup({required String group, required String member});
+
+  /// Changes what this device's owner calls the other person.
   Future<void> rename({required String chat, required String name});
+
+  Future<void> renameGroup({required String group, required String name});
+
+  /// Writes to someone by their public id, and receives on its relay. Show
+  /// [`Tacita::read_code`] first. They will see `your_name`, and never `name`. Returns
+  /// the chat's id.
+  Future<String> request({
+    required String code,
+    required String name,
+    required String yourName,
+    required String text,
+  });
+
+  /// Those who have written to the public id and wait for an answer, the most recent
+  /// first.
+  Future<List<ContactRequest>> requests();
 
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
   /// brightness byte per pixel, in rows that start every `stride` bytes.
@@ -69,11 +267,47 @@ abstract class Tacita implements RustOpaqueInterface {
     required int stride,
   });
 
+  /// If the other person has not joined yet, the text leaves as soon as they do.
   Future<void> send({required String chat, required String text});
+
+  Future<void> sendFile({
+    required String chat,
+    required Draft draft,
+    required String caption,
+  });
+
+  Future<void> sendSticker({required String chat, required int id});
+
+  Future<void> setGroupAdmin({
+    required String group,
+    required String member,
+    required bool admin,
+  });
 
   /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
   /// that in the background it uses the battery sparingly.
   Future<void> setIdle({required bool idle});
+
+  /// Notes whether this device's owner has compared the codes with the other person.
+  Future<void> setVerified({required String chat, required bool verified});
+
+  /// Who is speaking in the call of a group. There is no update about it: ask while it is
+  /// on the screen.
+  List<String> speaking();
+
+  /// Calls the other person, or enters the call of a group, starting it if there is none.
+  /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
+  /// camera is on: groups have no pictures.
+  Future<void> startCall({required String chat, required bool video});
+
+  Future<Uint8List> sticker({required int id});
+
+  /// The stickers kept on this device, the last used first.
+  Future<List<Sticker>> stickers();
+
+  /// Sends a message to the page. Those sent while it is away are lost. Not in the
+  /// background, so that they leave in order.
+  void tellBrowser({required List<int> message});
 
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
@@ -92,20 +326,264 @@ enum AppUpdate {
 
   /// A message could not be saved. It stays on the relay and is tried again.
   notSaved,
+
+  /// The call: see [`Tacita::current_call`].
+  call,
+}
+
+/// From the browser that shows the chats of this device. See ADR 0033.
+class BrowserEvent {
+  final BrowserNews news;
+  final Uint8List message;
+  final Problem? problem;
+
+  const BrowserEvent({required this.news, required this.message, this.problem});
+
+  @override
+  int get hashCode => news.hashCode ^ message.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BrowserEvent &&
+          runtimeType == other.runtimeType &&
+          news == other.news &&
+          message == other.message &&
+          problem == other.problem;
+}
+
+enum BrowserNews {
+  /// The page is there, also again. What it was not told is lost.
+  linked,
+
+  /// With a message from it.
+  message,
+
+  /// It cannot be reached, but may come back.
+  away,
+
+  /// This device has closed it, as after all of the next ones.
+  closed,
+
+  /// The page was not there for too long.
+  gone,
+
+  /// It has lasted enough.
+  expired,
+
+  /// The relay cannot be used, and the problem says why.
+  failed,
+}
+
+/// The call of this moment, or the last one if it has ended.
+class CallInfo {
+  final String chat;
+  final bool outgoing;
+  final CallPhase phase;
+
+  /// The other side has not been heard for a while.
+  final bool weak;
+
+  /// How long they have been talking, in seconds.
+  final int talked;
+
+  /// The other person's camera is on. While it rings, it will be.
+  final bool films;
+
+  /// The other app can receive pictures. Known only while talking.
+  final bool sees;
+
+  /// Who else is in the call, if it is of a group.
+  final List<CallPerson>? people;
+
+  /// Why it could not start.
+  final Problem? problem;
+
+  const CallInfo({
+    required this.chat,
+    required this.outgoing,
+    required this.phase,
+    required this.weak,
+    required this.talked,
+    required this.films,
+    required this.sees,
+    this.people,
+    this.problem,
+  });
+
+  @override
+  int get hashCode =>
+      chat.hashCode ^
+      outgoing.hashCode ^
+      phase.hashCode ^
+      weak.hashCode ^
+      talked.hashCode ^
+      films.hashCode ^
+      sees.hashCode ^
+      people.hashCode ^
+      problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CallInfo &&
+          runtimeType == other.runtimeType &&
+          chat == other.chat &&
+          outgoing == other.outgoing &&
+          phase == other.phase &&
+          weak == other.weak &&
+          talked == other.talked &&
+          films == other.films &&
+          sees == other.sees &&
+          people == other.people &&
+          problem == other.problem;
+}
+
+enum CallOutcome { unanswered, declined, busy, answered }
+
+/// Someone who takes part in the call of a group.
+class CallPerson {
+  /// As in [`Tacita::speaking`].
+  final String id;
+  final String name;
+  final bool muted;
+
+  const CallPerson({required this.id, required this.name, required this.muted});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ muted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CallPerson &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          muted == other.muted;
+}
+
+enum CallPhase {
+  /// Looking for the other person's phone.
+  reaching,
+  ringing,
+  talking,
+
+  /// The others are ways to end.
+  hungUp,
+  unanswered,
+  declined,
+  busy,
+
+  /// The network was missing for too long.
+  lost,
+
+  /// See `problem`.
+  failed,
+}
+
+class ChatFile {
+  /// To pass to the methods about files.
+  final int message;
+  final FileKind kind;
+  final FileFormat format;
+  final FileState state;
+
+  /// How much of it has been sent or fetched, from 0 to 1.
+  final double progress;
+
+  /// In pixels, or zero.
+  final int width;
+  final int height;
+
+  /// In milliseconds, or zero.
+  final int duration;
+
+  /// In bytes.
+  final int size;
+
+  /// To show until the file is here: see [`Tacita::preview`]. For a voice, how loud it is
+  /// over time, from 0 to 255.
+  final Uint8List preview;
+
+  const ChatFile({
+    required this.message,
+    required this.kind,
+    required this.format,
+    required this.state,
+    required this.progress,
+    required this.width,
+    required this.height,
+    required this.duration,
+    required this.size,
+    required this.preview,
+  });
+
+  @override
+  int get hashCode =>
+      message.hashCode ^
+      kind.hashCode ^
+      format.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      duration.hashCode ^
+      size.hashCode ^
+      preview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatFile &&
+          runtimeType == other.runtimeType &&
+          message == other.message &&
+          kind == other.kind &&
+          format == other.format &&
+          state == other.state &&
+          progress == other.progress &&
+          width == other.width &&
+          height == other.height &&
+          duration == other.duration &&
+          size == other.size &&
+          preview == other.preview;
 }
 
 class ChatMessage {
+  /// Empty for events and invites. With a file, what the sender wrote below it.
   final String text;
+
+  /// In a group, who wrote it. `None` for this device's owner and between two people.
+  final String? author;
+
+  /// Something that happened in the group, instead of a message.
+  final GroupEvent? event;
+
+  /// An invite to a group, instead of a message.
+  final GroupInvite? invite;
+  final ChatFile? file;
+
+  /// A call, instead of a message.
+  final PastCall? call;
+
+  /// The same, in a group.
+  final PastGroupCall? groupCall;
   final bool outgoing;
 
   /// Not yet with the relay.
   final bool waiting;
 
   /// Seconds since 1970, by this device's clock.
-  final PlatformInt64 time;
+  final int time;
 
   const ChatMessage({
     required this.text,
+    this.author,
+    this.event,
+    this.invite,
+    this.file,
+    this.call,
+    this.groupCall,
     required this.outgoing,
     required this.waiting,
     required this.time,
@@ -113,7 +591,16 @@ class ChatMessage {
 
   @override
   int get hashCode =>
-      text.hashCode ^ outgoing.hashCode ^ waiting.hashCode ^ time.hashCode;
+      text.hashCode ^
+      author.hashCode ^
+      event.hashCode ^
+      invite.hashCode ^
+      file.hashCode ^
+      call.hashCode ^
+      groupCall.hashCode ^
+      outgoing.hashCode ^
+      waiting.hashCode ^
+      time.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -121,6 +608,12 @@ class ChatMessage {
       other is ChatMessage &&
           runtimeType == other.runtimeType &&
           text == other.text &&
+          author == other.author &&
+          event == other.event &&
+          invite == other.invite &&
+          file == other.file &&
+          call == other.call &&
+          groupCall == other.groupCall &&
           outgoing == other.outgoing &&
           waiting == other.waiting &&
           time == other.time;
@@ -129,6 +622,9 @@ class ChatMessage {
 enum ChatState {
   /// Nobody has used the invite yet.
   invited,
+
+  /// They have not accepted the request yet.
+  asked,
 
   /// The other side is still telling us where to write.
   connecting,
@@ -141,8 +637,31 @@ enum ChatState {
 class ChatSummary {
   /// Identifies the chat on this device.
   final String id;
+
+  /// Whether it is a group. Then `name` is the group's, the same for everyone.
+  final bool group;
+
+  /// What this device's owner calls the other person, or empty. Only they see it.
   final String name;
+
+  /// How the other person introduces themselves, or empty. Nobody has checked it.
+  final String theirName;
+
+  /// What the other person sees, or empty.
+  final String yourName;
+
+  /// Whether this device's owner has compared the codes with the other person.
+  final bool verified;
+
+  /// Set if the other side is a company.
+  final Company? company;
   final ChatState state;
+
+  /// Closed by this device's owner, and not by the other side.
+  final bool blocked;
+
+  /// This device is a company's, and can write only after the other side does.
+  final bool mustWait;
 
   /// How many messages nobody has looked at yet.
   final int unread;
@@ -150,8 +669,15 @@ class ChatSummary {
 
   const ChatSummary({
     required this.id,
+    required this.group,
     required this.name,
+    required this.theirName,
+    required this.yourName,
+    required this.verified,
+    this.company,
     required this.state,
+    required this.blocked,
+    required this.mustWait,
     required this.unread,
     this.last,
   });
@@ -159,8 +685,15 @@ class ChatSummary {
   @override
   int get hashCode =>
       id.hashCode ^
+      group.hashCode ^
       name.hashCode ^
+      theirName.hashCode ^
+      yourName.hashCode ^
+      verified.hashCode ^
+      company.hashCode ^
       state.hashCode ^
+      blocked.hashCode ^
+      mustWait.hashCode ^
       unread.hashCode ^
       last.hashCode;
 
@@ -170,10 +703,482 @@ class ChatSummary {
       other is ChatSummary &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          group == other.group &&
           name == other.name &&
+          theirName == other.theirName &&
+          yourName == other.yourName &&
+          verified == other.verified &&
+          company == other.company &&
           state == other.state &&
+          blocked == other.blocked &&
+          mustWait == other.mustWait &&
           unread == other.unread &&
           last == other.last;
+}
+
+/// What is known of an invite, or of a public id, before using it.
+class CodeInfo {
+  /// The host that will see this device's IP address.
+  final String host;
+
+  /// Whether it is a public id: pass it to [`Tacita::request`], and not to
+  /// [`Tacita::accept`].
+  final bool public;
+
+  const CodeInfo({required this.host, required this.public});
+
+  @override
+  int get hashCode => host.hashCode ^ public.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodeInfo &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          public == other.public;
+}
+
+class Company {
+  /// Checked, unlike the name.
+  final String domain;
+
+  /// Whether it was checked recently. If not, the domain may have changed hands.
+  final bool proven;
+
+  const Company({required this.domain, required this.proven});
+
+  @override
+  int get hashCode => domain.hashCode ^ proven.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Company &&
+          runtimeType == other.runtimeType &&
+          domain == other.domain &&
+          proven == other.proven;
+}
+
+/// Someone who has written to this device's public id.
+class ContactRequest {
+  /// To pass to the methods that answer.
+  final int id;
+
+  /// How they introduce themselves, or empty. Nobody has checked it.
+  final String name;
+  final String text;
+
+  /// Seconds since 1970, by this device's clock.
+  final int time;
+
+  /// Whether this device's owner has already looked at it.
+  final bool seen;
+
+  const ContactRequest({
+    required this.id,
+    required this.name,
+    required this.text,
+    required this.time,
+    required this.seen,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      text.hashCode ^
+      time.hashCode ^
+      seen.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ContactRequest &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          text == other.text &&
+          time == other.time &&
+          seen == other.seen;
+}
+
+/// What the owner of a domain must publish in the DNS.
+class DnsRecord {
+  final String name;
+  final String value;
+
+  const DnsRecord({required this.name, required this.value});
+
+  @override
+  int get hashCode => name.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DnsRecord &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value;
+}
+
+/// A file ready to be sent, without anything hidden in it.
+class Draft {
+  final FileKind kind;
+  final FileFormat format;
+  final int width;
+  final int height;
+  final int duration;
+  final Uint8List preview;
+  final Uint8List data;
+
+  const Draft({
+    required this.kind,
+    required this.format,
+    required this.width,
+    required this.height,
+    required this.duration,
+    required this.preview,
+    required this.data,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      format.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      duration.hashCode ^
+      preview.hashCode ^
+      data.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Draft &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          format == other.format &&
+          width == other.width &&
+          height == other.height &&
+          duration == other.duration &&
+          preview == other.preview &&
+          data == other.data;
+}
+
+enum FileFormat { jpeg, png, gif, webp, mp4, m4A, ogg }
+
+enum FileKind {
+  photo,
+
+  /// Moves and repeats, without sound.
+  animation,
+  sticker,
+  video,
+  voice,
+
+  /// A short video, shown as a circle.
+  videoNote,
+}
+
+enum FileState {
+  sending,
+
+  /// It is large, so it waits for [`Tacita::fetch_file`].
+  offered,
+  fetching,
+  here,
+
+  /// No longer on the relay. It can be asked for again.
+  gone,
+}
+
+class Frame {
+  final Picture picture;
+
+  /// How long to show it, in milliseconds.
+  final int duration;
+
+  const Frame({required this.picture, required this.duration});
+
+  @override
+  int get hashCode => picture.hashCode ^ duration.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Frame &&
+          runtimeType == other.runtimeType &&
+          picture == other.picture &&
+          duration == other.duration;
+}
+
+/// Its author is that of the message.
+class GroupEvent {
+  final GroupEventKind kind;
+
+  /// Who it is about, if not the author. `None` can also mean this device's owner: see
+  /// `about_you`.
+  final String? person;
+  final bool aboutYou;
+
+  /// The new name, if the group was renamed.
+  final String name;
+
+  const GroupEvent({
+    required this.kind,
+    this.person,
+    required this.aboutYou,
+    required this.name,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^ person.hashCode ^ aboutYou.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupEvent &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          person == other.person &&
+          aboutYou == other.aboutYou &&
+          name == other.name;
+}
+
+enum GroupEventKind {
+  created,
+  added,
+  removed,
+  left,
+  renamed,
+
+  /// Made an administrator, or no longer one.
+  appointed,
+  dismissed,
+
+  /// Everyone can add people, or only administrators.
+  opened,
+  restricted,
+}
+
+/// A chat with someone who is not in the group.
+class GroupGuest {
+  final String chat;
+  final String name;
+
+  const GroupGuest({required this.chat, required this.name});
+
+  @override
+  int get hashCode => chat.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupGuest &&
+          runtimeType == other.runtimeType &&
+          chat == other.chat &&
+          name == other.name;
+}
+
+class GroupInfo {
+  /// Empty until this device is let in.
+  final List<GroupMember> members;
+
+  /// Invited from this device, and still to accept.
+  final List<GroupGuest> invited;
+
+  /// Who could be invited.
+  final List<GroupGuest> contacts;
+
+  /// Whether everyone can add people, and not only administrators.
+  final bool open;
+  final bool youAdmin;
+  final bool youCanAdd;
+
+  /// Whether changes made here have not reached the relay yet.
+  final bool changing;
+
+  const GroupInfo({
+    required this.members,
+    required this.invited,
+    required this.contacts,
+    required this.open,
+    required this.youAdmin,
+    required this.youCanAdd,
+    required this.changing,
+  });
+
+  @override
+  int get hashCode =>
+      members.hashCode ^
+      invited.hashCode ^
+      contacts.hashCode ^
+      open.hashCode ^
+      youAdmin.hashCode ^
+      youCanAdd.hashCode ^
+      changing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupInfo &&
+          runtimeType == other.runtimeType &&
+          members == other.members &&
+          invited == other.invited &&
+          contacts == other.contacts &&
+          open == other.open &&
+          youAdmin == other.youAdmin &&
+          youCanAdd == other.youCanAdd &&
+          changing == other.changing;
+}
+
+class GroupInvite {
+  /// To pass to [`Tacita::join_group`].
+  final String group;
+  final String name;
+
+  /// Whether it can still be accepted.
+  final bool open;
+
+  const GroupInvite({
+    required this.group,
+    required this.name,
+    required this.open,
+  });
+
+  @override
+  int get hashCode => group.hashCode ^ name.hashCode ^ open.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupInvite &&
+          runtimeType == other.runtimeType &&
+          group == other.group &&
+          name == other.name &&
+          open == other.open;
+}
+
+class GroupMember {
+  /// To pass to the methods that change the group.
+  final String id;
+
+  /// What the chat with them is called here, or how they introduce themselves.
+  final String name;
+
+  /// How they introduce themselves, if it is not `name`.
+  final String? theirName;
+
+  /// Whether there is a chat with them on this device.
+  final bool known;
+
+  /// Whether this device's owner has compared the codes with them.
+  final bool verified;
+  final bool you;
+  final bool admin;
+
+  const GroupMember({
+    required this.id,
+    required this.name,
+    this.theirName,
+    required this.known,
+    required this.verified,
+    required this.you,
+    required this.admin,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      theirName.hashCode ^
+      known.hashCode ^
+      verified.hashCode ^
+      you.hashCode ^
+      admin.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupMember &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          theirName == other.theirName &&
+          known == other.known &&
+          verified == other.verified &&
+          you == other.you &&
+          admin == other.admin;
+}
+
+/// A call in the history.
+class PastCall {
+  final CallOutcome outcome;
+
+  /// How long it lasted, in seconds.
+  final int talked;
+
+  const PastCall({required this.outcome, required this.talked});
+
+  @override
+  int get hashCode => outcome.hashCode ^ talked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PastCall &&
+          runtimeType == other.runtimeType &&
+          outcome == other.outcome &&
+          talked == other.talked;
+}
+
+/// A call of a group in the history.
+class PastGroupCall {
+  /// Nobody is there any more. Until then one can still enter.
+  final bool over;
+
+  /// How long this device took part, in seconds. Zero if never.
+  final int talked;
+
+  const PastGroupCall({required this.over, required this.talked});
+
+  @override
+  int get hashCode => over.hashCode ^ talked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PastGroupCall &&
+          runtimeType == other.runtimeType &&
+          over == other.over &&
+          talked == other.talked;
+}
+
+/// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
+class Picture {
+  final int width;
+  final int height;
+  final Uint8List pixels;
+
+  const Picture({
+    required this.width,
+    required this.height,
+    required this.pixels,
+  });
+
+  @override
+  int get hashCode => width.hashCode ^ height.hashCode ^ pixels.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Picture &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          pixels == other.pixels;
 }
 
 /// What went wrong, in the terms of someone using the app.
@@ -190,10 +1195,60 @@ enum Problem {
 
   /// Something else is answering in the relay's place.
   wrongRelay,
+
+  /// It must be updated before it can be used for groups or files.
+  oldRelay,
   messageTooLong,
+  fileTooLarge,
+
+  /// Broken, or of a kind that is not known.
+  badPicture,
+
+  /// Not on this device, or no longer.
+  noFile,
 
   /// The other side has deleted the chat.
   chatClosed,
+
+  /// Only an administrator can do it.
+  notAdmin,
+
+  /// Already in the group, or still there as a deleted member.
+  alreadyInGroup,
+  groupFull,
+
+  /// The only administrator must first choose another.
+  lastAdmin,
+
+  /// The page of a relay that this device does not use, and that would see its address.
+  unknownRelay,
+
+  /// Not a web domain.
+  invalidDomain,
+
+  /// The domain does not name this device, or not yet.
+  noRecord,
+
+  /// The domain does not sign its records with DNSSEC.
+  notSigned,
+
+  /// No DNS server answers.
+  dnsUnreachable,
+
+  /// A company must wait for the other person to write.
+  mustWait,
+
+  /// There is already a chat with this person, or a request to them.
+  alreadyTalking,
+
+  /// Companies cannot be in groups.
+  noCompanies,
+
+  /// This chat cannot have calls.
+  noCalls,
+
+  /// There is already a call.
+  inCall,
 
   /// The key does not open the database.
   locked,
@@ -250,4 +1305,24 @@ class SafetyCodes {
           runtimeType == other.runtimeType &&
           yours == other.yours &&
           theirs == other.theirs;
+}
+
+class Sticker {
+  final int id;
+  final int width;
+  final int height;
+
+  const Sticker({required this.id, required this.width, required this.height});
+
+  @override
+  int get hashCode => id.hashCode ^ width.hashCode ^ height.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Sticker &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          width == other.width &&
+          height == other.height;
 }

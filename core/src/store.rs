@@ -8,6 +8,7 @@
 //!   power cut could bring back old keys, and MLS would use one of them twice.
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use openmls_sqlite_storage::SqliteStorageProvider;
@@ -23,6 +24,11 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_3.sql"),
     include_str!("schema_4.sql"),
     include_str!("schema_5.sql"),
+    include_str!("schema_6.sql"),
+    include_str!("schema_7.sql"),
+    include_str!("schema_8.sql"),
+    include_str!("schema_9.sql"),
+    include_str!("schema_10.sql"),
 ];
 
 /// What unlocks the database. Deliberately without `Debug`.
@@ -48,12 +54,12 @@ impl Store {
     /// Opens the database, creating it if the file does not exist. Only one
     /// program can have it open at a time.
     pub fn open(path: &Path, secret: &Secret) -> Result<Self> {
-        Self::prepare(Connection::open(path)?, secret)
+        Self::prepare(connect(path)?, secret)
     }
 
     /// A database that disappears when dropped, for tests.
     pub fn in_memory() -> Result<Self> {
-        Self::prepare(Connection::open_in_memory()?, &Secret::Key([0; 32]))
+        Self::prepare(connect(Path::new(IN_MEMORY))?, &Secret::Key([0; 32]))
     }
 
     fn prepare(connection: Connection, secret: &Secret) -> Result<Self> {
@@ -117,6 +123,17 @@ fn migration_error(mut error: &(dyn std::error::Error + 'static)) -> Error {
     Error::Damaged
 }
 
+/// What SQLite calls a database without a file.
+const IN_MEMORY: &str = ":memory:";
+
+/// One at a time. The first opening also prepares SQLCipher, but SQLite lets others
+/// through before it has finished, and their keys would be refused.
+fn connect(path: &Path) -> Result<Connection> {
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _guard = OPENING.lock();
+    Ok(Connection::open(path)?)
+}
+
 fn unlock(connection: &Connection, secret: &Secret) -> Result<()> {
     // Ordinary SQLite would ignore the key and write everything in the clear.
     connection
@@ -145,7 +162,8 @@ mod tests {
     #[test]
     fn upgrades_once_and_refuses_a_newer_database() {
         let mut store = Store::in_memory().unwrap();
-        let add = ["", "", "", "", "", "CREATE TABLE added (x INTEGER)"];
+        let mut add = vec![""; MIGRATIONS.len()];
+        add.push("CREATE TABLE added (x INTEGER)");
         store.upgrade(&add).unwrap();
         // Would fail if it created the table again.
         store.upgrade(&add).unwrap();
@@ -155,22 +173,17 @@ mod tests {
     #[test]
     fn a_failed_upgrade_changes_nothing() {
         let mut store = Store::in_memory().unwrap();
-        let broken = [
-            "",
-            "",
-            "",
-            "",
-            "",
-            "CREATE TABLE added (x INTEGER)",
-            "nonsense",
-        ];
+        let mut upgrade = vec![""; MIGRATIONS.len()];
+        upgrade.push("CREATE TABLE added (x INTEGER)");
+        let mut broken = upgrade.clone();
+        broken.push("nonsense");
         assert!(store.upgrade(&broken).is_err());
-        store.upgrade(&broken[..6]).unwrap();
+        store.upgrade(&upgrade).unwrap();
     }
 
     #[test]
     fn a_database_from_the_first_version_keeps_its_data() {
-        let connection = Connection::open_in_memory().unwrap();
+        let connection = connect(Path::new(IN_MEMORY)).unwrap();
         unlock(&connection, &Secret::Key([0; 32])).unwrap();
         let mut store = Store { connection };
         store.upgrade(&MIGRATIONS[..1]).unwrap();
@@ -189,7 +202,7 @@ mod tests {
 
     #[test]
     fn messages_from_before_the_count_are_not_unread() {
-        let connection = Connection::open_in_memory().unwrap();
+        let connection = connect(Path::new(IN_MEMORY)).unwrap();
         unlock(&connection, &Secret::Key([0; 32])).unwrap();
         let mut store = Store { connection };
         store.upgrade(&MIGRATIONS[..2]).unwrap();

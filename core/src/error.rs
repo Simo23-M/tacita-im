@@ -40,9 +40,48 @@ pub enum Error {
     #[error("the other side has closed this chat")]
     Closed,
 
+    #[error("only an administrator of the group can do this")]
+    NotAllowed,
+
+    #[error("already in this group, or waiting to be let in")]
+    AlreadyMember,
+
+    #[error("the group is full")]
+    GroupFull,
+
+    /// Without one nobody could ever change the group.
+    #[error("choose another administrator first")]
+    LastAdmin,
+
     /// It would not fit in what a relay accepts, and would wait forever.
     #[error("the message is too long")]
     TooLong,
+
+    /// There is none, or it has not arrived.
+    #[error("the file is not on this device")]
+    NoFile,
+
+    #[error("the domain is not valid")]
+    InvalidDomain,
+
+    /// Companies write only to those who write to them (ADR 0023).
+    #[error("a company must wait for the other side to write")]
+    MustWait,
+
+    /// Writing to their public id again would only insist.
+    #[error("there is already a chat with this person, or a request to them")]
+    AlreadyTalking,
+
+    #[error("too many requests are waiting for an answer")]
+    TooMany,
+
+    /// A group would let a company reach people who never chose it.
+    #[error("companies cannot be in groups")]
+    NoCompanies,
+
+    /// Only two people can call each other, and neither can be a company (ADR 0028).
+    #[error("calls are only between two people")]
+    NoCalls,
 
     #[error("the passphrase must not be empty")]
     EmptyPassphrase,

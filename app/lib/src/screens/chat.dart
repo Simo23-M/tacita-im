@@ -6,15 +6,28 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../badge.dart';
+import '../calls.dart';
+import '../describe.dart';
+import '../file_view.dart';
 import '../layout.dart';
+import '../media_image.dart';
 import '../model.dart';
+import '../playback.dart';
+import '../player.dart';
+import '../readable_text.dart';
 import '../problem.dart';
 import '../qr_view.dart';
+import '../recorder.dart';
 import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
 import 'chats.dart';
 import 'details.dart';
+import 'group.dart';
+import 'send_file.dart';
+import 'stickers.dart';
+import 'video_note.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({required this.id, super.key});
@@ -23,7 +36,8 @@ class ChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final chat = ModelScope.of(context).chat(id);
+    final model = ModelScope.of(context);
+    final chat = model.chat(id);
     final split = SplitScope.of(context);
     final strings = Strings.of(context);
     return Scaffold(
@@ -31,14 +45,47 @@ class ChatScreen extends StatelessWidget {
         // Beside the list there is nothing to go back to.
         automaticallyImplyLeading: !split,
         titleSpacing: split ? 24 : null,
-        title: Text(chatName(chat, strings)),
+        title: _Title(chat),
         actions: [
+          if (chat case ChatSummary(company: _?, state: ChatState.ready))
+            IconButton(
+              tooltip: strings.block,
+              icon: const Icon(Icons.block),
+              onPressed: () => unawaited(blockChat(context, chat)),
+            ),
+          if (chat
+              case ChatSummary(
+                :final group,
+                company: null,
+                state: ChatState.ready,
+              )
+              when model.system?.canCall ?? false)
+            for (final (video, name, icon) in [
+              if (!group) (true, strings.callVideo, Icons.videocam_outlined),
+              (false, strings.call, Icons.call_outlined),
+            ])
+              IconButton(
+                tooltip: name,
+                icon: Icon(icon),
+                onPressed: model.calls.active
+                    ? null
+                    : () => unawaited(
+                        attempt(
+                          context,
+                          () => model.calls.start(id, video: video),
+                        ),
+                      ),
+              ),
           IconButton(
             tooltip: strings.details,
             icon: const Icon(Icons.info_outline),
             onPressed: () => unawaited(
               Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => DetailsScreen(id: id)),
+                MaterialPageRoute<void>(
+                  builder: (_) => (chat?.group ?? false)
+                      ? GroupScreen(id: id)
+                      : DetailsScreen(id: id),
+                ),
               ),
             ),
           ),
@@ -52,17 +99,74 @@ class ChatScreen extends StatelessWidget {
             Expanded(
               child: switch (chat?.state) {
                 null => const SizedBox.shrink(),
-                ChatState.invited => _InvitePanel(id: id),
-                ChatState.connecting => Center(
-                  child: Text(strings.stateConnecting),
+                ChatState.connecting when chat!.group => const _WaitingGroup(),
+                // The same screen before and after they join, so that what is being
+                // written is not lost.
+                ChatState.invited ||
+                ChatState.asked ||
+                ChatState.connecting ||
+                ChatState.ready => _Conversation(
+                  id: id,
+                  closed: chat!.mustWait ? strings.mustWait : null,
+                  company: chat.company != null,
+                  waiting: switch (chat.state) {
+                    ChatState.invited => _InvitePanel(id: id),
+                    ChatState.asked => _Notice(
+                      strings.stateAsked,
+                      strings.askedBody,
+                    ),
+                    ChatState.connecting => _Notice(strings.stateConnecting),
+                    _ => null,
+                  },
                 ),
-                ChatState.ready => _Conversation(id: id),
-                ChatState.closed => _Conversation(id: id, closed: true),
+                ChatState.closed => _Conversation(
+                  id: id,
+                  closed: chat!.group
+                      ? strings.removedNotice
+                      : chat.blocked
+                      ? strings.blockedNotice
+                      : strings.closedNotice,
+                ),
               },
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Who is on the other side, with what is known for sure.
+class _Title extends StatelessWidget {
+  const _Title(this.chat);
+
+  final ChatSummary? chat;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = chatName(chat, Strings.of(context));
+    final company = chat?.company;
+    final domain = company == null ? title : shortDomain(company.domain);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Flexible(child: ChatTitleText(chat, title)),
+            if (chat case final chat?) ChatBadge(chat),
+          ],
+        ),
+        // The name is this person's choice: say whose chat it is.
+        if (domain != title)
+          DomainText(
+            domain,
+            style: TextStyle(
+              color: Palette.of(context).muted,
+              fontSize: 13,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+      ],
     );
   }
 }
@@ -114,7 +218,8 @@ class _InvitePanelState extends State<_InvitePanel> {
         if (data == null) return const SizedBox.shrink();
         final system = ModelScope.of(context).system;
         final (invite, code) = data;
-        return PageList(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               strings.inviteTitle,
@@ -129,7 +234,7 @@ class _InvitePanelState extends State<_InvitePanel> {
             if (code != null) ...[
               Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
+                  constraints: const BoxConstraints(maxWidth: 320),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: QrView(code, label: strings.qrLabel),
@@ -140,7 +245,8 @@ class _InvitePanelState extends State<_InvitePanel> {
             ],
             if (system != null && system.canShare) ...[
               FilledButton(
-                onPressed: () => unawaited(system.share(invite)),
+                onPressed: () =>
+                    unawaited(system.share(strings.inviteMessage(invite))),
                 child: Text(strings.share),
               ),
               const SizedBox(height: 12),
@@ -157,12 +263,24 @@ class _InvitePanelState extends State<_InvitePanel> {
 }
 
 class _Conversation extends StatefulWidget {
-  const _Conversation({required this.id, this.closed = false});
+  const _Conversation({
+    required this.id,
+    this.closed,
+    this.company = false,
+    this.waiting,
+  });
 
   final String id;
 
-  /// The other person has deleted the chat, so this copy can only be read.
-  final bool closed;
+  /// Why nothing can be written now, if so.
+  final String? closed;
+
+  /// Whether the other side is a company.
+  final bool company;
+
+  /// Shown above the messages until the other person joins. Before that only text can be
+  /// written.
+  final Widget? waiting;
 
   @override
   State<_Conversation> createState() => _ConversationState();
@@ -181,6 +299,8 @@ class _ConversationState extends State<_Conversation> {
   bool _visible = false;
   Object? _problem;
 
+  System? _system;
+
   /// Only the latest reading counts, if two overlap.
   int _reading = 0;
 
@@ -195,6 +315,7 @@ class _ConversationState extends State<_Conversation> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final model = ModelScope.of(context);
+    _system = model.system;
     // Also runs when a screen above this one is closed.
     _visible = model.attended && (ModalRoute.isCurrentOf(context) ?? true);
     unawaited(_load(model));
@@ -204,6 +325,13 @@ class _ConversationState extends State<_Conversation> {
   void dispose() {
     _text.dispose();
     _scroll.dispose();
+    // Here there are no more buttons to stop them. Not now, while the screens cannot
+    // change.
+    final system = _system;
+    scheduleMicrotask(() async {
+      await system?.recorder.finish();
+      await system?.player.stop();
+    });
     super.dispose();
   }
 
@@ -266,6 +394,118 @@ class _ConversationState extends State<_Conversation> {
     }
   }
 
+  /// Makes a picture or a video ready, then shows it before sending. `choose` gives null
+  /// if there is none.
+  Future<void> _sendMedia(
+    Future<Uint8List?> Function() choose, {
+    bool note = false,
+  }) async {
+    if (_sending) return;
+    final model = ModelScope.read(context);
+    final navigator = Navigator.of(context);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    try {
+      final data = await choose();
+      if (data == null) return;
+      final draft = await _prepare(model, data, note: note);
+      if (!mounted) return;
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => SendFileScreen(chat: widget.id, draft: draft),
+          ),
+        ),
+      );
+    } catch (error) {
+      _problem = error;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<Draft> _prepare(
+    AppModel model,
+    Uint8List data, {
+    required bool note,
+  }) async {
+    final tacita = model.tacita;
+    if (!await tacita.isVideo(data: data)) return prepare(tacita, data);
+    final player = model.system?.player ?? (throw MediaProblem.badVideo);
+    final (moment, duration) = await player.probe(data);
+    try {
+      return await tacita.prepareVideo(
+        data: data,
+        note: note,
+        moment: moment,
+        duration: duration.inMilliseconds,
+      );
+    } on Problem catch (problem) {
+      throw problem == Problem.badPicture ? MediaProblem.badVideo : problem;
+    }
+  }
+
+  Future<void> _record(System system) async {
+    final calls = ModelScope.read(context).calls;
+    // The microphone is busy.
+    setState(() => _problem = calls.active ? Problem.inCall : null);
+    if (calls.active) return;
+    await system.player.stop();
+    final started = await system.recorder.start();
+    if (!mounted) return;
+    if (!started) setState(() => _problem = MediaProblem.noMicrophone);
+  }
+
+  Future<void> _sendVoice(Recorder recorder) async {
+    final model = ModelScope.read(context);
+    try {
+      final recording = await recorder.finish();
+      if (recording == null) return;
+      final draft = await model.tacita.prepareVoice(
+        data: recording.data,
+        levels: recording.levels,
+        duration: recording.duration.inMilliseconds,
+      );
+      await model.tacita.sendFile(chat: widget.id, draft: draft, caption: '');
+      await model.reload();
+    } catch (error) {
+      if (mounted) setState(() => _problem = error);
+    }
+  }
+
+  Future<void> _sendSticker() async {
+    final model = ModelScope.read(context);
+    final sticker = await chooseSticker(context);
+    if (sticker == null || !mounted) return;
+    await attempt(
+      context,
+      () => model.tacita.sendSticker(chat: widget.id, id: sticker),
+    );
+    await model.reload();
+  }
+
+  Future<void> _sendVideoNote() async {
+    if (ModelScope.read(context).calls.active) {
+      return setState(() => _problem = Problem.inCall);
+    }
+    await _system?.player.stop();
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    await _sendMedia(
+      () => navigator.push(
+        MaterialPageRoute<Uint8List>(builder: (_) => const VideoNoteScreen()),
+      ),
+      note: true,
+    );
+  }
+
+  /// What some keyboards offer beside the letters.
+  Future<void> _insert(KeyboardInsertedContent content) async {
+    if (widget.waiting == null) await _sendMedia(() async => content.data);
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
@@ -275,15 +515,29 @@ class _ConversationState extends State<_Conversation> {
         Expanded(
           child: switch (messages) {
             null => const SizedBox.shrink(),
-            [] when widget.closed => const SizedBox.shrink(),
-            [] => _Ready(id: widget.id),
+            [] when widget.waiting != null => PageList(
+              children: [widget.waiting!],
+            ),
+            [] when widget.closed != null => const SizedBox.shrink(),
+            [] => _Ready(id: widget.id, company: widget.company),
             _ => ListView.builder(
               controller: _scroll,
               // Starts from the bottom, where the latest message is.
               reverse: true,
               padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
+              itemCount: messages.length + (widget.waiting == null ? 0 : 1),
               itemBuilder: (context, index) {
+                if (index == messages.length) {
+                  return LayoutBuilder(
+                    builder: (context, constraints) => Padding(
+                      // The list has margins too.
+                      padding:
+                          pageMargins(constraints) -
+                          const EdgeInsets.symmetric(horizontal: 16),
+                      child: widget.waiting,
+                    ),
+                  );
+                }
                 final message = messages[index];
                 final older = index + 1 < messages.length
                     ? _time(messages[index + 1])
@@ -294,7 +548,22 @@ class _ConversationState extends State<_Conversation> {
                 return Column(
                   children: [
                     if (newDay) _Day(_time(message)),
-                    _Bubble(message),
+                    if (message.event case final event?)
+                      _Event(describeEvent(event, message.author, strings))
+                    else if (message.call case final call?)
+                      _PastCall(message, call)
+                    else if (message.groupCall case final call?)
+                      _GroupCall(widget.id, message, call)
+                    else if (message.invite case final invite?)
+                      _GroupInvite(message, invite)
+                    else
+                      _Bubble(
+                        message,
+                        // Not on every message in a row from the same person.
+                        author: newDay || !_sameAuthor(messages, index)
+                            ? message.author
+                            : null,
+                      ),
                   ],
                 );
               },
@@ -302,13 +571,13 @@ class _ConversationState extends State<_Conversation> {
           },
         ),
         const Divider(),
-        if (widget.closed)
+        if (widget.closed case final reason?)
           Padding(
             padding: const EdgeInsets.all(24),
             child: Semantics(
               liveRegion: true,
               child: Text(
-                strings.closedNotice,
+                reason,
                 style: TextStyle(color: Palette.of(context).muted),
               ),
             ),
@@ -324,45 +593,93 @@ class _ConversationState extends State<_Conversation> {
               ),
             ),
           ),
-        if (!widget.closed)
+        if (_sending) const LinearProgressIndicator(minHeight: 2),
+        if (widget.closed == null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Focus(
-                    canRequestFocus: false,
-                    onKeyEvent: _onKey,
-                    child: TextField(
-                      controller: _text,
-                      // On a phone this would open the keyboard over the messages.
-                      autofocus: isDesktop,
-                      // Keeps what is written here out of the keyboard's memory.
-                      enableIMEPersonalizedLearning: false,
-                      textCapitalization: TextCapitalization.sentences,
-                      keyboardType: TextInputType.multiline,
-                      minLines: 1,
-                      maxLines: 6,
-                      decoration: InputDecoration(
-                        hintText: strings.messageHint,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 12,
+            padding: const EdgeInsets.all(8),
+            child: _Composer(
+              recorder: ModelScope.of(context).system?.recorder,
+              onSend: _sendVoice,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (widget.waiting != null) const SizedBox(width: 12),
+                  if (widget.waiting == null)
+                    _Attach(
+                      onPicture: switch (ModelScope.of(context).system) {
+                        final system? when !_sending => () => unawaited(
+                          _sendMedia(() => system.pick(video: true)),
+                        ),
+                        _ => null,
+                      },
+                      onVideoNote: isDesktop || _sending
+                          ? null
+                          : () => unawaited(_sendVideoNote()),
+                      onSticker: _sending
+                          ? null
+                          : () => unawaited(_sendSticker()),
+                    ),
+                  Expanded(
+                    child: Focus(
+                      canRequestFocus: false,
+                      onKeyEvent: _onKey,
+                      child: TextField(
+                        controller: _text,
+                        // On a phone this would open the keyboard over the messages.
+                        autofocus: isDesktop,
+                        // Keeps what is written here out of the keyboard's memory.
+                        enableIMEPersonalizedLearning: false,
+                        contentInsertionConfiguration:
+                            ContentInsertionConfiguration(
+                              allowedMimeTypes: const [
+                                'image/gif',
+                                'image/webp',
+                                'image/png',
+                                'image/jpeg',
+                              ],
+                              onContentInserted: (content) =>
+                                  unawaited(_insert(content)),
+                            ),
+                        textCapitalization: TextCapitalization.sentences,
+                        keyboardType: TextInputType.multiline,
+                        minLines: 1,
+                        maxLines: 6,
+                        decoration: InputDecoration(
+                          hintText: strings.messageHint,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: strings.send,
-                  icon: const Icon(Icons.arrow_upward),
-                  color: Theme.of(context).colorScheme.primary,
-                  onPressed: _sending ? null : _send,
-                ),
-              ],
+                  ValueListenableBuilder(
+                    valueListenable: _text,
+                    builder: (context, text, _) => switch (_system) {
+                      final system?
+                          when system.canRecord &&
+                              text.text.trim().isEmpty &&
+                              widget.waiting == null =>
+                        IconButton(
+                          tooltip: strings.recordVoice,
+                          icon: const Icon(Icons.mic_none),
+                          onPressed: _sending
+                              ? null
+                              : () => unawaited(_record(system)),
+                        ),
+                      _ => IconButton(
+                        tooltip: strings.send,
+                        icon: const Icon(Icons.arrow_upward),
+                        color: Theme.of(context).colorScheme.primary,
+                        onPressed: _sending ? null : _send,
+                      ),
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
       ],
@@ -370,14 +687,153 @@ class _ConversationState extends State<_Conversation> {
   }
 }
 
+/// Where to write or, while it is being recorded, what is known of a voice.
+class _Composer extends StatelessWidget {
+  const _Composer({
+    required this.recorder,
+    required this.onSend,
+    required this.child,
+  });
+
+  final Recorder? recorder;
+  final Future<void> Function(Recorder) onSend;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final recorder = this.recorder;
+    if (recorder == null) return child;
+    return ListenableBuilder(
+      listenable: recorder,
+      builder: (context, child) => recorder.recording
+          ? _RecordingBar(recorder, onSend: () => onSend(recorder))
+          : child!,
+      child: child,
+    );
+  }
+}
+
+class _RecordingBar extends StatefulWidget {
+  const _RecordingBar(this.recorder, {required this.onSend});
+
+  final Recorder recorder;
+  final Future<void> Function() onSend;
+
+  @override
+  State<_RecordingBar> createState() => _RecordingBarState();
+}
+
+class _RecordingBarState extends State<_RecordingBar> {
+  static const _shown = 48;
+
+  @override
+  void didUpdateWidget(_RecordingBar old) {
+    super.didUpdateWidget(old);
+    if (widget.recorder.duration >= Recorder.longest) {
+      scheduleMicrotask(widget.onSend);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final levels = widget.recorder.levels;
+    final latest = levels.sublist(max(0, levels.length - _shown));
+    return Row(
+      children: [
+        IconButton(
+          tooltip: strings.discard,
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () => unawaited(widget.recorder.finish()),
+        ),
+        Icon(Icons.fiber_manual_record, size: 14, color: colors.error),
+        const SizedBox(width: 8),
+        Text(describeDuration(widget.recorder.duration)),
+        const SizedBox(width: 12),
+        Expanded(
+          // The newest is always on the right.
+          child: Bars([
+            ...List.filled(_shown - latest.length, 0),
+            ...latest,
+          ], heard: 1),
+        ),
+        IconButton(
+          tooltip: strings.send,
+          icon: const Icon(Icons.arrow_upward),
+          color: colors.primary,
+          onPressed: () => unawaited(widget.onSend()),
+        ),
+      ],
+    );
+  }
+}
+
+/// What can be sent besides text.
+class _Attach extends StatelessWidget {
+  const _Attach({
+    required this.onPicture,
+    required this.onVideoNote,
+    required this.onSticker,
+  });
+
+  final VoidCallback? onPicture;
+
+  /// Missing where there is no camera to use.
+  final VoidCallback? onVideoNote;
+  final VoidCallback? onSticker;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return MenuAnchor(
+      menuChildren: [
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.image_outlined),
+          onPressed: onPicture,
+          child: Text(strings.sendMedia),
+        ),
+        if (!isDesktop)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.videocam_outlined),
+            onPressed: onVideoNote,
+            child: Text(strings.videoNote),
+          ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.emoji_emotions_outlined),
+          onPressed: onSticker,
+          child: Text(strings.sticker),
+        ),
+      ],
+      builder: (context, menu, _) => IconButton(
+        tooltip: strings.attach,
+        icon: const Icon(Icons.add),
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      ),
+    );
+  }
+}
+
+/// Whether the message before this one is from the same person.
+bool _sameAuthor(List<ChatMessage> messages, int index) {
+  if (index + 1 >= messages.length) return false;
+  final before = messages[index + 1];
+  return before.event == null &&
+      before.call == null &&
+      before.groupCall == null &&
+      before.outgoing == messages[index].outgoing &&
+      before.author == messages[index].author;
+}
+
 DateTime _time(ChatMessage message) =>
     DateTime.fromMillisecondsSinceEpoch(message.time * 1000);
 
 /// The moment to compare codes is before writing anything.
 class _Ready extends StatelessWidget {
-  const _Ready({required this.id});
+  const _Ready({required this.id, required this.company});
 
   final String id;
+  final bool company;
 
   @override
   Widget build(BuildContext context) {
@@ -393,7 +849,7 @@ class _Ready extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              strings.readyBody,
+              company ? strings.companyReady : strings.readyBody,
               textAlign: TextAlign.center,
               style: TextStyle(color: Palette.of(context).muted),
             ),
@@ -406,7 +862,7 @@ class _Ready extends StatelessWidget {
                   ),
                 ),
               ),
-              child: Text(strings.compareCodes),
+              child: Text(company ? strings.details : strings.compareCodes),
             ),
           ],
         ),
@@ -431,10 +887,278 @@ class _Day extends StatelessWidget {
   );
 }
 
-class _Bubble extends StatelessWidget {
-  const _Bubble(this.message);
+/// Why the other person cannot be reached yet.
+class _Notice extends StatelessWidget {
+  const _Notice(this.title, [this.body]);
+
+  final String title;
+  final String? body;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      if (body case final body?) ...[
+        const SizedBox(height: 8),
+        Text(
+          body,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Palette.of(context).muted),
+        ),
+      ],
+    ],
+  );
+}
+
+/// The invite has been accepted, but only a member can open the door.
+class _WaitingGroup extends StatelessWidget {
+  const _WaitingGroup();
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Text(
+              strings.stateWaitingGroup,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              strings.waitingGroupBody,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Palette.of(context).muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Something that happened in a group.
+class _Event extends StatelessWidget {
+  const _Event(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+    ),
+  );
+}
+
+class _PastCall extends StatelessWidget {
+  const _PastCall(this.message, this.call);
 
   final ChatMessage message;
+  final PastCall call;
+
+  @override
+  Widget build(BuildContext context) {
+    return _CallLine(
+      message,
+      describeCall(call, Strings.of(context), outgoing: message.outgoing),
+    );
+  }
+}
+
+/// A call of this group. While it goes on one can enter.
+class _GroupCall extends StatefulWidget {
+  const _GroupCall(this.chat, this.message, this.call);
+
+  final String chat;
+  final ChatMessage message;
+  final PastGroupCall call;
+
+  @override
+  State<_GroupCall> createState() => _GroupCallState();
+}
+
+class _GroupCallState extends State<_GroupCall> {
+  /// Only the relay knows whether someone is still there.
+  static const _checkEvery = Duration(seconds: 20);
+
+  Timer? _checking;
+
+  @override
+  void initState() {
+    super.initState();
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(_GroupCall old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  void _follow() {
+    if (widget.call.over) {
+      _checking?.cancel();
+      _checking = null;
+    } else if (_checking == null) {
+      _check();
+      _checking = Timer.periodic(_checkEvery, (_) => _check());
+    }
+  }
+
+  void _check() => unawaited(
+    ModelScope.read(context).tacita
+        .checkGroupCalls(chat: widget.chat)
+        .catchError(
+          // Without storage the banner says so.
+          (_) {},
+          test: (error) => error is Problem,
+        ),
+  );
+
+  @override
+  void dispose() {
+    _checking?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = ModelScope.of(context);
+    final strings = Strings.of(context);
+    final message = widget.message;
+    final line = _CallLine(
+      message,
+      describeGroupCall(widget.call, strings, outgoing: message.outgoing),
+      open: !widget.call.over,
+    );
+    final canCall = model.system?.canCall ?? false;
+    if (widget.call.over || !canCall) return line;
+    final chat = model.chat(widget.chat);
+    final canEnter = chat?.state == ChatState.ready && !model.calls.active;
+    return Column(
+      children: [
+        line,
+        FilledButton.icon(
+          onPressed: canEnter
+              ? () => unawaited(
+                  attempt(context, () => model.calls.start(widget.chat)),
+                )
+              : null,
+          icon: const Icon(Icons.call_outlined),
+          label: Text(strings.callJoin),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+class _CallLine extends StatelessWidget {
+  const _CallLine(this.message, this.text, {this.open = false});
+
+  final ChatMessage message;
+  final String text;
+
+  /// It is still going on.
+  final bool open;
+
+  @override
+  Widget build(BuildContext context) {
+    final locale = Localizations.localeOf(context).toString();
+    final time = DateFormat.Hm(locale).format(_time(message));
+    final missed = message.isMissedCall && !open;
+    final color = missed
+        ? Theme.of(context).colorScheme.error
+        : Palette.of(context).muted;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            switch (message) {
+              _ when open => Icons.call,
+              _ when missed => Icons.call_missed,
+              ChatMessage(outgoing: true) => Icons.call_made,
+              _ => Icons.call_received,
+            },
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '$text · $time',
+              style: TextStyle(color: color, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupInvite extends StatelessWidget {
+  const _GroupInvite(this.message, this.invite);
+
+  final ChatMessage message;
+  final GroupInvite invite;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Align(
+      alignment: message.outgoing
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        constraints: BoxConstraints(
+          maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
+        ),
+        decoration: BoxDecoration(
+          border: Border.all(color: Theme.of(context).dividerColor),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              describeInvite(invite, strings, sent: message.outgoing),
+              style: const TextStyle(fontSize: 16, height: 1.35),
+            ),
+            if (invite.open) ...[
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => unawaited(joinGroup(context, invite)),
+                child: Text(strings.join),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble(this.message, {this.author});
+
+  final ChatMessage message;
+
+  /// Shown above the text, if any.
+  final String? author;
 
   @override
   Widget build(BuildContext context) {
@@ -442,45 +1166,98 @@ class _Bubble extends StatelessWidget {
     final strings = Strings.of(context);
     final locale = Localizations.localeOf(context).toString();
     final time = DateFormat.Hm(locale).format(_time(message));
+    final file = message.file;
+    // These have their own shape.
+    final bare =
+        file?.kind == FileKind.sticker || file?.kind == FileKind.videoNote;
     return Align(
       alignment: message.outgoing
           ? AlignmentDirectional.centerEnd
           : AlignmentDirectional.centerStart,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+        padding: file == null
+            ? const EdgeInsets.fromLTRB(14, 9, 14, 8)
+            : EdgeInsets.all(bare ? 0 : 4),
         constraints: BoxConstraints(
-          maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
+          maxWidth: file == null || bare
+              ? min(MediaQuery.sizeOf(context).width * 0.8, 560)
+              // A caption is not wider than its picture.
+              : FileView.sizeOf(
+                      file,
+                      MediaQuery.sizeOf(context).width * 0.8,
+                    ).width +
+                    8,
         ),
         decoration: BoxDecoration(
-          color: message.outgoing ? palette.sent : palette.received,
+          color: bare
+              ? null
+              : message.outgoing
+              ? palette.sent
+              : palette.received,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            SelectableText(
-              message.text,
-              style: const TextStyle(fontSize: 16, height: 1.35),
+            // As wide as what is widest, with the name on the opposite side.
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (author case final author?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                if (file != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(bare ? 0 : 12),
+                    child: FileView(file, outgoing: message.outgoing),
+                  ),
+                if (message.text.isNotEmpty)
+                  Padding(
+                    padding: file == null
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                    child: ReadableText(
+                      message.text,
+                      style: const TextStyle(fontSize: 16, height: 1.35),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  time,
-                  style: TextStyle(color: palette.muted, fontSize: 12),
-                ),
-                if (message.waiting) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.schedule,
-                    size: 13,
-                    color: palette.muted,
-                    semanticLabel: strings.waiting,
+            Padding(
+              padding: file == null
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.fromLTRB(10, 0, 10, 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    time,
+                    style: TextStyle(color: palette.muted, fontSize: 12),
                   ),
+                  if (message.waiting) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.schedule,
+                      size: 13,
+                      color: palette.muted,
+                      semanticLabel: strings.waiting,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ],
         ),

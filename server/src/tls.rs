@@ -135,6 +135,8 @@ impl Listener for TlsListener {
                     let Some(open) = self.clients.connect(client.ip()) else {
                         continue;
                     };
+                    // Calls send many small packets, and each must leave at once.
+                    let _ = stream.set_nodelay(true);
                     let handshake = self.tls.accept(stream);
                     self.handshakes.spawn(async move {
                         let result = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await;

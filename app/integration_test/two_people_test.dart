@@ -1,6 +1,7 @@
 // The whole app with the real core and a real relay. See ../README.md.
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -8,13 +9,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/file_view.dart';
+import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/rust/api.dart';
+import 'package:tacita/src/screens/group.dart';
+import 'package:tacita/src/screens/viewer.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
+import 'package:tacita/src/system.dart';
 
 const relay = String.fromEnvironment('RELAY');
 
+/// What a camera would see of a code, one byte of brightness for each pixel.
+(Uint8List, int) photograph(QrCode code) {
+  const zoom = 4;
+  final width = (code.size + 2 * code.border) * zoom;
+  final picture = Uint8List(width * width)..fillRange(0, width * width, 255);
+  for (var at = 0; at < picture.length; at++) {
+    final x = at % width ~/ zoom - code.border;
+    final y = at ~/ width ~/ zoom - code.border;
+    final inside = x >= 0 && y >= 0 && x < code.size && y < code.size;
+    if (inside && code.squares[y * code.size + x] == 1) picture[at] = 0;
+  }
+  return (picture, width);
+}
+
+/// A picture made by the engine, as large as a small photo.
+Future<Uint8List> _photo() async {
+  final recorder = ui.PictureRecorder();
+  final paint = Paint()..color = const Color(0xFF2060A0);
+  Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 300, 200), paint);
+  final image = await recorder.endRecording().toImage(300, 200);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return data!.buffer.asUint8List();
+}
+
 void main() {
+  // The list beside it has a menu too.
+  final inGroup = find.descendant(
+    of: find.byType(GroupScreen),
+    matching: find.byIcon(Icons.more_vert),
+  );
+
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('two people meet and talk', (tester) async {
@@ -35,16 +71,29 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    /// Without waiting for the end of movements: a call never stops counting.
+    Future<void> waitForIcon(IconData icon) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (find.byIcon(icon).hitTestable().evaluate().isEmpty) {
+        if (DateTime.now().isAfter(end)) fail('never appeared: $icon');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
     // Alice uses the app, Bob the same bridge without a screen.
     final bob = await open('bob');
-    await tester.pumpWidget(TacitaApp(open: () => open('alice')));
+    final system = System();
+    await tester.pumpWidget(
+      TacitaApp(open: () => open('alice'), system: system),
+    );
     await waitFor(find.byType(FilledButton));
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'Bob');
+    await tester.enterText(find.byType(TextField).at(1), 'Alice');
     await tester.enterText(find.byType(TextField).last, relay);
     await tester.tap(find.byType(FilledButton));
     await waitFor(find.byType(OutlinedButton));
+    await tester.ensureVisible(find.byType(OutlinedButton).last);
     await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     final invite = (await Clipboard.getData('text/plain'))!.text!;
@@ -67,15 +116,36 @@ void main() {
     );
     expect(scanned, invite);
 
-    // Broken into lines, as some chat apps do.
-    final broken = '${invite.substring(0, 200)}\n${invite.substring(200)}\n';
-    expect(relay, endsWith(await bob.inviteHost(invite: broken)));
-    final chat = await bob.accept(name: 'Alice', invite: broken);
+    // Alice writes before Bob has seen the invite.
+    await tester.enterText(find.byType(TextField), 'ci sei?');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await waitFor(find.text('ci sei?'));
+
+    // Inside another message and broken into lines, as some chat apps do.
+    final broken =
+        'Ciao! ${invite.substring(0, 200)}\n${invite.substring(200)}\n';
+    final info = await bob.readCode(text: broken);
+    expect(relay, endsWith(info.host));
+    expect(info.public, isFalse);
+    final chat = await bob.accept(yourName: 'Bob', invite: broken);
+    final arrival = DateTime.now().add(const Duration(seconds: 20));
+    while ((await bob.messages(chat: chat, limit: 10)).isEmpty) {
+      if (DateTime.now().isAfter(arrival)) fail('the draft never arrived');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect((await bob.messages(chat: chat, limit: 10)).single.text, 'ci sei?');
     await bob.send(chat: chat, text: 'ciao da Bob');
 
     // The invite gives way to the conversation by itself.
     await waitFor(find.text('ciao da Bob'));
+    // Each side sees the name that the other gave.
+    await waitFor(find.text('Bob'));
+    // The button took the focus away.
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'ciao da Alice');
+    await waitFor(find.byIcon(Icons.arrow_upward));
     await tester.tap(find.byIcon(Icons.arrow_upward));
     await waitFor(find.text('ciao da Alice'));
     final end = DateTime.now().add(const Duration(seconds: 20));
@@ -83,9 +153,90 @@ void main() {
     do {
       await tester.pump(const Duration(milliseconds: 50));
       messages = await bob.messages(chat: chat, limit: 10);
-    } while (messages.length < 2 && DateTime.now().isBefore(end));
+    } while (messages.length < 3 && DateTime.now().isBefore(end));
     expect(messages.first.text, 'ciao da Alice');
     expect(messages.first.outgoing, isFalse);
+    expect((await bob.chats()).single.theirName, 'Alice');
+
+    // A photo goes from one to the other, and the relay keeps nothing of it.
+    final draft = await bob.prepare(data: await _photo(), sticker: false);
+    expect((draft.kind, draft.width), (FileKind.photo, 300));
+    await bob.sendFile(chat: chat, draft: draft, caption: 'il mare');
+    await waitFor(find.text('il mare'));
+    ChatFile arrived() => tester.widget<FileView>(find.byType(FileView)).file;
+    while (arrived().state != FileState.here) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.tap(find.byType(FileView));
+    await waitFor(find.byType(ViewerScreen));
+    final shownPhoto = find.descendant(
+      of: find.byType(ViewerScreen),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RawImage && widget.image?.width == 300,
+      ),
+    );
+    await waitFor(shownPhoto);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    // A sticker that Bob has made.
+    await bob.addSticker(
+      draft: await bob.prepare(data: await _photo(), sticker: true),
+    );
+    final sticker = (await bob.stickers()).single.id;
+    await bob.sendSticker(chat: chat, id: sticker);
+    await waitFor(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is FileView &&
+            widget.file.kind == FileKind.sticker &&
+            widget.file.state == FileState.here,
+      ),
+    );
+
+    // A voice and a video, which the system plays from memory.
+    final samples = Directory('../media/tests/samples');
+    Uint8List read(String name) =>
+        File('${samples.path}/$name').readAsBytesSync();
+    final voice = await bob.prepareVoice(
+      data: read('voice.ogg'),
+      levels: [10, 200],
+      duration: 1000,
+    );
+    await bob.sendFile(chat: chat, draft: voice, caption: '');
+    final player = system.player;
+    await waitFor(find.byTooltip('Play'));
+    await tester.tap(find.byTooltip('Play'));
+    await waitFor(find.byTooltip('Pause'));
+    while (player.duration == Duration.zero) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(player.duration.inMilliseconds, closeTo(1000, 50));
+    await player.stop();
+
+    final data = read('video.mp4');
+    expect(await bob.isVideo(data: data), isTrue);
+    final (moment, duration) = await player.probe(data);
+    expect((moment.width, moment.height), (64, 48));
+    final video = await bob.prepareVideo(
+      data: data,
+      note: false,
+      moment: moment,
+      duration: duration.inMilliseconds,
+    );
+    await bob.sendFile(chat: chat, draft: video, caption: 'il video');
+    await waitFor(find.text('il video'));
+    final videoView = find.byWidgetPredicate(
+      (widget) =>
+          widget is FileView &&
+          widget.file.kind == FileKind.video &&
+          widget.file.state == FileState.here,
+    );
+    await waitFor(videoView);
+    await tester.tap(videoView);
+    await waitFor(find.byType(Texture));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(player.playing, isNull);
 
     // Both see the same two codes, the other way round.
     final codes = (await bob.codes(chat: chat))!;
@@ -96,14 +247,134 @@ void main() {
         .map((text) => text.data!.split(RegExp(r'\s+')).join(' '));
     expect(shown, containsAllInOrder([codes.theirs, codes.yours]));
 
+    // Bob's camera sees the code on Alice's screen, and his device compares.
+    final compare = find.byType(OutlinedButton).first;
+    await tester.dragUntilVisible(
+      compare,
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(compare);
+    await waitFor(find.byType(QrView));
+    final code = tester.widget<QrView>(find.byType(QrView)).code;
+    final (picture, width) = photograph(code);
+    final seen = await bob.scan(
+      luma: picture,
+      width: width,
+      height: width,
+      stride: width,
+    );
+    expect(await bob.compare(chat: chat, scanned: seen!), isTrue);
+    expect((await bob.chats()).single.verified, isTrue);
+    expect(await bob.compare(chat: chat, scanned: 'something'), isNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final record = await bob.companyRecord(domain: 'https://shop.example/');
+    expect(record.name, '_tacita.shop.example');
+    expect(record.value, 'tacita=${codes.yours.replaceAll(' ', '')}');
+
     // Its own invite is of no use to Alice.
     await expectLater(
-      bob.accept(name: '', invite: 'tacita://nonsense'),
+      bob.accept(yourName: '', invite: 'tacita://nonsense'),
       throwsA(Problem.invalidInvite),
     );
 
+    // Alice creates a group from the screen, and Bob joins it.
+    Future<T> untilBob<T>(Future<T?> Function() read) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (true) {
+        final value = await read();
+        if (value != null) return value;
+        if (DateTime.now().isAfter(end)) fail('Bob waited in vain');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    // The window is wide, so the list of chats is beside the details.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    // The other one, in the chat, attaches something.
+    await tester.tap(find.byIcon(Icons.add).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OutlinedButton).last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Gita');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.widgetWithText(AppBar, 'Gita'));
+    final received = await untilBob(() async {
+      final messages = await bob.messages(chat: chat, limit: 10);
+      return messages.first.invite;
+    });
+    expect((received.name, received.open), ('Gita', true));
+    final group = await bob.joinGroup(group: received.group, yourName: 'Bob');
+    await untilBob(() async {
+      final chats = (await bob.chats()).where((chat) => chat.id == group);
+      return chats.single.state == ChatState.ready ? true : null;
+    });
+    await bob.send(chat: group, text: 'ciao a tutti');
+    await waitFor(find.text('ciao a tutti'));
+    await tester.tap(find.byIcon(Icons.info_outline));
+    await waitFor(inGroup);
+
+    // Made an administrator from the screen, Bob can change the name.
+    await tester.tap(inGroup);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byWidgetPredicate((it) => it is PopupMenuItem).first);
+    await tester.pumpAndSettle();
+    await untilBob(() async {
+      final info = await bob.group(group: group);
+      return info.youAdmin ? true : null;
+    });
+    await bob.renameGroup(group: group, name: 'Mare');
+    await waitFor(find.widgetWithText(AppBar, 'Mare'));
+
+    // Bob calls the group. Alice refuses, and could still enter while he is there.
+    await bob.startCall(chat: group, video: false);
+    await waitForIcon(Icons.call);
+    await tester.tap(find.byIcon(Icons.call_end));
+    await untilBob(() async {
+      final call = await bob.currentCall();
+      return call?.phase == CallPhase.talking && call!.people!.isEmpty
+          ? true
+          : null;
+    });
+    final openCall = await bob.messages(chat: group, limit: 1);
+    expect(openCall.single.groupCall?.over, false);
+    await bob.hangUp();
+    await untilBob(() async {
+      final last = await bob.messages(chat: group, limit: 1);
+      return last.single.groupCall!.over ? true : null;
+    });
+    await bob.deleteChat(chat: group);
+    await untilBob(() async => inGroup.evaluate().isEmpty ? true : null);
+    await tester.dragUntilVisible(
+      find.byType(OutlinedButton).last,
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OutlinedButton).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Mare'), findsNothing);
+    await tester.tap(find.text('Bob'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.info_outline));
+    await tester.pumpAndSettle();
+
     // Bob is told that Alice has deleted the chat.
-    await tester.tap(find.byType(OutlinedButton));
+    await tester.dragUntilVisible(
+      find.byType(OutlinedButton).last,
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
@@ -117,6 +388,90 @@ void main() {
       bob.send(chat: chat, text: 'hello?'),
       throwsA(Problem.chatClosed),
     );
+
+    // Alice has a public id, and Carla writes to her without asking for an invite.
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(MenuItemButton).first);
+    await waitFor(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), relay);
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.byType(QrView));
+    final publicCode = tester.widget<QrView>(find.byType(QrView)).code;
+    final (publicPicture, publicWidth) = photograph(publicCode);
+    final carla = await open('carla');
+    final id = (await carla.scan(
+      luma: publicPicture,
+      width: publicWidth,
+      height: publicWidth,
+      stride: publicWidth,
+    ))!;
+    expect((await carla.readCode(text: id)).public, isTrue);
+    final asked = await carla.request(
+      code: id,
+      name: 'Alice',
+      yourName: 'Carla',
+      text: 'ti ho trovata',
+    );
+    expect((await carla.chats()).single.state, ChatState.asked);
+    await tester.pageBack();
+    await waitFor(find.byIcon(Icons.person_add_alt));
+    await tester.tap(find.byIcon(Icons.person_add_alt));
+    await waitFor(find.text('ti ho trovata'));
+    await tester.tap(find.byType(FilledButton));
+    await waitFor(find.byType(AlertDialog));
+    await tester.tap(find.byType(TextButton).last);
+    // The request is the first message of the chat.
+    await waitFor(find.widgetWithText(AppBar, 'Carla'));
+    await waitFor(find.text('ti ho trovata'));
+    await tester.enterText(find.byType(TextField), 'eccomi');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    final last = DateTime.now().add(const Duration(seconds: 20));
+    while ((await carla.messages(chat: asked, limit: 10)).length < 2) {
+      if (DateTime.now().isAfter(last)) fail('Carla never got an answer');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final talk = await carla.messages(chat: asked, limit: 10);
+    expect(talk.map((it) => it.text), ['eccomi', 'ti ho trovata']);
+
+    // They call each other. Nobody answers, because this computer may have no microphone.
+    Future<void> waitForCall(CallPhase phase) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while ((await carla.currentCall())?.phase != phase) {
+        if (DateTime.now().isAfter(end)) fail('Carla never saw: $phase');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<void> tapInCall(IconData icon) async {
+      await waitForIcon(icon);
+      await tester.tap(find.byIcon(icon));
+      await tester.pump();
+    }
+
+    await carla.startCall(chat: asked, video: false);
+    // The green button is there only while it rings.
+    await waitForIcon(Icons.call);
+    await waitForCall(CallPhase.ringing);
+    await tapInCall(Icons.call_end);
+    await waitForCall(CallPhase.declined);
+    await waitFor(find.byIcon(Icons.call_received));
+
+    await tapInCall(Icons.call_outlined);
+    await waitForCall(CallPhase.ringing);
+    carla.hangUp();
+    await waitFor(find.byIcon(Icons.call_made));
+    final calls = await carla.messages(chat: asked, limit: 2);
+    expect(calls.map((it) => it.call?.outcome), [
+      CallOutcome.declined,
+      CallOutcome.declined,
+    ]);
+    expect(calls.map((it) => it.outgoing), [false, true]);
+    // The end stays on the screen for a moment.
+    await waitFor(find.byType(TextField).hitTestable());
+
+    carla.dispose();
     bob.dispose();
   });
 }

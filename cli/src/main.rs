@@ -138,14 +138,15 @@ fn main() -> Result<()> {
         match input {
             Input::Closed => break,
             Input::Line(line) if line.trim().is_empty() => {}
-            Input::Line(line) => match conversation(&messenger)? {
-                None => println!("* Not sent: nobody has joined yet"),
-                Some(conversation) => {
-                    if let Err(error) = messenger.send(&conversation, &line) {
-                        println!("* Not sent: {error}");
-                    }
+            Input::Line(line) => {
+                let chat = messenger.with_client(Client::chats)?.pop();
+                let chat = chat.context("the conversation is gone")?;
+                match messenger.write(chat.queue, &line) {
+                    Err(error) => println!("* Not sent: {error}"),
+                    Ok(()) if chat.connected => {}
+                    Ok(()) => println!("* It will be sent when they join"),
                 }
-            },
+            }
             Input::Update(update) => match update {
                 Update::Received(Event::Connected(conversation)) => {
                     announce(&messenger, &conversation)?;
@@ -155,6 +156,9 @@ fn main() -> Result<()> {
                 Update::Received(Event::Refused(error)) => {
                     println!("* Ignored an invalid message: {error}");
                 }
+                Update::MissedCall(_) => show_call(),
+                // They only follow a call that this program has started or answered.
+                Update::Call(_) | Update::Voice(..) | Update::Picture(_) => {}
                 Update::Received(_) | Update::Sent => {}
                 Update::Offline(error) => println!("* Offline, will retry: {error}"),
                 Update::Online => println!("* Connected again"),
@@ -266,13 +270,26 @@ fn announce(messenger: &Messenger, conversation: &ConversationId) -> Result<()> 
 fn show(message: &Message) {
     match &message.content {
         Content::Text(text) if message.outgoing => println!("  {}", printable(text)),
+        _ if message.outgoing => {}
         content => show_received(content),
     }
 }
 
+fn show_call() {
+    println!("* Called you, which only the app can answer");
+}
+
 fn show_received(content: &Content) {
-    if let Content::Text(text) = content {
-        println!("> {}", printable(text));
+    match content {
+        Content::Text(text) => println!("> {}", printable(text)),
+        Content::Media(media) => {
+            println!("* Sent you a file, which only the app can show");
+            if !media.about.caption.is_empty() {
+                println!("> {}", printable(&media.about.caption));
+            }
+        }
+        Content::CallRecord(_) | Content::GroupCallRecord(_) => show_call(),
+        _ => {}
     }
 }
 

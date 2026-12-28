@@ -115,6 +115,15 @@ impl TlsConnector {
             config: Arc::new(config),
         }
     }
+
+    /// The start of an encrypted connection to `host`, a name or an address without port.
+    pub fn connection(&self, host: &str) -> Result<ClientConnection, Error> {
+        // Never sent, and not checked, but rustls wants one.
+        let name =
+            ServerName::try_from(host.to_owned()).map_err(|_| Error::Tls("invalid relay name"))?;
+        let connection = ClientConnection::new(self.config.clone(), name);
+        Ok(connection.map_err(io::Error::other)?)
+    }
 }
 
 impl<In: Transport> Connector<In> for TlsConnector {
@@ -127,10 +136,7 @@ impl<In: Transport> Connector<In> for TlsConnector {
     ) -> Result<Option<TlsTransport>, Error> {
         let transport = chained.ok_or(Error::ConnectionFailed)?;
         let host = details.uri.host().ok_or(Error::HostNotFound)?;
-        let name =
-            ServerName::try_from(host.to_owned()).map_err(|_| Error::Tls("invalid relay name"))?;
-        let mut connection =
-            ClientConnection::new(self.config.clone(), name).map_err(io::Error::other)?;
+        let mut connection = self.connection(host)?;
         let mut socket = TransportAdapter::new(transport.boxed(), details.current_time.clone());
         socket.set_timeout(details.timeout);
         connection.complete_io(&mut socket).map_err(explain)?;
@@ -147,7 +153,7 @@ impl<In: Transport> Connector<In> for TlsConnector {
 }
 
 /// Says clearly when someone else answers in place of the relay.
-fn explain(error: io::Error) -> Error {
+pub fn explain(error: io::Error) -> Error {
     let cause = error.get_ref().and_then(|cause| cause.downcast_ref());
     match cause {
         Some(rustls::Error::InvalidCertificate(_)) => Error::Tls(WRONG_KEY),

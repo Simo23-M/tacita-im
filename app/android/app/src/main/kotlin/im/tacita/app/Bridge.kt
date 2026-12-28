@@ -1,9 +1,11 @@
 package im.tacita.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
@@ -15,6 +17,7 @@ class Bridge(private val app: App) {
     private var channel: MethodChannel? = null
     private var opened: String? = null
     private val notices = Notices(app)
+    private val files = Files(app)
 
     fun attach(messenger: BinaryMessenger) {
         channel = MethodChannel(messenger, "im.tacita.app/system").also {
@@ -42,6 +45,21 @@ class Bridge(private val app: App) {
                 show(Intent.createChooser(send, null))
                 result.success(null)
             }
+            "openLink" -> {
+                val link = Uri.parse(call.arguments<String>())
+                result.success(show(Intent(Intent.ACTION_VIEW, link)))
+            }
+            "describe" -> result.success(
+                "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
+            )
+            "pick" -> files.pick(video = call.argument<Boolean>("video")!!, result)
+            "saveFile" -> files.save(
+                name = call.argument<String>("name")!!,
+                type = call.argument<String>("type")!!,
+                data = call.argument<ByteArray>("data")!!,
+                result = result,
+            )
+            "pickContact" -> app.activity?.pickContact(result::success) ?: result.success(null)
             "takeOpened" -> {
                 result.success(opened)
                 opened = null
@@ -70,6 +88,7 @@ class Bridge(private val app: App) {
                     name = call.argument<String>("name")!!,
                     unread = call.argument<Int>("unread")!!,
                     alert = call.argument<Boolean>("alert")!!,
+                    missedCall = call.argument<Boolean>("missedCall")!!,
                 )
                 result.success(null)
             }
@@ -82,12 +101,16 @@ class Bridge(private val app: App) {
     }
 
     private fun turnOn(result: MethodChannel.Result) {
-        val finish = {
+        val finish = { _: Boolean ->
             // Without permission it would work unseen, which is worse than not working.
             if (notices.allowed) BackgroundService.turnOn(app)
             result.success(status())
         }
-        app.activity?.askForNotifications(finish) ?: finish()
+        val activity = app.activity
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return finish(true)
+        }
+        activity.askFor(Manifest.permission.POST_NOTIFICATIONS, finish)
     }
 
     private fun status() = mapOf(
@@ -99,16 +122,21 @@ class Bridge(private val app: App) {
 
     // Meant for apps like this one, which cannot rely on Google's push service.
     @SuppressLint("BatteryLife")
-    private fun askForBattery() = show(
-        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            .setData(Uri.fromParts("package", app.packageName, null)),
-    )
+    private fun askForBattery() {
+        show(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.fromParts("package", app.packageName, null)),
+        )
+    }
 
-    private fun show(intent: Intent) {
+    /** Some phones lack a screen of the settings, or a browser. Tells whether it is there. */
+    private fun show(intent: Intent): Boolean {
+        val activity = app.activity ?: return false
         try {
-            app.activity?.startActivity(intent)
+            activity.startActivity(intent)
+            return true
         } catch (_: ActivityNotFoundException) {
-            // Some phones lack a screen of the settings. Nothing else can be done.
+            return false
         }
     }
 }

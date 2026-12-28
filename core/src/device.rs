@@ -1,4 +1,4 @@
-//! Encrypted 1:1 conversations with MLS.
+//! Encrypted 1:1 conversations with MLS. Groups are in [`groups`].
 //!
 //! A device is one MLS member (see `docs/architecture.md`). All data goes in and
 //! out as bytes, because it comes from and goes to an untrusted network. No other
@@ -22,6 +22,8 @@
 //! renewals never compete. A renewal travels with every message until an answer shows
 //! that it has arrived, so losing envelopes cannot separate the two sides.
 
+pub mod groups;
+
 use std::fmt;
 
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
@@ -36,6 +38,8 @@ use openmls::prelude::{
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
+use openmls_traits::crypto::OpenMlsCrypto as _;
+use openmls_traits::signatures::Signer as _;
 use openmls_traits::storage::StorageProvider as _;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde::Serialize;
@@ -46,6 +50,9 @@ use crate::{Error, Result};
 
 /// See ADR 0001.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+
+/// Of an Ed25519 signature, in bytes.
+pub(crate) const SIGNATURE_LEN: usize = 64;
 
 /// Both devices of a 1:1 conversation. Multi-device support will change this.
 const MEMBERS: usize = 2;
@@ -113,6 +120,20 @@ impl Identity {
     }
 }
 
+impl Identity {
+    /// Checks what [`Device::sign`] returned.
+    pub(crate) fn check(&self, message: &[u8], signature: &[u8; SIGNATURE_LEN]) -> Result<()> {
+        RustCrypto::default()
+            .verify_signature(
+                CIPHERSUITE.signature_algorithm(),
+                message,
+                &self.0,
+                signature,
+            )
+            .map_err(|_| Error::Rejected)
+    }
+}
+
 impl fmt::Debug for Identity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Identity(..)")
@@ -128,11 +149,11 @@ impl ConversationId {
         Self(group.group_id().to_vec())
     }
 
-    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
         Self(bytes)
     }
 
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 }
@@ -175,6 +196,15 @@ impl<'a> Device<'a> {
 
     pub fn identity(&self) -> Identity {
         Identity::from_bytes(self.signer.public())
+    }
+
+    /// Signs something outside MLS. The message must start with a text that says what it is
+    /// for, which no MLS message does.
+    pub(crate) fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN]> {
+        let signature = self.signer.sign(message).ok();
+        signature
+            .and_then(|signature| signature.try_into().ok())
+            .ok_or(Error::Crypto("sign"))
     }
 
     /// Creates a single-use key package, which lets someone start a conversation

@@ -1,0 +1,17 @@
+[package]
+name = "tacita-voice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+# Contains the reference encoder and decoder, written in C.
+opusic-c = "1.6"
+# Echo cancellation and noise suppression from WebRTC, translated to Rust.
+sonora = "0.3"
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

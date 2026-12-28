@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/rust/api.dart';
 
 import 'fake.dart';
@@ -27,7 +28,10 @@ void main() {
       tacita.add(chat, ChatState.ready);
     }
     await tester.pumpWidget(
-      TacitaApp(open: () async => tacita, system: system?.attach(tester)),
+      TacitaApp(
+        open: () async => tacita.opened,
+        system: system?.attach(tester),
+      ),
     );
     await tester.pumpAndSettle();
     return tacita;
@@ -54,6 +58,26 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
+  testWidgets('requests in a window behind others stay new', variant: linux, (
+    tester,
+  ) async {
+    final system = FakeSystem();
+    final tacita = await start(tester, system);
+    tacita.addRequest(1, 'Carla', 'hi');
+    tacita.update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Requests'));
+    await tester.pumpAndSettle();
+    await become(tester, AppLifecycleState.inactive);
+    tacita.addRequest(2, 'Dan', 'hey');
+    tacita.update(AppUpdate.chats);
+    await tester.pumpAndSettle();
+    expect(system.shown, {'requests': 1});
+    await become(tester, AppLifecycleState.resumed);
+    expect(system.shown, isEmpty);
+    expect(tacita.requestList.every((it) => it.seen), isTrue);
+  });
+
   testWidgets('chats open beside the list', variant: linux, (tester) async {
     await start(tester, FakeSystem());
     expect(find.text('Choose a chat'), findsOneWidget);
@@ -76,6 +100,14 @@ void main() {
     expect(isSelected(tester, 'Marta'), isTrue);
     expect(isSelected(tester, 'Bob'), isFalse);
     expect(find.byType(BackButton), findsNothing);
+  });
+
+  testWidgets('screen readers find both sides', variant: linux, (tester) async {
+    final handle = tester.ensureSemantics();
+    await start(tester, null);
+    expect(find.semantics.byLabel(RegExp('Bob')), findsOne);
+    expect(find.semantics.byLabel('Choose a chat'), findsOne);
+    handle.dispose();
   });
 
   testWidgets('without chats there is no list', variant: linux, (tester) async {
@@ -111,6 +143,12 @@ void main() {
     await tester.tap(find.text('Bob'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Details'));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Delete chat'),
+      find.byType(PageList),
+      const Offset(0, -100),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete chat'));
     await tester.pumpAndSettle();
@@ -179,7 +217,7 @@ void main() {
     expect(system.shown, isEmpty);
     expect(tacita.unread, isEmpty);
     expect(tacita.refreshes, refreshes, reason: 'it was never away');
-  });
+  }, skip: inBrowser);
 
   testWidgets('an open chat is read on coming back', variant: linux, (
     tester,
@@ -208,13 +246,14 @@ void main() {
   ) async {
     final system = FakeSystem();
     await start(tester, system, chats: []);
-    await tester.tap(find.text('I have an invite'));
+    await tester.tap(find.text('I have an invite or an ID'));
     await tester.pumpAndSettle();
     expect(find.text('Scan a QR code'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create an invite'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Choose from contacts'), findsNothing);
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     expect(find.text('Copy'), findsOneWidget);

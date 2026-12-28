@@ -4,6 +4,8 @@
 
 #include <utility>
 
+#include "files.h"
+
 namespace {
 
 constexpr char kChannel[] = "im.tacita.app/system";
@@ -33,6 +35,21 @@ std::string Text(FlValue* arguments, const char* key) {
     return "";
   }
   return fl_value_get_string(value);
+}
+
+bool OpenLink(const char* link) {
+  g_autoptr(GError) error = nullptr;
+  if (g_app_info_launch_default_for_uri(link, nullptr, &error)) return true;
+  g_warning("cannot open a link: %s", error->message);
+  return false;
+}
+
+// Such as "Debian GNU/Linux 13 (trixie), x11".
+std::string Describe() {
+  g_autofree gchar* name = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
+  const gchar* session = g_getenv("XDG_SESSION_TYPE");
+  return std::string(name != nullptr ? name : "Linux") + ", " +
+         (session != nullptr ? session : "?");
 }
 
 }  // namespace
@@ -106,9 +123,16 @@ void System::SetStaysRunning(bool on) {
 }
 
 void System::OnCall(FlMethodChannel* channel, FlMethodCall* call,
-                    gpointer self) {
-  g_autoptr(FlMethodResponse) response = static_cast<System*>(self)->Handle(
-      fl_method_call_get_name(call), fl_method_call_get_args(call));
+                    gpointer pointer) {
+  System* self = static_cast<System*>(pointer);
+  const std::string method = fl_method_call_get_name(call);
+  // These answer later. There may be no window, but then nobody can ask.
+  GtkWindow* window =
+      gtk_application_get_active_window(GTK_APPLICATION(self->application_));
+  if (method == "pick") return Pick(window, call);
+  if (method == "saveFile") return SaveFile(window, call);
+  g_autoptr(FlMethodResponse) response =
+      self->Handle(method, fl_method_call_get_args(call));
   g_autoptr(GError) error = nullptr;
   if (!fl_method_call_respond(call, response, &error)) {
     g_warning("cannot answer: %s", error->message);
@@ -128,6 +152,10 @@ FlMethodResponse* System::Handle(const std::string& method,
   } else if (method == "takeOpened") {
     if (!opened_.empty()) result = fl_value_new_string(opened_.c_str());
     opened_.clear();
+  } else if (method == "openLink") {
+    result = fl_value_new_bool(OpenLink(fl_value_get_string(arguments)));
+  } else if (method == "describe") {
+    result = fl_value_new_string(Describe().c_str());
   } else if (method == "notify") {
     Notify(arguments);
   } else if (method == "cancel") {

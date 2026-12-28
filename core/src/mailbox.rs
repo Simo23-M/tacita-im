@@ -173,6 +173,27 @@ impl Mailbox {
         })
     }
 
+    /// What [`Mailbox::from_secret`] needs.
+    pub(crate) const SECRET_LEN: usize = 16 + 16 + KEY_LEN;
+
+    /// The same address and keys for everyone who has the secret, which must be random.
+    pub(crate) fn from_secret(relay: &RelayAddress, secret: &[u8]) -> Result<Self> {
+        let parts = (|| {
+            let (queue, rest) = secret.split_first_chunk()?;
+            let (read_key, seed) = rest.split_first_chunk()?;
+            Some((*queue, *read_key, seed))
+        })();
+        let (queue, read_key, seed) = parts.ok_or(Error::Crypto("read mailbox secret"))?;
+        let keys = RustCrypto::default()
+            .derive_hpke_keypair(hpke(), seed)
+            .map_err(|_| Error::Crypto("create mailbox key"))?;
+        Ok(Self {
+            address: QueueAddress::new(relay.clone(), QueueId::from_bytes(queue)),
+            read_key: ReadKey(read_key),
+            keys,
+        })
+    }
+
     pub(crate) fn save(&self, db: &Transaction) -> Result<()> {
         db.sql.execute(
             "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
@@ -197,10 +218,10 @@ impl Mailbox {
             .transpose()
     }
 
-    /// Every mailbox of this device, oldest first.
+    /// Every mailbox that this device receives on, oldest first.
     pub(crate) fn load_all(db: &Transaction) -> Result<Vec<Self>> {
         let sql = "SELECT queue, relay, read_key, private_key, public_key
-                   FROM mailboxes ORDER BY rowid";
+                   FROM mailboxes WHERE NOT blocked ORDER BY rowid";
         db.sql
             .prepare(sql)?
             .query_map([], |row| Ok(Self::from_row(row)))?
@@ -225,10 +246,25 @@ impl Mailbox {
     /// queue: see [`RetiredQueue`].
     pub(crate) fn retire(self, db: &Transaction) -> Result<()> {
         let queue = self.address.queue().to_bytes();
-        let sql = "INSERT INTO retired (queue, relay, read_key)
-                   SELECT queue, relay, read_key FROM mailboxes WHERE queue = ?1";
-        db.sql.execute(sql, [queue])?;
+        Self::delete_from_relay(db, queue)?;
         let sql = "DELETE FROM mailboxes WHERE queue = ?1";
+        db.sql.execute(sql, [queue])?;
+        Ok(())
+    }
+
+    /// Stops receiving, but keeps the chat. The relay must delete the queue, as in
+    /// [`Mailbox::retire`].
+    pub(crate) fn block(db: &Transaction, queue: QueueId) -> Result<()> {
+        Self::delete_from_relay(db, queue.to_bytes())?;
+        let sql = "UPDATE mailboxes SET blocked = 1 WHERE queue = ?1";
+        db.sql.execute(sql, [queue.to_bytes()])?;
+        Ok(())
+    }
+
+    /// It may be waiting already, if a chat is blocked and then deleted.
+    fn delete_from_relay(db: &Transaction, queue: [u8; 16]) -> Result<()> {
+        let sql = "INSERT OR IGNORE INTO retired (queue, relay, read_key)
+                   SELECT queue, relay, read_key FROM mailboxes WHERE queue = ?1";
         db.sql.execute(sql, [queue])?;
         Ok(())
     }

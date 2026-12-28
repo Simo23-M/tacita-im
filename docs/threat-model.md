@@ -32,21 +32,31 @@ drop, delay, reorder or replay messages. They must not read contents, forge
 messages, or silently add a device to a conversation.
 
 **A network observer.** Sees that a device connects to Tacita, when, and how much
-data it exchanges. Must not learn contents or queue addresses.
+data it exchanges. Can recognise a call by its steady traffic, and one with
+pictures. Must not learn contents or queue addresses.
 
 **A malicious contact or group member.** Can leak whatever they receive. Must not
 impersonate others, crash the app with crafted input, read messages sent before
 they joined or after they were removed, or learn another person's IP address,
-even by running their own relay.
+even by running their own relay. In a group, must not change the members or the rules
+beyond what the administrators allow ([ADR 0022](adr/0022-groups.md)).
+
+**An impostor.** Can take any name. Must not obtain the badge of a web domain
+that they do not control, nor write more than a company may after showing one
+([ADR 0023](adr/0023-badges.md)). A domain that only resembles another is not stopped:
+the app shows it in full.
 
 **A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
-scale, or write to people who never agreed to be contacted.
+scale, or write to people who never agreed to be contacted. Whoever creates a
+[public id](adr/0027-public-ids.md) agrees, until they remove it: strangers can then send
+one short request each, and at most 100 wait.
 
 **A thief with a locked device.** Must not read local history without unlocking it.
 Where a passphrase protects it, a weak one can be guessed offline.
 
 **A temporary compromise of device keys.** Past messages already deleted from the
-device stay protected (forward secrecy). Security recovers once the device
+device stay protected (forward secrecy), except for the first text sent to a public id
+([ADR 0027](adr/0027-public-ids.md)). Security recovers once the device
 renews its keys, which happens as people write, if the attacker only listened
 (post-compromise security, [ADR 0018](adr/0018-renewing-keys.md)).
 
@@ -67,10 +77,14 @@ These limits must be stated plainly to users.
 
 | Who | What they can observe |
 |---|---|
-| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes |
+| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
+| Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md)) |
+| Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
+| The relay, when a browser is linked | That two IP addresses are the phone and the browser of one person, when, and how much passes between them |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
+| A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |
 | SMS provider (opt-in) | Phone numbers being verified |
 | Apple, once there is an iOS app | Which devices receive Tacita pushes, and when |
 | Google | Nothing about messages: Android uses no push service ([ADR 0015](adr/0015-notifications.md)) |
@@ -86,8 +100,10 @@ relay, IP addresses and timing still can.
 ## Platform caveats
 
 - **Web:** whoever serves the page can change the code on any visit, so the web
-  client cannot fully protect against a malicious operator. It is offered as a
-  linked device, with a visible warning.
+  client cannot fully protect against a malicious operator. The page is a window on a
+  phone: it has none of its keys, keeps nothing, and the phone can close it at any time
+  ([ADR 0033](adr/0033-browser.md)). While it is open, a page that has been changed could
+  read what it shows and write in the owner's name.
 - **Bluetooth mesh:** nearby observers can detect that a device runs Tacita and
   may track it. Needs its own threat model before implementation.
 
@@ -106,13 +122,20 @@ protocol. We accept it and will not claim otherwise.
    device shows by itself may name the sender, never the content.
 5. Servers write no IP addresses to disk. Abuse protection keeps them in memory
    only, for at most a day ([ADR 0017](adr/0017-relay-limits.md)).
-6. All parsing of remote input happens in memory-safe code and is fuzzed.
-7. No analytics or crash reporting without opt-in.
-8. No feature may expose a device's IP address to a contact. Calls go through a
+6. All parsing of remote input, pictures included, happens in memory-safe code and is
+   fuzzed. Voices and videos are the exception: the system's decoders read them, and only
+   after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)). So are the voice and
+   the pictures of a call, once it is answered ([ADR 0028](adr/0028-calls.md),
+   [ADR 0029](adr/0029-video-calls.md)). What a person chooses to send can be
+   in many more formats, and becomes one of these few ([ADR 0030](adr/0030-formats.md)).
+7. Files leave without what the phone hides in them: place, date, device
+   ([ADR 0024](adr/0024-files.md)).
+8. No analytics or crash reporting without opt-in. A person can write a report, reads all of
+   it, and publishes it by themselves ([ADR 0032](adr/0032-problem-reports.md)).
+9. No feature may expose a device's IP address to a contact. Calls go through a
    server, and link previews are never fetched automatically by the recipient.
 
 ## Open questions
 
 - How to admit senders to a queue without identifying them (anonymous tokens?).
-- How long undelivered messages and attachments are kept.
 - Whether to offer sealed backups on the server or only local ones.

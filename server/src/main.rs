@@ -2,7 +2,9 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use tacita_relay::files::Files;
 use tacita_relay::limits::{Clients, Limits};
+use tacita_relay::page::Page;
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
 
@@ -23,6 +25,21 @@ struct Args {
     /// Docker, a proxy or an office network.
     #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
     people_per_address: u32,
+    /// Most space for photos, recordings and other files, in GiB. Messages have 4 more.
+    #[arg(long, value_name = "GIB", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    file_space: u32,
+    /// What each side of a call can send in a second, in KiB. A voice needs 5. Pictures use
+    /// the rest, and are poor below 60.
+    #[arg(long, value_name = "KIB", default_value_t = 160, value_parser = clap::value_parser!(u32).range(8..=1024))]
+    call_rate: u32,
+    /// Also serve the page that shows the chats of a phone in a browser. Put a web server
+    /// with a certificate in front of it, such as Caddy: without HTTPS browsers refuse it,
+    /// except on this same computer.
+    #[arg(long, value_name = "ADDRESS", requires = "web_files")]
+    web: Option<SocketAddr>,
+    /// The folder with the files of that page.
+    #[arg(long, value_name = "FOLDER", requires = "web")]
+    web_files: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -37,6 +54,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The lock on the database also stops a second relay from using this folder.
     let store = Store::open(&database)
         .map_err(|error| format!("cannot use {}: {error}", database.display()))?;
+    let path = folder.join("files.db");
+    let files = Files::open(&path, u64::from(args.file_space) << 30)
+        .map_err(|error| format!("cannot use {}: {error}", path.display()))?;
     let key = RelayKey::load_or_create(&key_path)
         .map_err(|error| format!("cannot use {}: {error}", key_path.display()))?;
     let tcp = tokio::net::TcpListener::bind(args.listen).await?;
@@ -47,14 +67,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Every connection is an open file, and the usual limit is low. If it cannot be
     // raised the relay still works, for fewer people.
     let _ = rlimit::increase_nofile_limit(u64::MAX);
-    let clients = Clients::new(Limits::default().shared_by(args.people_per_address));
+    let clients = Clients::new(Limits {
+        call_rate: args.call_rate * 1024,
+        ..Limits::default().shared_by(args.people_per_address)
+    });
     let listener = TlsListener::new(tcp, &key, clients.clone())?;
 
     let public: String = key.public().iter().map(|b| format!("{b:02x}")).collect();
     println!("Relay ready. Clients reach it with --relay and this address:\n");
     println!("{public}@{address}\n");
+    let (app, page) = match args.web.zip(args.web_files) {
+        None => (tacita_relay::app(store, files, clients), None),
+        Some((address, folder)) => {
+            if !folder.join("index.html").is_file() {
+                return Err(format!("no page in {}", folder.display()).into());
+            }
+            let page = Page {
+                files: folder,
+                relay: key.public(),
+            };
+            let (app, routes) = tacita_relay::app_with_page(store, files, clients, &page);
+            let tcp = tokio::net::TcpListener::bind(address).await?;
+            println!("The page for browsers is on http://{}\n", tcp.local_addr()?);
+            (app, Some((tcp, routes)))
+        }
+    };
+    let serve_page = async {
+        match page {
+            Some((tcp, routes)) => tacita_relay::serve(tcp, routes).await,
+            None => std::future::pending().await,
+        }
+    };
     tokio::select! {
-        result = tacita_relay::serve(listener, tacita_relay::app(store, clients)) => result?,
+        result = tacita_relay::serve(listener, app) => result?,
+        result = serve_page => result?,
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())

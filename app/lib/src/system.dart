@@ -2,12 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 
-import '../l10n/strings.dart';
+import 'calls.dart';
+import 'video.dart';
+import 'player.dart';
+import 'recorder.dart';
+import 'rust/api.dart';
 
-/// A window among others and a real keyboard, instead of a phone.
-bool get isDesktop => defaultTargetPlatform == TargetPlatform.linux;
+/// A window among others and a real keyboard, instead of a phone. A page is most often
+/// that too.
+bool get isDesktop => kIsWeb || defaultTargetPlatform == TargetPlatform.linux;
+
+/// Whether there is a camera that is easy to point at something.
+bool get canScan => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 /// Receiving messages while the app is not on the screen.
 class BackgroundStatus {
@@ -26,8 +33,8 @@ class BackgroundStatus {
   final bool battery;
 }
 
-/// What only the system can do. The other side is `Bridge.kt` on Android and
-/// `system.cc` on Linux.
+/// What only the system can do. The other side is `Bridge.kt` on Android, `system.cc` on
+/// Linux and `browser/page_system.dart` in a page.
 class System {
   System() {
     _channel.setMethodCallHandler((call) async {
@@ -42,6 +49,7 @@ class System {
 
   /// Missing where that side has not been written yet.
   static System? find() => switch (defaultTargetPlatform) {
+    _ when kIsWeb => System(),
     TargetPlatform.android || TargetPlatform.linux => System(),
     _ => null,
   };
@@ -51,10 +59,68 @@ class System {
 
   Stream<SystemEvent> get events => _events.stream;
 
+  /// A page shows the chats of a device, which keeps these for itself.
+  bool get canCall => !kIsWeb;
+  bool get canRecord => !kIsWeb;
+  bool get canNotify => !kIsWeb;
+
   /// Passing text to another app is something that phones do.
   bool get canShare => !isDesktop;
 
   Future<void> share(String text) => _channel.invokeMethod('share', text);
+
+  /// Opens a page in the browser, and tells whether there is one.
+  Future<bool> openLink(Uri link) async =>
+      await _channel.invokeMethod<bool>('openLink', '$link') ?? false;
+
+  /// The model of the device and its system, for whoever reports a problem.
+  Future<String?> describe() => _channel.invokeMethod('describe');
+
+  /// Only phones have one list of contacts that every app can ask for.
+  bool get hasContacts => !isDesktop;
+
+  /// The name of the contact that the person chooses, or null. Nothing else leaves the
+  /// list of contacts.
+  Future<String?> pickContact() => _channel.invokeMethod('pickContact');
+
+  /// The content of a picture that the person chooses, or null. With [video] also of a
+  /// video, which on a phone takes a while to be made smaller. Never copied to the disk,
+  /// where it would stay without encryption.
+  Future<Uint8List?> pick({bool video = false}) =>
+      _files('pick', {'video': video});
+
+  /// One for the whole app, so that only one thing at a time is heard.
+  final player = Player();
+  final recorder = Recorder();
+  final calls = CallDevice();
+  final video = VideoDevice();
+
+  /// Writes a file where the person chooses, and tells whether it did. It leaves the
+  /// encrypted database, and other apps may read it.
+  Future<bool> saveFile({
+    required String name,
+    required String type,
+    required Uint8List data,
+  }) async =>
+      await _files<bool>('saveFile', {
+        'name': name,
+        'type': type,
+        'data': data,
+      }) ??
+      false;
+
+  Future<T?> _files<T>(String method, [Object? arguments]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on PlatformException catch (error) {
+      throw switch (error.code) {
+        'too-large' => Problem.fileTooLarge,
+        'unreadable' => Problem.badPicture,
+        'bad-video' => MediaProblem.badVideo,
+        _ => Problem.storage,
+      };
+    }
+  }
 
   /// The chat of the notification that was tapped, once for each tap.
   Future<String?> takeOpened() => _channel.invokeMethod('takeOpened');
@@ -70,32 +136,38 @@ class System {
 
   Future<void> openSettings() => _channel.invokeMethod('notificationSettings');
 
-  /// Shows or updates the notification of a chat. Rings only if [alert] is set.
+  /// Shows or updates the notification of a chat. Rings only if [alert] is set. With
+  /// [missedCall] the latest of what is unread is a call.
   Future<void> notify({
     required String chat,
     required String name,
     required int unread,
     required bool alert,
+    bool missedCall = false,
   }) => _channel.invokeMethod('notify', {
     'chat': chat,
     'name': name,
     'unread': unread,
     'alert': alert,
+    'missedCall': missedCall,
     // Android has its own texts, because it also uses them without Dart.
-    if (isDesktop) ..._texts(name, unread),
+    if (isDesktop) ..._texts(name, unread, missedCall),
   });
 
-  Map<String, String> _texts(String name, int unread) {
-    final locale = basicLocaleListResolution(
-      PlatformDispatcher.instance.locales,
-      Strings.supportedLocales,
-    );
-    final strings = lookupStrings(locale);
-    return {
-      'title': name.isEmpty ? strings.appName : name,
-      'body': strings.newMessages(unread),
-    };
-  }
+  /// The same for the requests of strangers, all together.
+  Future<void> notifyRequests(int count, {required bool alert}) => notify(
+    chat: requestsNotification,
+    name: systemStrings.requests,
+    unread: count,
+    alert: alert,
+  );
+
+  Map<String, String> _texts(String name, int unread, bool missedCall) => {
+    'title': name.isEmpty ? systemStrings.appName : name,
+    'body': missedCall
+        ? systemStrings.pastCallMissed
+        : systemStrings.newMessages(unread),
+  };
 
   Future<void> cancel(String chat) => _channel.invokeMethod('cancel', chat);
 
@@ -108,6 +180,9 @@ class System {
     );
   }
 }
+
+/// Stands for the requests where notifications expect the id of a chat.
+const requestsNotification = 'requests';
 
 enum SystemEvent {
   /// A notification was tapped: see [System.takeOpened].

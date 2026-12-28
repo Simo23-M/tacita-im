@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 data-encoding = "2"
+# Only verifies: it holds no secrets.
+dnssec-prover = { version = "0.6.11", default-features = false, features = ["validation"] }
 getrandom = "0.4"
 openmls = "0.10.0"
 openmls_basic_credential = "0.7.0"
