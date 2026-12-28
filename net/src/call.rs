@@ -599,7 +599,7 @@ impl Running {
     /// The same for the end of the call, which waits for its turn instead of being lost.
     fn say_goodbye(&mut self) {
         if let Some(line) = &self.line {
-            line.leaving.say_goodbye(vec![self.talk.says()]);
+            line.leaving.insist(vec![self.talk.says()]);
         }
     }
 

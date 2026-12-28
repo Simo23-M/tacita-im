@@ -1,4 +1,4 @@
-//! A connection to the room of a call on the relay. See ADR 0028.
+//! A connection to a room on the relay, for a call or a browser. See ADR 0028 and 0033.
 //!
 //! It starts as an HTTPS request like the others and then carries packets both ways, each
 //! preceded by its length. A packet that cannot leave at once is of no use later, so ureq,
@@ -42,6 +42,8 @@ pub enum Place {
         /// Whether to be there also if nobody else is.
         create: bool,
     },
+    /// The device whose chats a browser shows. It can be there before the browser.
+    Browser,
 }
 
 /// Enters the room. `None` if nobody is there, and this place cannot be the first.
@@ -61,6 +63,7 @@ pub fn join(relay: &RelayAddress, room: RoomId, place: Place) -> Result<Option<J
     let (method, path) = match place {
         Place::Pair(Side::Caller) => ("GET", format!("/c/{room}/0")),
         Place::Pair(Side::Callee) => ("GET", format!("/c/{room}/1")),
+        Place::Browser => ("GET", format!("/b/{room}")),
         Place::Group { seat, create } => {
             let method = if create { "PUT" } else { "GET" };
             (method, format!("/g/{room}/{}", id(seat)))
@@ -74,7 +77,7 @@ pub fn join(relay: &RelayAddress, room: RoomId, place: Place) -> Result<Option<J
     writer.send(request.as_bytes()).map_err(unreachable)?;
     let first = matches!(
         place,
-        Place::Pair(Side::Caller) | Place::Group { create: true, .. }
+        Place::Pair(Side::Caller) | Place::Group { create: true, .. } | Place::Browser
     );
     let answer = reader.read_answer()?;
     match answer.status {

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use common::{User, connect, start_old_relay, start_relay};
 use tacita_core::address::RelayAddress;
+use tacita_core::call::RoomId;
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Chat, Client};
 use tacita_core::content::{Content, PastGroupCall};
@@ -103,6 +104,12 @@ fn records(user: &User, group: &ConversationId) -> Vec<PastGroupCall> {
         .collect()
 }
 
+/// Whether this has been heard, among what was already received.
+fn hears(user: &User, voice: &[u8]) -> bool {
+    let mut updates = user.received().into_iter();
+    updates.any(|update| matches!(update, Update::Voice(_, _, sound) if sound == voice))
+}
+
 /// Speaks until all the others hear it, and returns whom they heard.
 fn check_voice(from: &User, to: &[&User], voice: &[u8]) -> Vec<u64> {
     let heard = AtomicBool::new(false);
@@ -147,7 +154,12 @@ fn a_group_talks_and_goes_on_without_who_started() {
     let alice_is = wait_people(&bob, 1)[0].to_number();
     wait_people(&alice, 1);
     assert_eq!(check_voice(&alice, &[&bob], b"ciao"), [alice_is]);
-    // Whoever has not answered yet hears nothing and is not seen.
+    // Whoever has not answered yet hears nothing, is not heard and is not seen.
+    let ringing = carol.messenger.active_call().unwrap();
+    for _ in 0..4 {
+        ringing.speak(b"too early".to_vec());
+    }
+    assert!(!hears(&carol, b"ciao"));
     carol.messenger.answer();
     wait_people(&carol, 2);
     wait_people(&alice, 2);
@@ -168,11 +180,15 @@ fn a_group_talks_and_goes_on_without_who_started() {
     };
     wait_call(&carol, muted);
 
+    assert!(!hears(&bob, b"too early"));
+
+    let left = Instant::now();
     alice.messenger.hang_up();
     let end = wait_phase(&alice, Phase::Ended(Ending::HungUp));
     assert!(end.state.talked > Duration::ZERO);
     wait_people(&bob, 1);
     wait_people(&carol, 1);
+    assert!(left.elapsed() < Duration::from_secs(5), "she said goodbye");
     check_voice(&carol, &[&bob], b"e noi?");
     let call = records(&alice, &id)[0];
     assert!(call.talked > 0 && !call.over);
@@ -190,6 +206,28 @@ fn a_group_talks_and_goes_on_without_who_started() {
         until("the end", || records(user, &id)[0].over);
         assert_eq!(entry(user).unwrap().unread, 0);
         assert_eq!(records(user, &id).len(), 1);
+    }
+}
+
+#[test]
+fn the_pieces_of_a_voice_keep_their_order() {
+    let (_runtime, [alice, bob, _], id) = start();
+    alice.messenger.call_group(&id).unwrap();
+    wait_phase(&bob, Phase::Ringing);
+    bob.messenger.answer();
+    wait_people(&bob, 1);
+    let call = alice.messenger.active_call().unwrap();
+    // A few at a time: what cannot leave at once is thrown away.
+    for number in 0..20 {
+        call.speak(vec![number; 80]);
+        thread::sleep(Duration::from_millis(20));
+    }
+    for expected in 0..20 {
+        let (number, sound) = bob.wait(|update| match update {
+            Update::Voice(_, number, sound) => Some((number, sound)),
+            _ => None,
+        });
+        assert_eq!((number, sound), (expected, vec![expected as u8; 80]));
     }
 }
 
@@ -221,11 +259,19 @@ fn two_calls_that_start_together_become_one() {
     let (_runtime, [alice, bob, carol], id) = start();
     thread::scope(|scope| {
         for messenger in [&alice.messenger, &bob.messenger] {
-            scope.spawn(|| messenger.call_group(&id).unwrap());
+            scope.spawn(|| {
+                messenger.call_group(&id).unwrap();
+                messenger.mute(true);
+            });
         }
     });
-    wait_people(&alice, 1);
-    wait_people(&bob, 1);
+    // Also what each had chosen follows them into the other call.
+    for user in [&alice, &bob] {
+        wait_call(user, |status| {
+            let people = status.people.as_ref().unwrap();
+            people.len() == 1 && people[0].muted
+        });
+    }
     check_voice(&alice, &[&bob], b"insieme");
     check_voice(&bob, &[&alice], b"davvero");
     for user in [&alice, &bob] {
@@ -233,6 +279,48 @@ fn two_calls_that_start_together_become_one() {
     }
     assert!(records(&alice, &id)[0].room == records(&bob, &id)[0].room);
     carol.messenger.answer();
+}
+
+#[test]
+fn an_old_notice_does_not_ring() {
+    let (_runtime, [alice, bob, _], id) = start();
+    let room = RoomId::new().unwrap();
+    let began = Instant::now();
+    let tell = |client: &mut Client| client.start_group_call(&id, room);
+    alice.messenger.with_client(tell).unwrap();
+    alice.messenger.send(&id, "I was calling").unwrap();
+    bob.wait(|update| match update {
+        Update::Call(status) => panic!("{status:?}"),
+        Update::MissedCall(_) => Some(()),
+        _ => None,
+    });
+    until("the end", || records(&bob, &id)[0].over);
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_secs(8), "the relay knows at once");
+}
+
+#[test]
+fn a_call_goes_on_after_the_relay_has_started_again() {
+    let key = RelayKey::generate().unwrap();
+    let (runtime, relay) = start_relay("127.0.0.1:0", &key);
+    let ([alice, bob, carol], id) = three(&relay);
+    alice.messenger.call_group(&id).unwrap();
+    for user in [&bob, &carol] {
+        wait_phase(user, Phase::Ringing);
+        user.messenger.answer();
+    }
+    wait_people(&bob, 2);
+    wait_people(&carol, 2);
+    // Without who has opened the room.
+    alice.messenger.hang_up();
+    wait_people(&bob, 1);
+    wait_people(&carol, 1);
+    drop(runtime);
+    wait_call(&bob, |status| status.state.weak);
+    let (_runtime, _) = start_relay(relay.host(), &key);
+    wait_call(&bob, |status| !status.state.weak);
+    check_voice(&bob, &[&carol], b"ci sei?");
+    check_voice(&carol, &[&bob], b"eccomi");
 }
 
 #[test]

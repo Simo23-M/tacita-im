@@ -1,5 +1,5 @@
-//! The threads of one's place in the room of a call: one reads, one writes. They only
-//! carry packets, so they are the same for all the kinds of calls.
+//! The threads of one's place in a room of the relay: one reads, one writes. They only
+//! carry packets, so they are the same for all the kinds of calls, and for browsers.
 
 use std::collections::VecDeque;
 use std::io;
@@ -102,8 +102,8 @@ impl Leaving {
         }
     }
 
-    /// The last word, which is never lost.
-    pub fn say_goodbye(&self, packet: Vec<u8>) {
+    /// Never lost while the line lasts, as the last word must be.
+    pub fn insist(&self, packet: Vec<u8>) {
         lock(&self.packets).voice.push_back(packet);
         self.changed.notify_one();
     }
@@ -182,7 +182,7 @@ mod tests {
         for _ in 0..=WAITING {
             leaving.say(vec![6]);
         }
-        leaving.say_goodbye(vec![7]);
+        leaving.insist(vec![7]);
         lock(&leaving.packets).ended = true;
         for _ in 0..WAITING {
             assert_eq!(leaving.next(), Some(vec![6]));

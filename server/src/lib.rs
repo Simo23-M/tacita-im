@@ -1,12 +1,14 @@
 //! A store-and-forward relay for opaque envelopes. See ADR 0008, ADR 0012 and, for
 //! the encryption of connections, [`tls`]. It also keeps slots that can be written
 //! only once, which let the members of a group agree on an order (ADR 0022), and parts
-//! of files (ADR 0024), and passes on the packets of calls (ADR 0028).
+//! of files (ADR 0024), and passes on the packets of calls (ADR 0028). It can also serve
+//! the [`page`] that shows the chats of a device in a browser (ADR 0033).
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
 
 pub mod files;
 pub mod limits;
+pub mod page;
 mod rooms;
 pub mod store;
 pub mod tls;
@@ -54,6 +56,16 @@ struct Relay {
 }
 
 impl Relay {
+    fn new(store: Store, files: Files, clients: Clients) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            files: Arc::new(Mutex::new(files)),
+            waiting: Waiting::default(),
+            rooms: Rooms::new(clients.limits().call_rate),
+            clients,
+        }
+    }
+
     async fn store<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> Result<T, Error> + Send + 'static,
@@ -163,6 +175,21 @@ where
 
 /// The relay's behaviour. Works only through [`serve`], which tells it who is asking.
 pub fn app(store: Store, files: Files, clients: Clients) -> Router {
+    routes(Relay::new(store, files, clients))
+}
+
+/// The same, and what [`page`] serves to browsers, on another address.
+pub fn app_with_page(
+    store: Store,
+    files: Files,
+    clients: Clients,
+    page: &page::Page,
+) -> (Router, Router) {
+    let relay = Relay::new(store, files, clients);
+    (routes(relay.clone()), page::routes(relay, page))
+}
+
+fn routes(relay: Relay) -> Router {
     let part = get(read_part).put(add_part).delete(erase_part);
     Router::new()
         .route("/q/{queue}", get(fetch).put(create).delete(remove))
@@ -174,16 +201,11 @@ pub fn app(store: Store, files: Files, clients: Clients) -> Router {
             "/g/{room}/{seat}",
             get(join_group_call).put(start_group_call),
         )
+        .route("/b/{room}", get(show_chats))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
         .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
-        .layer(middleware::from_fn_with_state(clients.clone(), limit))
-        .with_state(Relay {
-            store: Arc::new(Mutex::new(store)),
-            files: Arc::new(Mutex::new(files)),
-            waiting: Waiting::default(),
-            rooms: Rooms::new(clients.limits().call_rate),
-            clients,
-        })
+        .layer(middleware::from_fn_with_state(relay.clients.clone(), limit))
+        .with_state(relay)
 }
 
 /// Turns away clients that ask too often, before doing any work for them.
@@ -399,6 +421,17 @@ async fn start_group_call(
     let seat = parse_id(&seat)?;
     let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, true);
     enter(&relay, client, &room, request, Kind::Group, sit)
+}
+
+/// Puts the device whose chats a browser shows in their room. Either can come first.
+async fn show_chats(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(room): Path<String>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let sit = |rooms: &Rooms, room| rooms.join(Kind::Browser, room, page::DEVICE, true);
+    enter(&relay, client, &room, request, Kind::Browser, sit)
 }
 
 /// Turns the connection into a seat of a room: see [`rooms`].

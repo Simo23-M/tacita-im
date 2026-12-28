@@ -845,6 +845,10 @@ fn members_enter_a_call_with_a_key_that_changes_with_the_group() {
         assert!(opened.who == anna && opened.payload == b"ciao");
     }
 
+    // The relay sends her what she said before her program started again.
+    let mut again = enter(&mut world, 0).unwrap();
+    assert_eq!(again.open(&hello), Err(Error::Rejected));
+
     let dario = world.me(outsider);
     world.change(0, &group, GroupChange::Remove(dario)).unwrap();
     world.run();

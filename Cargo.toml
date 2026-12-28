@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app/rust", "cli", "core", "media", "net", "qr", "server", "voice"]
+members = ["app/rust", "browser", "cli", "core", "media", "net", "qr", "server", "voice"]
 exclude = ["spikes"]
 
 # Checks RSA signatures, which takes half a second without optimizations. Pictures have

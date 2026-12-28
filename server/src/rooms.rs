@@ -1,9 +1,11 @@
-//! Where those who take part in a call meet. See ADR 0028 and 0031.
+//! Where those who take part in a call meet, or a device and the browser that shows its
+//! chats. See ADR 0028, 0031 and 0033.
 //!
 //! A room exists while at least one of them is in it, and only in memory. The relay passes
 //! packets from each to all the others without knowing what they are, or when the call
 //! starts and ends. It never keeps a packet for later: whoever is slow, or missing,
-//! loses them.
+//! loses them. Only between a device and a browser nothing is lost while both are there:
+//! whoever writes waits for whoever reads.
 //!
 //! Each packet is preceded by its length in two bytes.
 
@@ -13,10 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
+use axum::extract::ws::{Message, WebSocket};
 use axum::http::StatusCode;
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::mpsc::{self, Receiver, Sender};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::lock;
 use crate::store::Id;
@@ -24,8 +29,10 @@ use crate::store::Id;
 /// What the connection speaks once it stops being HTTP.
 pub const PROTOCOL: &str = "tacita-call";
 
-/// Largest packet, in bytes. Others end the connection.
+/// Largest packet of a call, in bytes. Others end the connection.
 const MAX_PACKET: usize = 1200;
+/// The same for a browser: 16 KiB, and what encryption adds.
+const MAX_BROWSER_PACKET: usize = 16 * 1024 + 64;
 /// Tells whoever joins how many bytes it can send in a second.
 pub const RATE: &str = "tacita-rate";
 /// Whoever is silent for longer has gone.
@@ -36,19 +43,26 @@ const SLOWNESS: Duration = Duration::from_secs(10);
 const MAX_ROOMS: usize = 1000;
 /// Bytes each can send in a second to a group: twice what a voice needs.
 const GROUP_RATE: u32 = 16 * 1024;
+/// Bytes a browser or its device can send in a second. A photo takes a moment.
+const BROWSER_RATE: u32 = 1024 * 1024;
+/// How often to ask a browser whether it is there. It answers by itself, also when it has
+/// put the page to sleep.
+const ASK: Duration = Duration::from_secs(10);
 
 /// Who a room is for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Pair,
     Group,
+    /// A device and a browser.
+    Browser,
 }
 
 impl Kind {
     /// How many can be in it. A group has no more members.
     fn seats(self) -> usize {
         match self {
-            Self::Pair => 2,
+            Self::Pair | Self::Browser => 2,
             Self::Group => 32,
         }
     }
@@ -59,6 +73,14 @@ impl Kind {
         match self {
             Self::Pair => 150,
             Self::Group => 800,
+            Self::Browser => 16,
+        }
+    }
+
+    pub fn max_packet(self) -> usize {
+        match self {
+            Self::Pair | Self::Group => MAX_PACKET,
+            Self::Browser => MAX_BROWSER_PACKET,
         }
     }
 }
@@ -98,6 +120,7 @@ impl Rooms {
         match kind {
             Kind::Pair => self.rate,
             Kind::Group => self.rate.min(GROUP_RATE),
+            Kind::Browser => BROWSER_RATE,
         }
     }
 
@@ -139,8 +162,38 @@ struct Taken {
 }
 
 impl Taken {
-    /// Gives a packet to the others, except those who are too slow.
-    fn pass_on(&self, packet: &Bytes) {
+    /// Gives a packet that has just arrived to the others.
+    async fn pass_on(&self, packet: Bytes, allowance: &mut Allowance) {
+        let delay = allowance.take(packet.len(), Instant::now());
+        match self.room.0 {
+            Kind::Pair | Kind::Group if delay.is_zero() => self.offer(&packet),
+            Kind::Pair | Kind::Group => {}
+            Kind::Browser => {
+                if !delay.is_zero() {
+                    sleep(delay).await;
+                    allowance.take(packet.len(), Instant::now());
+                }
+                self.hand_over(packet).await;
+            }
+        }
+    }
+
+    /// Waits for the other to take it, if there.
+    async fn hand_over(&self, packet: Bytes) {
+        let other = {
+            let state = lock(&self.rooms.state);
+            let places = state.rooms.get(&self.room).into_iter().flatten();
+            let mut others = places.filter(|(seat, _)| **seat != self.seat);
+            others.next().map(|(_, place)| place.packets.clone())
+        };
+        if let Some(other) = other {
+            // It may leave meanwhile.
+            let _ = other.send(packet).await;
+        }
+    }
+
+    /// Except those who are too slow.
+    fn offer(&self, packet: &Bytes) {
         let state = lock(&self.rooms.state);
         for (seat, place) in state.rooms.get(&self.room).into_iter().flatten() {
             if *seat != self.seat {
@@ -185,6 +238,41 @@ impl Seat {
             _ = write(writer, arriving) => {}
         }
     }
+
+    /// The same for a browser, whose connections have packets already.
+    pub async fn pass_on_page(self, connection: WebSocket) {
+        let Self { place, arriving } = self;
+        let (writer, reader) = connection.split();
+        tokio::select! {
+            _ = read_page(reader, &place) => {}
+            _ = write_page(writer, arriving) => {}
+        }
+    }
+}
+
+/// Ends when the page does, or says something that is not a packet.
+async fn read_page(mut reader: SplitStream<WebSocket>, place: &Taken) -> Option<()> {
+    let mut allowance = Allowance::new(place.rooms.rate(place.room.0), Instant::now());
+    loop {
+        match timeout(SILENCE, reader.next()).await.ok()??.ok()? {
+            Message::Binary(packet) => place.pass_on(packet, &mut allowance).await,
+            Message::Pong(_) | Message::Ping(_) => {}
+            Message::Text(_) | Message::Close(_) => return None,
+        }
+    }
+}
+
+async fn write_page(
+    mut writer: SplitSink<WebSocket, Message>,
+    mut arriving: Receiver<Bytes>,
+) -> Option<()> {
+    loop {
+        let message = match timeout(ASK, arriving.recv()).await {
+            Ok(packet) => Message::Binary(packet?),
+            Err(_) => Message::Ping(Bytes::new()),
+        };
+        timeout(SLOWNESS, writer.send(message)).await.ok()?.ok()?;
+    }
 }
 
 async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<()> {
@@ -192,7 +280,7 @@ async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<(
     loop {
         let read = async {
             let length = usize::from(reader.read_u16().await?);
-            if length > MAX_PACKET {
+            if length > place.room.0.max_packet() {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let mut packet = vec![0; length];
@@ -200,9 +288,7 @@ async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<(
             Ok::<_, io::Error>(packet)
         };
         let packet = timeout(SILENCE, read).await??;
-        if allowance.take(packet.len(), Instant::now()) {
-            place.pass_on(&packet.into());
-        }
+        place.pass_on(packet.into(), &mut allowance).await;
     }
 }
 
@@ -240,22 +326,24 @@ impl Allowance {
         }
     }
 
-    fn take(&mut self, bytes: usize, now: Instant) -> bool {
+    /// Zero if so many bytes can go now, which then count. Otherwise how long to wait before
+    /// trying again.
+    fn take(&mut self, bytes: usize, now: Instant) -> Duration {
         let back = (now - self.at).as_secs_f64() * self.rate;
         self.left = (self.left + back).min(self.rate);
         self.at = now;
-        let allowed = self.left >= bytes as f64;
-        if allowed {
-            self.left -= bytes as f64;
+        let missing = bytes as f64 - self.left;
+        if missing > 0.0 {
+            return Duration::from_secs_f64(missing / self.rate);
         }
-        allowed
+        self.left -= bytes as f64;
+        Duration::ZERO
     }
 }
 
 #[cfg(test)]
 mod tests {
     use tokio::io::{DuplexStream, duplex};
-    use tokio::time::sleep;
 
     use super::*;
 
@@ -429,12 +517,13 @@ mod tests {
     fn the_allowance_comes_back_with_time() {
         let start = Instant::now();
         let mut allowance = Allowance::new(MAX_RATE as u32, start);
-        assert!(allowance.take(MAX_RATE, start));
-        assert!(!allowance.take(1, start));
+        assert!(allowance.take(MAX_RATE, start).is_zero());
+        assert!(!allowance.take(1, start).is_zero());
         let half = start + Duration::from_millis(500);
-        assert!(!allowance.take(MAX_RATE / 2 + 1, half));
-        assert!(allowance.take(MAX_RATE / 2, half));
+        let wait = allowance.take(MAX_RATE / 2 + 1, half);
+        assert!((1..100).contains(&wait.as_micros()), "{wait:?}");
+        assert!(allowance.take(MAX_RATE / 2, half).is_zero());
         let later = half + Duration::from_secs(60);
-        assert!(!allowance.take(MAX_RATE + 1, later));
+        assert!(!allowance.take(MAX_RATE + 1, later).is_zero());
     }
 }

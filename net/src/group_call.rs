@@ -258,24 +258,8 @@ impl GroupCall {
     ) -> tacita_core::Result<Self> {
         let (commands, arriving) = mpsc::channel();
         let call = Self(commands);
-        let running = Running {
-            relay,
-            room,
-            seat: RoomId::new()?.to_bytes(),
-            cipher: Arc::new(Mutex::new(cipher)),
-            gathering: Gathering::new(entrance, Instant::now()),
-            muted: false,
-            half: None,
-            spoken: 0,
-            told: None,
-            on_event: Box::new(on_event),
-            itself: call.clone(),
-            attempt: 0,
-            joined: false,
-            line: None,
-            retry: None,
-            renewed: None,
-        };
+        let on_event = Box::new(on_event);
+        let running = Running::new(relay, room, cipher, entrance, on_event, call.clone())?;
         thread::spawn(move || running.run(&arriving));
         Ok(call)
     }
@@ -348,6 +332,34 @@ struct Running {
 }
 
 impl Running {
+    fn new(
+        relay: RelayAddress,
+        room: RoomId,
+        cipher: GroupCipher,
+        entrance: Entrance,
+        on_event: OnEvent,
+        itself: GroupCall,
+    ) -> tacita_core::Result<Self> {
+        Ok(Self {
+            relay,
+            room,
+            seat: RoomId::new()?.to_bytes(),
+            cipher: Arc::new(Mutex::new(cipher)),
+            gathering: Gathering::new(entrance, Instant::now()),
+            muted: false,
+            half: None,
+            spoken: 0,
+            told: None,
+            on_event,
+            itself,
+            attempt: 0,
+            joined: false,
+            line: None,
+            retry: None,
+            renewed: None,
+        })
+    }
+
     fn run(mut self, arriving: &Receiver<Command>) {
         self.join();
         let mut looked = Instant::now();
@@ -507,7 +519,7 @@ impl Running {
         if let Some(line) = &self.line
             && self.gathering.entered.is_some()
         {
-            line.leaving.say_goodbye(vec![LEAVES]);
+            line.leaving.insist(vec![LEAVES]);
         }
     }
 
@@ -712,5 +724,54 @@ mod tests {
         gathering.meet(someone(), start);
         assert!(!gathering.is_suspicious(start + SUSPICIOUS - INSTANT));
         assert!(gathering.is_suspicious(start + SUSPICIOUS));
+    }
+
+    /// One that never reaches a relay: what happens is told by the test.
+    fn running(entrance: Entrance) -> Running {
+        let mut client = Client::open(Store::in_memory().unwrap()).unwrap();
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        client.create_group(&relay, "x", "x").unwrap();
+        let group = client.chats().unwrap()[0].conversation.clone().unwrap();
+        let room = RoomId::new().unwrap();
+        let (relay, cipher) = client.enter_group_call(&group, room).unwrap();
+        let (commands, _) = mpsc::channel();
+        Running::new(
+            relay,
+            room,
+            cipher,
+            entrance,
+            Box::new(|_, _| {}),
+            GroupCall(commands),
+        )
+        .unwrap()
+    }
+
+    fn unreachable() -> Happened {
+        Happened::Joined(Err(Error::TooOld))
+    }
+
+    #[test]
+    fn only_who_wants_the_call_is_told_that_it_failed() {
+        let now = Instant::now();
+        let mut ringing = running(Entrance::Ring);
+        ringing.obey(Command::Line(0, unreachable()), now);
+        assert_eq!(ringing.gathering.phase, Phase::Reaching);
+        assert_eq!(ringing.retry, Some(now + RETRY));
+        let mut joining = running(Entrance::Join);
+        joining.obey(Command::Line(7, unreachable()), now);
+        assert_eq!(joining.gathering.phase, Phase::Reaching, "an old line");
+        joining.obey(Command::Line(0, unreachable()), now);
+        assert_eq!(joining.gathering.phase, Phase::Ended(Ending::Failed));
+    }
+
+    #[test]
+    fn the_old_key_is_forgotten_after_a_while() {
+        let mut running = running(Entrance::Start);
+        let now = Instant::now();
+        running.renewed = Some(now);
+        running.look_around(now + SEEN_BY_ALL - INSTANT);
+        assert!(running.renewed.is_some());
+        running.look_around(now + SEEN_BY_ALL);
+        assert!(running.renewed.is_none());
     }
 }

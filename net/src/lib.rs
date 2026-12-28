@@ -1,5 +1,6 @@
 //! Connects the core to the relay. Every app uses this, whatever its interface.
 
+pub mod browser;
 pub mod call;
 pub mod dns;
 #[cfg(test)]

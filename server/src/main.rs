@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 use tacita_relay::files::Files;
 use tacita_relay::limits::{Clients, Limits};
+use tacita_relay::page::Page;
 use tacita_relay::store::Store;
 use tacita_relay::tls::{RelayKey, TlsListener};
 
@@ -31,6 +32,14 @@ struct Args {
     /// the rest, and are poor below 60.
     #[arg(long, value_name = "KIB", default_value_t = 160, value_parser = clap::value_parser!(u32).range(8..=1024))]
     call_rate: u32,
+    /// Also serve the page that shows the chats of a phone in a browser. Put a web server
+    /// with a certificate in front of it, such as Caddy: without HTTPS browsers refuse it,
+    /// except on this same computer.
+    #[arg(long, value_name = "ADDRESS", requires = "web_files")]
+    web: Option<SocketAddr>,
+    /// The folder with the files of that page.
+    #[arg(long, value_name = "FOLDER", requires = "web")]
+    web_files: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -67,8 +76,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let public: String = key.public().iter().map(|b| format!("{b:02x}")).collect();
     println!("Relay ready. Clients reach it with --relay and this address:\n");
     println!("{public}@{address}\n");
+    let (app, page) = match args.web.zip(args.web_files) {
+        None => (tacita_relay::app(store, files, clients), None),
+        Some((address, folder)) => {
+            if !folder.join("index.html").is_file() {
+                return Err(format!("no page in {}", folder.display()).into());
+            }
+            let page = Page {
+                files: folder,
+                relay: key.public(),
+            };
+            let (app, routes) = tacita_relay::app_with_page(store, files, clients, &page);
+            let tcp = tokio::net::TcpListener::bind(address).await?;
+            println!("The page for browsers is on http://{}\n", tcp.local_addr()?);
+            (app, Some((tcp, routes)))
+        }
+    };
+    let serve_page = async {
+        match page {
+            Some((tcp, routes)) => tacita_relay::serve(tcp, routes).await,
+            None => std::future::pending().await,
+        }
+    };
     tokio::select! {
-        result = tacita_relay::serve(listener, tacita_relay::app(store, files, clients)) => result?,
+        result = tacita_relay::serve(listener, app) => result?,
+        result = serve_page => result?,
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())

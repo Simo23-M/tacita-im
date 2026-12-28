@@ -20,7 +20,7 @@ impl RoomId {
         random_bytes().map(Self)
     }
 
-    pub(crate) fn from_bytes(bytes: [u8; 16]) -> Self {
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(bytes)
     }
 

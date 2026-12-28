@@ -116,6 +116,11 @@ impl User {
         self.messenger.with_client(Client::unsent).unwrap()
     }
 
+    /// What has arrived and nobody has waited for.
+    pub fn received(&self) -> Vec<Update> {
+        self.updates.try_iter().collect()
+    }
+
     /// Waits for an update that `pick` accepts, ignoring the others.
     pub fn wait<T>(&self, pick: impl Fn(Update) -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(20);
