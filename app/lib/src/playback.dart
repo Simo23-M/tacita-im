@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
@@ -248,7 +248,10 @@ class VideoFrame extends StatelessWidget {
       height: max(height, 1).toDouble(),
       child: RotatedBox(
         quarterTurns: texture.turns,
-        child: Texture(textureId: texture.id),
+        // In a page there are elements and not textures.
+        child: kIsWeb
+            ? HtmlElementView(viewType: videoElement, key: ValueKey(texture.id))
+            : Texture(textureId: texture.id),
       ),
     ),
   );

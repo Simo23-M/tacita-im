@@ -27,6 +27,7 @@ There are no dates. A phase ends when its exit criterion is met.
   and [public ids](adr/0027-public-ids.md), without a directory.
 - **Phase 6, in advance:** [voice](adr/0028-calls.md) and [video calls](adr/0029-video-calls.md)
   between two people, and [voice calls in groups](adr/0031-group-calls.md).
+- **Phase 5, in advance:** the chats of a phone in a [browser](adr/0033-browser.md).
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
 

@@ -16,6 +16,7 @@ Flutter screens on top of the Rust core, for Android and Linux.
 | `lib/src/system.dart` | What Dart asks the system: notifications, running in the background |
 | `android/app/src/main/kotlin` | Android's side of it, and the background service ([ADR 0015](../docs/adr/0015-notifications.md)) |
 | `linux/runner` | The Linux side, with the window ([ADR 0019](../docs/adr/0019-linux-app.md)) |
+| `lib/src/browser`, `lib/main_web.dart` | The chats of this device in a browser ([ADR 0033](../docs/adr/0033-browser.md)) |
 | `linux/package` | The package for Debian and Ubuntu |
 | `lib/src/layout.dart` | One column or two, depending on the window |
 | `lib/src/open.dart` | The database key, kept by the system |
@@ -82,6 +83,41 @@ It needs a keyring, such as GNOME Keyring or KWallet: most desktops have one. Th
 messages are in `~/.local/share/im.tacita.app`, and removing the package leaves them
 there.
 
+## Try it in a browser
+
+The page shows the chats of a phone or a computer that has the app. It needs the same relay,
+which also serves the page. To build it:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+cargo install wasm-bindgen-cli --locked --version 0.2.130
+```
+
+```bash
+tool/build_page.sh
+```
+
+Then give the relay two more arguments, and open <http://127.0.0.1:8081> on the same
+computer:
+
+```bash
+cargo run -p tacita-relay -- --web 127.0.0.1:8081 --web-files build/web
+```
+
+In the app choose "Use in a browser" from the menu, and scan the code or paste it.
+
+From any other computer browsers want HTTPS. A web server such as
+[Caddy](https://caddyserver.com) finds a certificate by itself:
+
+```
+chats.example.com {
+	reverse_proxy 127.0.0.1:8081
+}
+```
+
 ## Tests
 
 Once after cloning, to fetch the packages and generate the texts:
@@ -99,7 +135,19 @@ flutter test
 The whole app with the real core. Start a relay and use the address it prints:
 
 ```bash
-flutter test integration_test -d linux --dart-define=RELAY=ADDRESS
+flutter test integration_test/two_people_test.dart -d linux --dart-define=RELAY=ADDRESS
+```
+
+The screens as they are in the page:
+
+```bash
+flutter test --dart-define=BROWSER=true
+```
+
+The whole app and the page, in a real browser. It needs the page, Node.js and Playwright:
+
+```bash
+../.github/in-browser.sh
 ```
 
 ## Changing what Dart can call

@@ -82,6 +82,7 @@ These limits must be stated plainly to users.
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
+| The relay, when a browser is linked | That two IP addresses are the phone and the browser of one person, when, and how much passes between them |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
 | A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |
 | SMS provider (opt-in) | Phone numbers being verified |
@@ -99,8 +100,10 @@ relay, IP addresses and timing still can.
 ## Platform caveats
 
 - **Web:** whoever serves the page can change the code on any visit, so the web
-  client cannot fully protect against a malicious operator. It is offered as a
-  linked device, with a visible warning.
+  client cannot fully protect against a malicious operator. The page is a window on a
+  phone: it has none of its keys, keeps nothing, and the phone can close it at any time
+  ([ADR 0033](adr/0033-browser.md)). While it is open, a page that has been changed could
+  read what it shows and write in the owner's name.
 - **Bluetooth mesh:** nearby observers can detect that a device runs Tacita and
   may track it. Needs its own threat model before implementation.
 

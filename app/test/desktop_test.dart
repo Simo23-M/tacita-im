@@ -102,6 +102,14 @@ void main() {
     expect(find.byType(BackButton), findsNothing);
   });
 
+  testWidgets('screen readers find both sides', variant: linux, (tester) async {
+    final handle = tester.ensureSemantics();
+    await start(tester, null);
+    expect(find.semantics.byLabel(RegExp('Bob')), findsOne);
+    expect(find.semantics.byLabel('Choose a chat'), findsOne);
+    handle.dispose();
+  });
+
   testWidgets('without chats there is no list', variant: linux, (tester) async {
     await start(tester, FakeSystem(), chats: []);
     expect(find.text('No chats yet'), findsOneWidget);

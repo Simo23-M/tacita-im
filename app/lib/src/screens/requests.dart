@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/strings.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../readable_text.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
@@ -127,7 +128,7 @@ class _Request extends StatelessWidget {
             style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
           ),
           const SizedBox(height: 12),
-          SelectableText(
+          ReadableText(
             request.text,
             style: const TextStyle(fontSize: 16, height: 1.35),
           ),

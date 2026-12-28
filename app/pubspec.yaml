@@ -1,7 +1,7 @@
 name: tacita
 description: "Private messenger. Experimental and not audited."
 publish_to: 'none'
-version: 0.16.0+17
+version: 0.17.0+18
 
 environment:
   sdk: ^3.14.4
@@ -15,11 +15,15 @@ dependencies:
   # The same version as in rust/Cargo.toml and in the code generator.
   flutter_rust_bridge: 2.13.0
   flutter_secure_storage: ^11.2.0
+  # Only for the page: see lib/main_web.dart.
+  flutter_web_plugins:
+    sdk: flutter
   intl: any
   material_ui: ^1.1.0
   path_provider: ^2.1.7
   tacita_app:
     path: rust_builder
+  web: ^1.1.1
 
 dev_dependencies:
   camera_platform_interface: ^2.15.1

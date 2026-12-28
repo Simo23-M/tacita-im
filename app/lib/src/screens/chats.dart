@@ -1,9 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../badge.dart';
+import '../browser/remote.dart';
 import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
@@ -50,6 +50,11 @@ class ChatList extends StatelessWidget {
     final model = ModelScope.of(context);
     final strings = Strings.of(context);
     final chats = model.chats;
+    // This is itself in a browser.
+    final page = switch (model.tacita) {
+      final RemoteTacita page => page,
+      _ => null,
+    };
     NavigatorState navigate() =>
         navigator?.currentState ?? Navigator.of(context);
     return Scaffold(
@@ -89,13 +94,17 @@ class ChatList extends StatelessWidget {
               for (final (label, screen) in [
                 (strings.publicId, const PublicIdScreen()),
                 (strings.companyMode, const CompanyScreen()),
-                // Not from a page that is itself linked.
-                if (!kIsWeb) (strings.browser, const BrowserScreen()),
+                if (page == null) (strings.browser, const BrowserScreen()),
                 (strings.report, ReportScreen(system: model.system)),
               ])
                 MenuItemButton(
                   onPressed: () => navigate().open(screen),
                   child: Text(label),
+                ),
+              if (page != null)
+                MenuItemButton(
+                  onPressed: page.bye,
+                  child: Text(strings.browserStop),
                 ),
             ],
             builder: (_, menu, _) => IconButton(
@@ -351,6 +360,9 @@ class ConnectionBanner extends StatelessWidget {
         strings.problemWrongRelay,
         error,
       ),
+      AppModel(:final RemoteTacita tacita, connection: ConnectionStatus.offline)
+          when !tacita.linked =>
+        (strings.pageAway, error),
       AppModel(connection: ConnectionStatus.offline) => (
         strings.bannerOffline,
         Palette.of(context).muted,

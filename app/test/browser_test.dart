@@ -263,16 +263,15 @@ void main() {
     });
 
     test('says goodbye, or is told', () async {
-      remote.bye();
-      expect(toHost, isEmpty);
-      host.greet(AppUpdate.online);
-      deliver();
-      remote.bye();
-      await answer();
-      expect(ends, 1);
       host.bye();
       deliver();
-      expect(ends, 2);
+      expect((ends, remote.linked), (1, false));
+      host.greet(AppUpdate.online);
+      deliver();
+      expect(remote.linked, isTrue);
+      remote.bye();
+      await answer();
+      expect((ends, remote.linked), (3, false), reason: 'here and there');
     });
 
     testWidgets('reads pictures by itself', (tester) async {

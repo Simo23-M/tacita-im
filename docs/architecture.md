@@ -35,6 +35,10 @@ collected, or expire ([ADR 0024](adr/0024-files.md)).
 a group, and it passes the packets of a call between them ([ADR 0028](adr/0028-calls.md),
 [ADR 0031](adr/0031-group-calls.md)).
 
+**The page.** The same Flutter screens compiled for browsers, without the core. It asks a
+phone or a computer for everything it shows, through a room of the relay and with keys that
+come from a QR code ([ADR 0033](adr/0033-browser.md)).
+
 **Directory.** A separate service with a separate database, used only by people
 who choose a username or phone number.
 

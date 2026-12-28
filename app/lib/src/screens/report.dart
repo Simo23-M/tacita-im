@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/strings.dart';
 import '../file_view.dart';
 import '../layout.dart';
+import '../readable_text.dart';
 import '../report.dart';
 import '../system.dart';
 import '../theme.dart';
@@ -113,7 +114,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   color: Palette.of(context).received,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: SelectableText(
+                child: ReadableText(
                   details.text(),
                   style: const TextStyle(fontSize: 13),
                 ),

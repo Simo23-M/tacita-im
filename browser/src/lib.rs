@@ -398,6 +398,31 @@ mod tests {
     }
 
     #[test]
+    fn nothing_leaves_before_the_other_end_is_proven() {
+        let mut browser = Browser::new(RELAY).unwrap();
+        let mut phone = Phone::new(browser.code()).unwrap();
+        let welcome = reply(browser.receive(&phone.enter().unwrap()));
+        let proof = reply(phone.receive(&welcome));
+        // Both have the keys, and neither knows whether the other has them too.
+        assert_eq!(browser.seal(b"x"), Err(Error::Broken));
+        assert_eq!(phone.seal(b"x"), Err(Error::Broken));
+        assert_eq!(browser.receive(&proof), Ok(Received::Linked));
+        assert!(browser.seal(b"x").is_ok());
+        assert_eq!(phone.seal(b"x"), Err(Error::Broken));
+    }
+
+    #[test]
+    fn the_room_depends_on_the_whole_code() {
+        let code = Browser::new(RELAY).unwrap().code;
+        let mut other = code.clone();
+        other.secret[0] ^= 1;
+        assert_ne!(code.room(), other.room());
+        let mut other = code.clone();
+        other.public[0] ^= 1;
+        assert_ne!(code.room(), other.room());
+    }
+
+    #[test]
     fn messages_go_both_ways() {
         let (mut browser, mut phone) = pair();
         for length in [1, 509, 510, 16_381, 16_382, 100_000] {

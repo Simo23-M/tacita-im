@@ -19,4 +19,4 @@ done
 
 cd app
 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run --auto-servernum \
-  flutter test integration_test -d linux --dart-define=RELAY="$address"
+  flutter test integration_test/two_people_test.dart -d linux --dart-define=RELAY="$address"

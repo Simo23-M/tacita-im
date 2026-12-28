@@ -50,7 +50,11 @@ class AppLayout extends StatelessWidget {
                   ),
                 ),
                 const VerticalDivider(),
-                Expanded(child: child),
+                Expanded(
+                  // Screens hide what is behind them from screen readers. The list is not
+                  // behind but beside, so this must stop there.
+                  child: Semantics(container: true, child: child),
+                ),
               ],
             )
           : child,

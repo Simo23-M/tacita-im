@@ -15,6 +15,7 @@ import '../media_image.dart';
 import '../model.dart';
 import '../playback.dart';
 import '../player.dart';
+import '../readable_text.dart';
 import '../problem.dart';
 import '../qr_view.dart';
 import '../recorder.dart';
@@ -1227,7 +1228,7 @@ class _Bubble extends StatelessWidget {
                     padding: file == null
                         ? EdgeInsets.zero
                         : const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                    child: SelectableText(
+                    child: ReadableText(
                       message.text,
                       style: const TextStyle(fontSize: 16, height: 1.35),
                     ),

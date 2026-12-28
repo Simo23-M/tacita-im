@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/strings.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../readable_text.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'new_chat.dart';
@@ -177,7 +178,7 @@ class _CopyableState extends State<_Copyable> {
           ),
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 12),
-            child: SelectableText(
+            child: ReadableText(
               widget.text,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
             ),

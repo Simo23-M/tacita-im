@@ -118,6 +118,9 @@ class Player extends ChangeNotifier {
   }
 }
 
+/// Where a page shows the video that is playing.
+const videoElement = 'tacita-video';
+
 class VideoTexture {
   const VideoTexture(this.id, this.turns);
 

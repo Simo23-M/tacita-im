@@ -6,6 +6,7 @@ import '../../l10n/strings.dart';
 import '../badge.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../readable_text.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
@@ -292,7 +293,7 @@ class _Code extends StatelessWidget {
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: AlignmentDirectional.centerStart,
-            child: SelectableText(
+            child: ReadableText(
               rows.join('\n'),
               style: const TextStyle(
                 fontFamily: 'monospace',

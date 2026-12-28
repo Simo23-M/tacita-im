@@ -726,16 +726,17 @@ mod tests {
         assert!(gathering.is_suspicious(start + SUSPICIOUS));
     }
 
-    /// One that never reaches a relay: what happens is told by the test.
-    fn running(entrance: Entrance) -> Running {
+    /// One that never reaches a relay: what happens is told by the test. With another key.
+    fn running(entrance: Entrance) -> (Running, GroupKey) {
         let mut client = Client::open(Store::in_memory().unwrap()).unwrap();
         let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
         client.create_group(&relay, "x", "x").unwrap();
         let group = client.chats().unwrap()[0].conversation.clone().unwrap();
         let room = RoomId::new().unwrap();
         let (relay, cipher) = client.enter_group_call(&group, room).unwrap();
+        let key = client.group_call_key(&group, room).unwrap();
         let (commands, _) = mpsc::channel();
-        Running::new(
+        let running = Running::new(
             relay,
             room,
             cipher,
@@ -743,7 +744,8 @@ mod tests {
             Box::new(|_, _| {}),
             GroupCall(commands),
         )
-        .unwrap()
+        .unwrap();
+        (running, key)
     }
 
     fn unreachable() -> Happened {
@@ -753,11 +755,11 @@ mod tests {
     #[test]
     fn only_who_wants_the_call_is_told_that_it_failed() {
         let now = Instant::now();
-        let mut ringing = running(Entrance::Ring);
+        let (mut ringing, _) = running(Entrance::Ring);
         ringing.obey(Command::Line(0, unreachable()), now);
         assert_eq!(ringing.gathering.phase, Phase::Reaching);
         assert_eq!(ringing.retry, Some(now + RETRY));
-        let mut joining = running(Entrance::Join);
+        let (mut joining, _) = running(Entrance::Join);
         joining.obey(Command::Line(7, unreachable()), now);
         assert_eq!(joining.gathering.phase, Phase::Reaching, "an old line");
         joining.obey(Command::Line(0, unreachable()), now);
@@ -766,9 +768,12 @@ mod tests {
 
     #[test]
     fn the_old_key_is_forgotten_after_a_while() {
-        let mut running = running(Entrance::Start);
+        let (mut running, key) = running(Entrance::Start);
         let now = Instant::now();
-        running.renewed = Some(now);
+        assert!(
+            running.obey(Command::Renew(key), now),
+            "the others are told"
+        );
         running.look_around(now + SEEN_BY_ALL - INSTANT);
         assert!(running.renewed.is_some());
         running.look_around(now + SEEN_BY_ALL);

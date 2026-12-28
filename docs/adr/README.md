@@ -37,3 +37,4 @@ add a new record that supersedes the old one.
 | [0030](0030-formats.md) | Formats of photos and videos | Accepted for development |
 | [0031](0031-group-calls.md) | Group calls | Accepted for development |
 | [0032](0032-problem-reports.md) | Problem reports | Accepted for development |
+| [0033](0033-browser.md) | The chats of a phone in a browser | Accepted for development |

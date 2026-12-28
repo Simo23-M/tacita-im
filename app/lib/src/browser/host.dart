@@ -86,6 +86,8 @@ _Method _reads(_Run run) => (changes: false, run: run);
 _Method _changes(_Run run) => (changes: true, run: run);
 
 final _methods = <String, _Method>{
+  // Asked now and then, to know whether this device is still there.
+  'here': _reads((_, _) async => null),
   'chats': _reads((tacita, _) => tacita.chats()),
   'messages': _reads(
     (tacita, from) => tacita.messages(chat: from.next(), limit: from.integer()),

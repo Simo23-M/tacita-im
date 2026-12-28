@@ -14,7 +14,7 @@ class RemoteTacita implements Tacita {
   /// Called only between a greeting and [lost].
   final void Function(Uint8List message) _say;
 
-  /// The device has ended it.
+  /// It is over: the device has said so, or this page.
   final void Function() onBye;
 
   final _updates = StreamController<AppUpdate>();
@@ -54,12 +54,24 @@ class RemoteTacita implements Tacita {
     }
   }
 
-  /// The connection is lost. The questions wait for the next greeting.
-  void lost() => _linked = false;
+  /// Whether the device can be asked now.
+  bool get linked => _linked;
 
+  /// The connection is lost. The questions wait for the next greeting.
+  void lost() {
+    if (!_linked) return;
+    _linked = false;
+    _updates.add(AppUpdate.offline);
+  }
+
+  /// Answered as soon as the device is there.
+  Future<void> here() => _ask('here');
+
+  /// Ends it from this side.
   void bye() {
     if (_linked) _say(pack([Say.bye]));
     _linked = false;
+    onBye();
   }
 
   Future<T> _ask<T>(String method, [List<Object?> arguments = const []]) async {
