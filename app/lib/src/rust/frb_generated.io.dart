@@ -119,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite dco_decode_box_autoadd_group_invite(dynamic raw);
 
   @protected
+  NoCamera dco_decode_box_autoadd_no_camera(dynamic raw);
+
+  @protected
   PastCall dco_decode_box_autoadd_past_call(dynamic raw);
 
   @protected
@@ -251,6 +254,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Sticker> dco_decode_list_sticker(dynamic raw);
 
   @protected
+  NoCamera dco_decode_no_camera(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -279,6 +285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GroupInvite? dco_decode_opt_box_autoadd_group_invite(dynamic raw);
+
+  @protected
+  NoCamera? dco_decode_opt_box_autoadd_no_camera(dynamic raw);
 
   @protected
   PastCall? dco_decode_opt_box_autoadd_past_call(dynamic raw);
@@ -426,6 +435,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite sse_decode_box_autoadd_group_invite(SseDeserializer deserializer);
 
   @protected
+  NoCamera sse_decode_box_autoadd_no_camera(SseDeserializer deserializer);
+
+  @protected
   PastCall sse_decode_box_autoadd_past_call(SseDeserializer deserializer);
 
   @protected
@@ -562,6 +574,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Sticker> sse_decode_list_sticker(SseDeserializer deserializer);
 
   @protected
+  NoCamera sse_decode_no_camera(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -596,6 +611,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GroupInvite? sse_decode_opt_box_autoadd_group_invite(
     SseDeserializer deserializer,
   );
+
+  @protected
+  NoCamera? sse_decode_opt_box_autoadd_no_camera(SseDeserializer deserializer);
 
   @protected
   PastCall? sse_decode_opt_box_autoadd_past_call(SseDeserializer deserializer);
@@ -776,6 +794,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_no_camera(
+    NoCamera self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_past_call(
     PastCall self,
     SseSerializer serializer,
@@ -944,6 +968,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_sticker(List<Sticker> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_no_camera(NoCamera self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -989,6 +1016,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_group_invite(
     GroupInvite? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_no_camera(
+    NoCamera? self,
     SseSerializer serializer,
   );
 

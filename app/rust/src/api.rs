@@ -21,7 +21,7 @@ use tacita_core::store::{Secret, Store};
 use tacita_media::Frames;
 use tacita_net::browser::{self as link, BrowserLink};
 use tacita_net::call::{Ending, Phase};
-use tacita_net::group_call::Attendee;
+use tacita_net::group_call::{self, Attendee};
 use tacita_net::messenger::{self, CallStatus, Messenger, Update};
 use tacita_net::{dns, relay};
 
@@ -205,10 +205,12 @@ pub struct CallInfo {
     pub talked: u32,
     /// The other person's camera is on. While it rings, it will be.
     pub films: bool,
-    /// The other app can receive pictures. Known only while talking.
+    /// The other app can receive pictures. Known only while talking, and not in a group.
     pub sees: bool,
     /// Who else is in the call, if it is of a group.
     pub people: Option<Vec<CallPerson>>,
+    /// Why this device cannot film now, in a group.
+    pub no_camera: Option<NoCamera>,
     /// Why it could not start.
     pub problem: Option<Problem>,
 }
@@ -219,6 +221,19 @@ pub struct CallPerson {
     pub id: String,
     pub name: String,
     pub muted: bool,
+    /// Their camera is on.
+    pub films: bool,
+    /// It is on the screen, but this network is too slow for it now.
+    pub paused: bool,
+}
+
+/// Why nobody can see this device's camera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCamera {
+    /// Too many others are on.
+    TooMany,
+    /// The relay must be updated.
+    OldRelay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -555,7 +570,7 @@ impl Tacita {
                 Update::Voice(from, number, packet) => {
                     return sound::arrived(from, number, packet);
                 }
-                Update::Picture(picture) => return picture::arrived(picture),
+                Update::Picture(from, picture) => return picture::arrived(from, picture),
                 Update::Call(status) => {
                     sound::follow(&status, known.get().unwrap_or(&Weak::new()));
                     *lock(&last_call) = Some(status);
@@ -714,7 +729,7 @@ impl Tacita {
 
     /// Calls the other person, or enters the call of a group, starting it if there is none.
     /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
-    /// camera is on: groups have no pictures.
+    /// camera is on, unless it is a group: there it is seen by those who come.
     pub fn start_call(&self, chat: String, video: bool) -> Result<(), Problem> {
         let chat = self.find(&chat)?;
         let conversation = chat.conversation.ok_or(Problem::NoCalls)?;
@@ -763,6 +778,8 @@ impl Tacita {
                 id: call_id(attendee.tag.to_number()),
                 name: member.map_or_else(|| short_code(&attendee.who), shown),
                 muted: attendee.muted,
+                films: attendee.films,
+                paused: attendee.paused,
             }
         };
         let call = lock(&self.call);
@@ -778,6 +795,10 @@ impl Tacita {
                 talked: u32::try_from(status.state.talked.as_secs()).unwrap_or(u32::MAX),
                 films: status.state.films,
                 sees: status.state.sees,
+                no_camera: status.no_camera.map(|why| match why {
+                    group_call::NoCamera::TooMany => NoCamera::TooMany,
+                    group_call::NoCamera::OldRelay => NoCamera::OldRelay,
+                }),
                 problem: status.problem.as_ref().map(from_relay),
             })
         }))
@@ -801,12 +822,20 @@ impl Tacita {
 
     /// Says whether this device's camera is on.
     pub fn film_call(&self, filming: bool) {
-        picture::film(filming);
+        self.messenger.film(filming);
     }
 
-    /// Says whether the other person's camera is on the screen. Without, nothing is sent.
-    pub fn look_at_call(&self, looking: bool) {
-        picture::look(looking);
+    /// The camera of someone is on the screen: until then nothing arrives from it. `person`
+    /// is as in [`CallPerson::id`], or missing in a call between two. What arrives is taken
+    /// from `lane`, a number never used before.
+    pub fn look_at_call(&self, person: Option<String>, lane: i32) {
+        let from = person.and_then(|id| u64::from_str_radix(&id, 16).ok());
+        picture::look(lane, from.unwrap_or(0));
+    }
+
+    /// It is no longer there.
+    pub fn look_away(&self, lane: i32) {
+        picture::look_away(lane);
     }
 
     /// Asks for a file that was not fetched alone, or tries again.

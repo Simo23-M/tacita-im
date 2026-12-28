@@ -26,7 +26,8 @@ There are no dates. A phase ends when its exit criterion is met.
 - **Phase 4, in advance:** [writing before the other person joins](adr/0026-first-messages.md)
   and [public ids](adr/0027-public-ids.md), without a directory.
 - **Phase 6, in advance:** [voice](adr/0028-calls.md) and [video calls](adr/0029-video-calls.md)
-  between two people, and [voice calls in groups](adr/0031-group-calls.md).
+  between two people, and [calls in groups](adr/0031-group-calls.md), with
+  [cameras](adr/0034-group-video.md) too.
 - **Phase 5, in advance:** the chats of a phone in a [browser](adr/0033-browser.md).
 
 Until the audit is complete, Tacita is experimental and must say so in the app.
@@ -39,9 +40,6 @@ there it can only be relied on with the app open.
 **Third-party relays.** Forwarding between relays must be mandatory first, so a
 contact running a relay cannot learn anyone's IP address
 ([ADR 0007](adr/0007-ip-addresses.md)).
-
-**Video in group calls.** Always through the relay, like
-[the voice](adr/0031-group-calls.md), because direct calls reveal IP addresses.
 
 **Advertising.** A separate section, off by default. People choose their own
 categories, which stay on the device. The app downloads the whole catalogue and

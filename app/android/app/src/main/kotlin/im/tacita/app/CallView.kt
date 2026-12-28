@@ -13,10 +13,11 @@ import java.util.concurrent.FutureTask
 import kotlin.concurrent.thread
 
 /**
- * Draws on [screen], which this frees, what the camera of the other person sees. Pictures are
+ * Draws on [screen], which this frees, what the camera of a person sees. Pictures are
  * decoded by Android in a process of its own, where a malicious one can do little.
  */
 class CallView(
+    private val lane: Int,
     private val screen: SurfaceProducer,
     /** Called from the main thread when the pictures have a new width and height. */
     private val onSize: (Int, Int) -> Unit,
@@ -43,7 +44,7 @@ class CallView(
         val size = IntArray(2)
         try {
             while (open) {
-                val picture = NativeVideo.take(size)
+                val picture = NativeVideo.take(lane, size)
                 if (picture != null) {
                     val alone = size[0] > 0
                     if (alone && (codec == null || !size.contentEquals(last))) {
@@ -53,7 +54,7 @@ class CallView(
                     }
                     if (codec != null && !decode(picture)) {
                         release()
-                        NativeVideo.startAgain()
+                        NativeVideo.startAgain(lane)
                     }
                 }
                 draw(0)

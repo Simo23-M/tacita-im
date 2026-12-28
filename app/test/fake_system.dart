@@ -303,8 +303,9 @@ class FakeVideo {
   /// Which camera is open: `front` or `back`.
   String? filming;
 
-  /// Whether what arrives is being drawn.
-  bool looking = false;
+  /// Where what arrives is being drawn.
+  final lanes = <int>[];
+  bool get looking => lanes.isNotEmpty;
 
   late WidgetTester _tester;
 
@@ -316,9 +317,16 @@ class FakeVideo {
     );
   }
 
-  /// The first picture, of this camera (`filmed`) or of the other (`seen`).
-  Future<void> show(WidgetTester tester, String what, Size size) async {
+  /// The first picture, of this camera (`filmed`) or of another (`seen`), the last to be
+  /// looked at unless `lane` says which.
+  Future<void> show(
+    WidgetTester tester,
+    String what,
+    Size size, {
+    int? lane,
+  }) async {
     await _call(tester, _name, what, {
+      if (what == 'seen') 'lane': lane ?? lanes.last,
       'width': size.width.round(),
       'height': size.height.round(),
     });
@@ -345,11 +353,12 @@ class FakeVideo {
       case 'stop':
         filming = null;
       case 'look':
+        final lane = call.arguments as int;
+        lanes.add(lane);
         if (early) await show(_tester, 'seen', const Size(480, 640));
-        looking = true;
-        return 8;
+        return 1000 + lane;
       case 'lookAway':
-        looking = false;
+        lanes.remove(call.arguments);
     }
     return null;
   }

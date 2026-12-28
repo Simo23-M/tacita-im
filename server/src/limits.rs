@@ -62,7 +62,8 @@ impl Default for Limits {
             bytes: budget(32 * 1024 * 1024, DAY),
             files: budget(1024 * 1024 * 1024, DAY),
             connections: 512,
-            calls: 16,
+            // Eight for each person: the voice, their camera, and those they see.
+            calls: 64,
             call_rate: 160 * 1024,
         }
     }

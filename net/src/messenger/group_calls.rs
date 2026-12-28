@@ -36,6 +36,7 @@ impl Shared {
             state: State::new(Phase::Reaching),
             record,
             muted: false,
+            films: false,
         });
         Ok(())
     }
@@ -61,6 +62,9 @@ impl Shared {
             group_call::Event::Voice(from, number, voice) => {
                 (this.on_update)(Update::Voice(from.to_number(), number, voice));
             }
+            group_call::Event::Picture(from, picture) => {
+                (this.on_update)(Update::Picture(from.to_number(), picture));
+            }
             group_call::Event::Changed(state) => {
                 // Kept until the call no longer needs this.
                 let _ = &turn;
@@ -80,6 +84,7 @@ impl Shared {
                         ..State::new(state.phase)
                     },
                     people: Some(state.people),
+                    no_camera: state.no_camera,
                     problem: problem.take(),
                 };
                 this.group_call_changed(room, record, status);
@@ -157,6 +162,7 @@ impl Shared {
         };
         let call = self.run_group_call(group, to.room, Entrance::Join, Some(to.record))?;
         call.mute(old.muted);
+        call.film(old.films);
         old.call.leave();
         old.call = AnyCall::Group(call);
         old.room = to.room;
@@ -192,6 +198,7 @@ impl Shared {
             state: State::new(Phase::Ringing),
             record,
             muted: false,
+            films: false,
         });
         true
     }

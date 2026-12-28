@@ -53,15 +53,10 @@ class ChatScreen extends StatelessWidget {
               icon: const Icon(Icons.block),
               onPressed: () => unawaited(blockChat(context, chat)),
             ),
-          if (chat
-              case ChatSummary(
-                :final group,
-                company: null,
-                state: ChatState.ready,
-              )
+          if (chat case ChatSummary(company: null, state: ChatState.ready)
               when model.system?.canCall ?? false)
             for (final (video, name, icon) in [
-              if (!group) (true, strings.callVideo, Icons.videocam_outlined),
+              (true, strings.callVideo, Icons.videocam_outlined),
               (false, strings.call, Icons.call_outlined),
             ])
               IconButton(

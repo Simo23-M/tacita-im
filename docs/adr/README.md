@@ -38,3 +38,4 @@ add a new record that supersedes the old one.
 | [0031](0031-group-calls.md) | Group calls | Accepted for development |
 | [0032](0032-problem-reports.md) | Problem reports | Accepted for development |
 | [0033](0033-browser.md) | The chats of a phone in a browser | Accepted for development |
+| [0034](0034-group-video.md) | Video in group calls | Accepted for development |

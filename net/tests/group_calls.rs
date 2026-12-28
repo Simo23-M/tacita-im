@@ -15,6 +15,7 @@ use tacita_core::content::{Content, PastGroupCall};
 use tacita_core::device::ConversationId;
 use tacita_core::group_call::Tag;
 use tacita_net::call::{Ending, Phase};
+use tacita_net::group_call::{Attendee, NoCamera};
 use tacita_net::messenger::{CallStatus, Error, Update};
 use tacita_net::relay;
 use tacita_relay::tls::RelayKey;
@@ -131,6 +132,188 @@ fn check_voice(from: &User, to: &[&User], voice: &[u8]) -> Vec<u64> {
         heard.store(true, Ordering::Relaxed);
         from
     })
+}
+
+/// Alice, Bob and Carol, talking. With how the others know each of them.
+fn talk(users: &[User; 3], id: &ConversationId) -> [u64; 3] {
+    let [alice, bob, carol] = users;
+    alice.messenger.call_group(id).unwrap();
+    for user in [bob, carol] {
+        wait_phase(user, Phase::Ringing);
+        user.messenger.answer();
+    }
+    let identities = [alice, bob, carol].map(|user| {
+        let identity = user.messenger.with_client(Client::identity).unwrap();
+        (user, identity)
+    });
+    let [alices, bobs, carols] = [alice, bob, carol].map(|user| {
+        let status = wait_call(user, |status| {
+            let people = status.people.as_ref().unwrap();
+            status.state.phase == Phase::Talking && people.len() == 2
+        });
+        status.people.unwrap()
+    });
+    let find = |people: &[Attendee], who: usize| {
+        let mut people = people.iter();
+        let person = people.find(|person| person.who == identities[who].1);
+        person.unwrap().tag.to_number()
+    };
+    let tags = [find(&bobs, 0), find(&alices, 1), find(&alices, 2)];
+    assert_eq!(tags[0], find(&carols, 0));
+    tags
+}
+
+/// One that stands alone, in the only part that is looked at before a decoder.
+fn key_picture(length: usize) -> Vec<u8> {
+    let mut picture = vec![0x10, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01];
+    picture.resize(length, 7);
+    picture
+}
+
+/// Films until all the others have seen so many pictures in a row, whose first bytes say
+/// which they are. Returns the sizes that were asked for.
+fn check_pictures(from: &User, tag: u64, to: &[&User], count: u8) -> Vec<u16> {
+    // Nothing is left of those before.
+    thread::sleep(Duration::from_millis(100));
+    to.iter().for_each(|user| drop(user.received()));
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let (messenger, done) = (&from.messenger, &done);
+        let camera = scope.spawn(move || {
+            let (mut number, mut sides) = (0u8, Vec::new());
+            while !done.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(10));
+                let call = messenger.active_call().unwrap();
+                let Some(order) = call.next_picture() else {
+                    continue;
+                };
+                sides.push(order.side);
+                number = number.wrapping_add(1);
+                call.show(if order.key {
+                    key_picture(5000)
+                } else {
+                    vec![1, number, 9]
+                });
+            }
+            sides
+        });
+        for user in to {
+            let (mut last, mut seen) = (None, 0);
+            while seen < count {
+                let data = user.wait(|update| match update {
+                    Update::Picture(who, picture) if who == tag => Some(picture.data),
+                    _ => None,
+                });
+                if let [1, number, 9] = data[..] {
+                    let follows = last.is_none_or(|last: u8| last.wrapping_add(1) == number);
+                    assert!(follows, "{last:?} {number}");
+                    last = Some(number);
+                    seen += 1;
+                } else {
+                    assert_eq!(data, key_picture(5000));
+                    (last, seen) = (None, 0);
+                }
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        camera.join().unwrap()
+    })
+}
+
+fn filming(status: &CallStatus) -> Vec<u64> {
+    let people = status.people.iter().flatten();
+    let on = people.filter(|person| person.films);
+    on.map(|person| person.tag.to_number()).collect()
+}
+
+#[test]
+fn a_group_sees_whoever_films() {
+    let (_runtime, users, id) = start();
+    let [alice_is, bob_is, carol_is] = talk(&users, &id);
+    let [alice, bob, carol] = &users;
+    alice.messenger.film(true);
+    for user in [bob, carol] {
+        wait_call(user, |status| filming(status) == [alice_is]);
+    }
+    // Nobody looks yet: nothing leaves.
+    thread::sleep(Duration::from_millis(500));
+    let call = |user: &User| user.messenger.active_call().unwrap();
+    assert_eq!(call(alice).next_picture(), None);
+    for user in [bob, carol] {
+        call(user).look(alice_is, true);
+    }
+    let sides = check_pictures(alice, alice_is, &[bob, carol], 30);
+    assert!(sides.iter().all(|side| *side == 640));
+    // The voice has its own way.
+    check_voice(bob, &[alice, carol], b"ti vedo");
+
+    // A decoder that is lost gets another that stands alone.
+    call(bob).start_again(alice_is);
+    check_pictures(alice, alice_is, &[bob], 5);
+
+    // All three, seen by all.
+    for user in [bob, carol] {
+        user.messenger.film(true);
+    }
+    wait_call(alice, |status| filming(status).len() == 2);
+    for (user, tags) in [(alice, [bob_is, carol_is]), (bob, [alice_is, carol_is])] {
+        for tag in tags {
+            call(user).look(tag, true);
+        }
+    }
+    call(carol).look(bob_is, true);
+    let sides = check_pictures(bob, bob_is, &[alice, carol], 20);
+    assert_eq!(sides.last(), Some(&480), "each is smaller");
+    check_pictures(carol, carol_is, &[alice, bob], 20);
+
+    alice.messenger.film(false);
+    let on = |status: &CallStatus| !filming(status).contains(&alice_is);
+    wait_call(bob, on);
+    until("closed", || call(alice).next_picture().is_none());
+    bob.messenger.hang_up();
+    wait_call(alice, |status| filming(status) == [carol_is]);
+}
+
+#[test]
+fn a_camera_follows_the_group_and_the_relay() {
+    let key = RelayKey::generate().unwrap();
+    let (runtime, relay) = start_relay("127.0.0.1:0", &key);
+    let (users, id) = three(&relay);
+    let [alice_is, ..] = talk(&users, &id);
+    let [alice, bob, carol] = &users;
+    alice.messenger.film(true);
+    for user in [bob, carol] {
+        user.messenger.active_call().unwrap().look(alice_is, true);
+    }
+    check_pictures(alice, alice_is, &[bob, carol], 5);
+    // The key changes for everyone, and Carol has none.
+    let removed = carol.messenger.with_client(Client::identity).unwrap();
+    let queue = entry(alice).unwrap().queue;
+    let change = GroupChange::Remove(removed);
+    alice.messenger.change_group(queue, &change).unwrap();
+    wait_phase(carol, Phase::Ended(Ending::HungUp));
+    wait_people(bob, 1);
+    check_pictures(alice, alice_is, &[bob], 20);
+
+    drop(runtime);
+    wait_call(bob, |status| status.state.weak);
+    let (_runtime, _) = start_relay(relay.host(), &key);
+    wait_call(bob, |status| !status.state.weak);
+    check_pictures(alice, alice_is, &[bob], 20);
+}
+
+#[test]
+fn an_old_relay_has_no_cameras_for_groups() {
+    let (_runtime, relay) = start_old_relay("/v/");
+    let (users, id) = three(&relay);
+    talk(&users, &id);
+    let [alice, bob, _] = &users;
+    alice.messenger.film(true);
+    let status = wait_call(alice, |status| status.no_camera.is_some());
+    assert_eq!(status.no_camera, Some(NoCamera::OldRelay));
+    check_voice(alice, &[bob], b"solo voce");
+    alice.messenger.film(false);
+    wait_call(alice, |status| status.no_camera.is_none());
 }
 
 #[test]

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -108,8 +109,11 @@ class CallScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final video = ModelScope.of(context).calls.video;
-    return switch (video.other) {
+    final Calls(:info, :video) = ModelScope.of(context).calls;
+    if (info?.people != null && video.others.isNotEmpty) {
+      return const _GroupCall();
+    }
+    return switch (video.others[CallVideo.pair]) {
       // Until the first picture there is nothing to look at.
       final other? when !other.size.isEmpty => _VideoCall(other),
       _ => const _VoiceCall(),
@@ -246,6 +250,259 @@ class _VideoCallState extends State<_VideoCall> {
         ? BoxFit.contain
         : BoxFit.cover;
   }
+}
+
+/// Everyone who can be seen, in tiles as large as possible. A tap hides the rest.
+class _GroupCall extends StatefulWidget {
+  const _GroupCall();
+
+  @override
+  State<_GroupCall> createState() => _GroupCallState();
+}
+
+class _GroupCallState extends State<_GroupCall> {
+  bool _covered = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final calls = ModelScope.of(context).calls;
+    final info = calls.info!;
+    final people = info.people!;
+    final own = calls.video.own;
+    final covered = _covered || info.weak;
+    return Theme(
+      data: darkTheme,
+      child: AnnotatedRegion(
+        value: SystemUiOverlayStyle.light,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: SafeArea(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _covered = !_covered),
+              child: _Speaking(
+                builder: (context, speaking) => Column(
+                  children: [
+                    if (covered) ...[
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 24),
+                        child: _Back(),
+                      ),
+                      const _About(small: true),
+                    ],
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: _Tiles([
+                          for (final person in people)
+                            if (calls.video.others[person.id] case final shot?)
+                              _Tile(
+                                key: ValueKey(person.id),
+                                shot: shot,
+                                name: person.name,
+                                mark: _Mark(person, speaking),
+                                speaks: speaking.contains(person.id),
+                                paused: person.paused,
+                              ),
+                          if (own != null)
+                            _Tile(
+                              key: const ValueKey('own'),
+                              shot: own,
+                              name: Strings.of(context).callYou,
+                            ),
+                        ]),
+                      ),
+                    ),
+                    if (covered) ...[
+                      _Unseen([
+                        for (final person in people)
+                          if (!calls.video.others.containsKey(person.id))
+                            person,
+                      ], speaking),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                        child: _Buttons(calls),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Divides the space among tiles that are as close to a square as it allows.
+class _Tiles extends StatelessWidget {
+  const _Tiles(this.tiles);
+
+  final List<Widget> tiles;
+
+  /// With how many columns the shortest side of a tile is the longest.
+  static int columnsFor(int count, Size space) {
+    var best = 1;
+    var longest = 0.0;
+    for (var columns = 1; columns <= count; columns++) {
+      final rows = (count / columns).ceil();
+      final side = min(space.width / columns, space.height / rows);
+      if (side > longest) (best, longest) = (columns, side);
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = columnsFor(tiles.length, constraints.biggest);
+      return Column(
+        children: [
+          for (var first = 0; first < tiles.length; first += columns)
+            Expanded(
+              child: Row(
+                children: [
+                  for (final tile in tiles.skip(first).take(columns))
+                    Expanded(child: tile),
+                ],
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+/// One person, seen by their camera.
+class _Tile extends StatelessWidget {
+  const _Tile({
+    required this.shot,
+    required this.name,
+    this.mark,
+    this.speaks = false,
+    this.paused = false,
+    super.key,
+  });
+
+  final Shot shot;
+  final String name;
+  final Widget? mark;
+  final bool speaks;
+  final bool paused;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: Palette.of(context).received,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: speaks ? colors.primary : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (paused)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    strings.callPaused,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Palette.of(context).muted),
+                  ),
+                ),
+              )
+            else if (!shot.size.isEmpty)
+              Semantics(
+                label: strings.callTheirPicture(name),
+                image: true,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => _Picture(
+                    shot,
+                    fit: _VideoCallState._fit(shot.size, constraints.biggest),
+                  ),
+                ),
+              ),
+            Align(
+              alignment: AlignmentDirectional.bottomStart,
+              child: Semantics(
+                container: true,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0x99000000),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14),
+                            ),
+                          ),
+                          ?mark,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Those whose camera is off, on one line.
+class _Unseen extends StatelessWidget {
+  const _Unseen(this.people, this.speaking);
+
+  final List<CallPerson> people;
+  final Set<String> speaking;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    child: Row(
+      children: [
+        for (final person in people)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                Text(person.name, style: const TextStyle(fontSize: 15)),
+                _Mark(person, speaking),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 /// Makes what is written on a picture readable.
@@ -423,6 +680,8 @@ class _About extends StatelessWidget {
       return switch (trouble) {
         VideoTrouble.camera => strings.callNoCamera,
         VideoTrouble.oldApp => strings.callOldApp,
+        VideoTrouble.oldRelay => strings.callOldRelay,
+        VideoTrouble.tooMany => strings.callTooManyCameras,
       };
     }
     return switch (info.phase) {
@@ -445,15 +704,57 @@ class _About extends StatelessWidget {
   }
 }
 
-/// Who else is in the call of a group, and who is speaking.
-class _People extends StatefulWidget {
+/// Who else is in the call of a group.
+class _People extends StatelessWidget {
   const _People();
 
   @override
-  State<_People> createState() => _PeopleState();
+  Widget build(BuildContext context) {
+    final info = ModelScope.of(context).calls.info!;
+    final people = info.people ?? const [];
+    if (info.phase.over || people.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: _Speaking(
+        builder: (context, speaking) => Column(
+          children: [
+            for (final person in people)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        person.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17),
+                      ),
+                    ),
+                    _Mark(person, speaking),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _PeopleState extends State<_People> {
+/// Follows who is speaking in the call of a group.
+class _Speaking extends StatefulWidget {
+  const _Speaking({required this.builder});
+
+  /// With [CallPerson.id] of each.
+  final Widget Function(BuildContext context, Set<String> speaking) builder;
+
+  @override
+  State<_Speaking> createState() => _SpeakingState();
+}
+
+class _SpeakingState extends State<_Speaking> {
   late final Timer _timer;
   Set<String> _speaking = const {};
 
@@ -461,9 +762,7 @@ class _PeopleState extends State<_People> {
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      final calls = ModelScope.read(context).calls;
-      if (calls.info?.people == null) return;
-      final speaking = calls.speaking;
+      final speaking = ModelScope.read(context).calls.speaking;
       if (!setEquals(speaking, _speaking)) setState(() => _speaking = speaking);
     });
   }
@@ -475,55 +774,39 @@ class _PeopleState extends State<_People> {
   }
 
   @override
+  Widget build(BuildContext context) => widget.builder(context, _speaking);
+}
+
+/// Whether someone is muted, or speaking.
+class _Mark extends StatelessWidget {
+  const _Mark(this.person, this.speaking);
+
+  final CallPerson person;
+  final Set<String> speaking;
+
+  @override
   Widget build(BuildContext context) {
-    final info = ModelScope.of(context).calls.info!;
-    final people = info.people ?? const [];
-    if (info.phase.over || people.isEmpty) return const SizedBox.shrink();
     final strings = Strings.of(context);
-    final colors = Theme.of(context).colorScheme;
-    final muted = Palette.of(context).muted;
     return Padding(
-      padding: const EdgeInsets.only(top: 24),
-      child: Column(
-        children: [
-          for (final person in people)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Flexible(
-                    child: Text(
-                      person.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 17),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Always as wide, so that the names stay where they are.
-                  SizedBox.square(
-                    dimension: 20,
-                    child: person.muted
-                        ? Icon(
-                            Icons.mic_off_outlined,
-                            size: 20,
-                            color: muted,
-                            semanticLabel: strings.callMuted,
-                          )
-                        : _speaking.contains(person.id)
-                        ? Icon(
-                            Icons.graphic_eq,
-                            size: 20,
-                            color: colors.primary,
-                            semanticLabel: strings.callSpeaking,
-                          )
-                        : null,
-                  ),
-                ],
-              ),
-            ),
-        ],
+      padding: const EdgeInsetsDirectional.only(start: 8),
+      // Always as wide, so that the names stay where they are.
+      child: SizedBox.square(
+        dimension: 20,
+        child: person.muted
+            ? Icon(
+                Icons.mic_off_outlined,
+                size: 20,
+                color: Palette.of(context).muted,
+                semanticLabel: strings.callMuted,
+              )
+            : speaking.contains(person.id)
+            ? Icon(
+                Icons.graphic_eq,
+                size: 20,
+                color: Theme.of(context).colorScheme.primary,
+                semanticLabel: strings.callSpeaking,
+              )
+            : null,
       ),
     );
   }
@@ -625,18 +908,17 @@ class _Buttons extends StatelessWidget {
         toggled: calls.muted,
         onPressed: () => calls.setMuted(!calls.muted),
       ),
-      if (!group)
-        _Button(
-          icon: video.wanted
-              ? Icons.videocam_outlined
-              : Icons.videocam_off_outlined,
-          label: strings.callCamera,
-          kind: video.wanted ? _Kind.on : _Kind.off,
-          toggled: video.wanted,
-          onPressed: video.possible
-              ? () => unawaited(video.setWanted(!video.wanted))
-              : null,
-        ),
+      _Button(
+        icon: video.wanted
+            ? Icons.videocam_outlined
+            : Icons.videocam_off_outlined,
+        label: strings.callCamera,
+        kind: video.wanted ? _Kind.on : _Kind.off,
+        toggled: video.wanted,
+        onPressed: video.possible
+            ? () => unawaited(video.setWanted(!video.wanted))
+            : null,
+      ),
       // During a video the voice is loud anyway.
       if (!isDesktop && video.own != null)
         _Button(

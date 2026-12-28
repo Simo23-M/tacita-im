@@ -201,6 +201,7 @@ fn routes(relay: Relay) -> Router {
             "/g/{room}/{seat}",
             get(join_group_call).put(start_group_call),
         )
+        .route("/v/{room}/{seat}", get(watch_camera).put(open_camera))
         .route("/b/{room}", get(show_chats))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
         .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
@@ -395,7 +396,7 @@ async fn join_call(
         _ => return Err(StatusCode::BAD_REQUEST),
     };
     let sit = |rooms: &Rooms, room| rooms.join(Kind::Pair, room, [side; 16], side == 0);
-    enter(&relay, client, &room, request, Kind::Pair, sit)
+    enter(&relay, client, &room, request, sit)
 }
 
 /// Enters a call of a group, if someone is there. Each chooses a seat at random, and keeps
@@ -406,9 +407,7 @@ async fn join_group_call(
     Path((room, seat)): Path<(String, String)>,
     request: Request,
 ) -> Result<Response, StatusCode> {
-    let seat = parse_id(&seat)?;
-    let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, false);
-    enter(&relay, client, &room, request, Kind::Group, sit)
+    enter_as(&relay, client, (&room, &seat), request, Kind::Group, false)
 }
 
 /// The same, and creates the room if it does not exist.
@@ -418,9 +417,40 @@ async fn start_group_call(
     Path((room, seat)): Path<(String, String)>,
     request: Request,
 ) -> Result<Response, StatusCode> {
-    let seat = parse_id(&seat)?;
-    let sit = |rooms: &Rooms, room| rooms.join(Kind::Group, room, seat, true);
-    enter(&relay, client, &room, request, Kind::Group, sit)
+    enter_as(&relay, client, (&room, &seat), request, Kind::Group, true)
+}
+
+/// Goes to see what a camera shows, if it is on.
+async fn watch_camera(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, seat)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    enter_as(&relay, client, (&room, &seat), request, Kind::Camera, false)
+}
+
+/// Shows what a camera sees to those who come.
+async fn open_camera(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path((room, seat)): Path<(String, String)>,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    enter_as(&relay, client, (&room, &seat), request, Kind::Camera, true)
+}
+
+fn enter_as(
+    relay: &Relay,
+    client: SocketAddr,
+    (room, seat): (&str, &str),
+    request: Request,
+    kind: Kind,
+    create: bool,
+) -> Result<Response, StatusCode> {
+    let seat = parse_id(seat)?;
+    let sit = |rooms: &Rooms, room| rooms.join(kind, room, seat, create);
+    enter(relay, client, room, request, sit)
 }
 
 /// Puts the device whose chats a browser shows in their room. Either can come first.
@@ -431,7 +461,7 @@ async fn show_chats(
     request: Request,
 ) -> Result<Response, StatusCode> {
     let sit = |rooms: &Rooms, room| rooms.join(Kind::Browser, room, page::DEVICE, true);
-    enter(&relay, client, &room, request, Kind::Browser, sit)
+    enter(&relay, client, &room, request, sit)
 }
 
 /// Turns the connection into a seat of a room: see [`rooms`].
@@ -440,7 +470,6 @@ fn enter(
     client: SocketAddr,
     room: &str,
     mut request: Request,
-    kind: Kind,
     sit: impl FnOnce(&Rooms, Id) -> Result<Seat, StatusCode>,
 ) -> Result<Response, StatusCode> {
     let room = parse_id(room)?;
@@ -455,6 +484,7 @@ fn enter(
     let open = relay.clients.join_call(client.ip());
     let open = open.ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     let seat = sit(&relay.rooms, room)?;
+    let rate = seat.rate();
     tokio::spawn(async move {
         let _open = open;
         if let Ok(connection) = connection.await {
@@ -464,10 +494,7 @@ fn enter(
     let headers = [
         (header::CONNECTION, HeaderValue::from_static("upgrade")),
         (header::UPGRADE, HeaderValue::from_static(rooms::PROTOCOL)),
-        (
-            HeaderName::from_static(rooms::RATE),
-            relay.rooms.rate(kind).into(),
-        ),
+        (HeaderName::from_static(rooms::RATE), rate.into()),
     ];
     Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
 }

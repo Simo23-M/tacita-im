@@ -33,7 +33,8 @@ collected, or expire ([ADR 0024](adr/0024-files.md)).
 
 **Rooms.** Part of the relay too, in memory only. Two connections meet in each, or those of
 a group, and it passes the packets of a call between them ([ADR 0028](adr/0028-calls.md),
-[ADR 0031](adr/0031-group-calls.md)).
+[ADR 0031](adr/0031-group-calls.md)). In a group each camera has one of its own, where only
+those who watch it go ([ADR 0034](adr/0034-group-video.md)).
 
 **The page.** The same Flutter screens compiled for browsers, without the core. It asks a
 phone or a computer for everything it shows, through a room of the relay and with keys that
@@ -136,8 +137,8 @@ Delivery is at least once, so the core must discard duplicates.
 In a group there is no caller: whoever wants enters the room, with a key that comes from the
 group itself.
 
-See [ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md) and
-[ADR 0031](adr/0031-group-calls.md).
+See [ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md),
+[ADR 0031](adr/0031-group-calls.md) and [ADR 0034](adr/0034-group-video.md).
 
 ## Transports
 

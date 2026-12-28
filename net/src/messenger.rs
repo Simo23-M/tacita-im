@@ -28,7 +28,7 @@ use tacita_core::media::About;
 
 use crate::call::{self, Call, Ending, Phase, State};
 use crate::dns;
-use crate::group_call::Attendee;
+use crate::group_call::{Attendee, NoCamera};
 use crate::link::lock;
 use crate::relay::{self, Connection};
 use crate::video::Picture;
@@ -84,8 +84,8 @@ pub enum Update {
     ///
     /// [`Tag::to_number`]: tacita_core::group_call::Tag::to_number
     Voice(u64, u64, Vec<u8>),
-    /// What the camera of the other side sees. The same.
-    Picture(Picture),
+    /// What the camera of someone sees. The same, and who it is from.
+    Picture(u64, Picture),
 }
 
 /// The call of this moment, or the one that has just ended.
@@ -97,6 +97,8 @@ pub struct CallStatus {
     pub state: State,
     /// Who else is in the call, if it is of a group.
     pub people: Option<Vec<Attendee>>,
+    /// Why this device cannot show anything in the call of a group.
+    pub no_camera: Option<NoCamera>,
     /// Why the relay cannot be used, with [`Ending::Failed`].
     pub problem: Option<relay::Error>,
 }
@@ -365,6 +367,14 @@ impl Messenger {
             if let AnyCall::Group(call) = &active.call {
                 call.mute(muted);
             }
+        }
+    }
+
+    /// Says whether this device's camera is on.
+    pub fn film(&self, on: bool) {
+        if let Some(active) = &mut lock(&self.0.call).active {
+            active.films = on;
+            active.call.film(on);
         }
     }
 

@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'rust/api.dart';
 
-/// The camera of this device, and the place where the other person is seen. The other side
+/// The camera of this device, and the places where the others are seen. The other side
 /// is `Video.kt` on Android and `video.cc` on Linux. The pictures themselves do not pass
 /// through here.
 class VideoDevice {
@@ -15,14 +15,15 @@ class VideoDevice {
   /// stops working.
   void listen({
     required void Function(Size size) onFilmed,
-    required void Function(Size size) onSeen,
+    required void Function(int lane, Size size) onSeen,
     required VoidCallback onBroken,
   }) => _channel.setMethodCallHandler((call) async {
     switch (call.method) {
       case 'filmed':
         onFilmed(_size(call.arguments));
       case 'seen':
-        onSeen(_size(call.arguments));
+        final lane = (call.arguments as Map)['lane'] as int;
+        onSeen(lane, _size(call.arguments));
       case 'broken':
         onBroken();
     }
@@ -47,10 +48,11 @@ class VideoDevice {
 
   Future<void> stop() => _channel.invokeMethod('stop');
 
-  /// Draws what arrives. Returns the texture, or null if it cannot.
-  Future<int?> look() => _channel.invokeMethod('look');
+  /// Draws what arrives in a lane: see [Tacita.lookAtCall]. Returns the texture, or null if
+  /// it cannot.
+  Future<int?> look(int lane) => _channel.invokeMethod('look', lane);
 
-  Future<void> lookAway() => _channel.invokeMethod('lookAway');
+  Future<void> lookAway(int lane) => _channel.invokeMethod('lookAway', lane);
 }
 
 /// What a camera sees.
@@ -75,9 +77,15 @@ enum VideoTrouble {
 
   /// The other app does not know what pictures are.
   oldApp,
+
+  /// Neither does the relay, for groups.
+  oldRelay,
+
+  /// Too many others in the group are on.
+  tooMany,
 }
 
-/// The two cameras of a call. It only follows: what the call does is told by `Calls`.
+/// The cameras of a call. It only follows: what the call does is told by `Calls`.
 class CallVideo extends ChangeNotifier {
   CallVideo(this._tacita, this._device) {
     _device?.listen(
@@ -86,9 +94,12 @@ class CallVideo extends ChangeNotifier {
         own = own?._of(size);
         notifyListeners();
       },
-      onSeen: (size) {
-        _otherSize = size;
-        other = other?._of(size);
+      onSeen: (lane, size) {
+        _sizes[lane] = size;
+        for (final MapEntry(key: person, value: it) in _lanes.entries) {
+          if (it != lane) continue;
+          if (others[person] case final shot?) others[person] = shot._of(size);
+        }
         notifyListeners();
       },
       onBroken: () => _fail(VideoTrouble.camera),
@@ -103,11 +114,18 @@ class CallVideo extends ChangeNotifier {
 
   /// What this person shows, and what they see of the other.
   Shot? own;
-  Shot? other;
+
+  /// By [CallPerson.id], or by [pair] in a call between two.
+  final others = <String, Shot>{};
+  static const pair = '';
+
+  /// Where the pictures of each arrive.
+  final _lanes = <String, int>{};
+  static int _lastLane = 0;
 
   /// The first picture may come before the answer that names its texture.
   Size _ownSize = Size.zero;
-  Size _otherSize = Size.zero;
+  final _sizes = <int, Size>{};
 
   /// Whether the person wants to be seen. The camera is closed anyway while the call is not
   /// on the screen.
@@ -126,7 +144,7 @@ class CallVideo extends ChangeNotifier {
   Future<void> _looking = Future.value();
 
   /// Whether there is something to see.
-  bool get on => own != null || other != null;
+  bool get on => own != null || others.isNotEmpty;
 
   /// Whether the camera can be turned on or off now.
   bool get possible => _mayFilm;
@@ -172,6 +190,8 @@ class CallVideo extends ChangeNotifier {
   }
 
   bool get _mayFilm => switch (_call) {
+    CallInfo(phase: CallPhase.talking, people: _?, :final noCamera) =>
+      noCamera == null,
     CallInfo(phase: CallPhase.talking, :final sees) =>
       sees || (_waiting?.isActive ?? false),
     // They will see it as soon as they answer.
@@ -180,9 +200,12 @@ class CallVideo extends ChangeNotifier {
     _ => false,
   };
 
-  bool get _mayLook => switch (_call) {
-    CallInfo(phase: CallPhase.talking, :final films) => films,
-    _ => false,
+  /// Whose camera can be seen.
+  Iterable<String> get _onCamera => switch (_call) {
+    CallInfo(phase: CallPhase.talking, :final people?) =>
+      people.where((person) => person.films).map((person) => person.id),
+    CallInfo(phase: CallPhase.talking, films: true) => const [pair],
+    _ => const [],
   };
 
   void _fail(VideoTrouble why) {
@@ -215,7 +238,11 @@ class CallVideo extends ChangeNotifier {
     final talking = _call?.phase == CallPhase.talking;
     if (wanted && talking && !_mayFilm) {
       wanted = false;
-      trouble = VideoTrouble.oldApp;
+      trouble = switch (_call?.noCamera) {
+        NoCamera.tooMany => VideoTrouble.tooMany,
+        NoCamera.oldRelay => VideoTrouble.oldRelay,
+        null => VideoTrouble.oldApp,
+      };
     }
     final front = _front;
     if (!wanted || !_visible || !_mayFilm) {
@@ -239,18 +266,25 @@ class CallVideo extends ChangeNotifier {
   }
 
   Future<void> _look() async {
-    if (!_visible || !_mayLook) {
-      if (other == null) return;
-      other = null;
+    final filming = _visible ? _onCamera.toSet() : const <String>{};
+    for (final person in _lanes.keys.toSet().difference(filming)) {
+      final lane = _lanes.remove(person)!;
+      _sizes.remove(lane);
+      if (others.remove(person) != null) notifyListeners();
+      await _tacita.lookAway(lane: lane);
+      await _device?.lookAway(lane);
+    }
+    for (final person in filming.difference(_lanes.keys.toSet())) {
+      final lane = ++_lastLane;
+      final texture = await _device?.look(lane);
+      if (texture == null) continue;
+      _lanes[person] = lane;
+      others[person] = Shot(texture, size: _sizes[lane] ?? Size.zero);
       notifyListeners();
-      await _tacita.lookAtCall(looking: false);
-      await _device?.lookAway();
-    } else if (other == null) {
-      _otherSize = Size.zero;
-      final texture = await _device?.look();
-      if (texture == null) return;
-      other = Shot(texture, size: _otherSize);
-      await _tacita.lookAtCall(looking: true);
+      await _tacita.lookAtCall(
+        person: person == pair ? null : person,
+        lane: lane,
+      );
     }
   }
 

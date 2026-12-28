@@ -1,4 +1,4 @@
-//! A call in a group. See ADR 0031.
+//! A call in a group. See ADR 0031, and ADR 0034 for the cameras.
 //!
 //! As in [`crate::call`], [`Gathering`] holds the rules and knows nothing of threads or
 //! networks, and [`GroupCall`] runs them. There is no caller and no callee: whoever is in
@@ -15,9 +15,11 @@ use tacita_core::device::Identity;
 use tacita_core::group_call::{GroupCipher, GroupKey, Tag};
 
 use crate::call::{Ending, Phase};
+use crate::camera::{self, Attention, Filming, SeatId, Watching};
 use crate::line::{self, Place};
 use crate::link::{self, Happened, Line, lock};
 use crate::relay::Error;
+use crate::video::{Order, Pace, Picture};
 
 /// How long the phone rings.
 const RINGS_FOR: Duration = Duration::from_secs(45);
@@ -42,7 +44,8 @@ const TICK: Duration = Duration::from_millis(200);
 /// By then everyone has seen a change of the group.
 const SEEN_BY_ALL: Duration = Duration::from_secs(30);
 
-/// The first byte of a packet. Followed by [`MUTED`] or zero.
+/// The first byte of a packet. Followed by [`MUTED`] and [`FILMS`], and by the room of the
+/// camera if there is one.
 const HERE: u8 = 0;
 /// Followed by the number of the first of two pieces of sound, and by both. In pairs because
 /// each packet carries a signature.
@@ -50,6 +53,7 @@ const TALKS: u8 = 1;
 const LEAVES: u8 = 2;
 
 const MUTED: u8 = 1;
+const FILMS: u8 = 2;
 
 /// How a device gets into a call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,10 +72,24 @@ pub struct Attendee {
     pub tag: Tag,
     pub who: Identity,
     pub muted: bool,
+    /// Their camera is on.
+    pub films: bool,
+    /// This device looks at it, but the network is too slow for it now.
+    pub paused: bool,
+}
+
+/// What someone says of themselves.
+#[derive(Clone)]
+struct Presence {
+    tag: Tag,
+    who: Identity,
+    muted: bool,
+    /// Where their camera can be seen, if it is on.
+    camera: Option<RoomId>,
 }
 
 struct Person {
-    attendee: Attendee,
+    presence: Presence,
     heard: Instant,
 }
 
@@ -130,31 +148,43 @@ impl Gathering {
     }
 
     /// Someone says that they are there. Returns whether it is news.
-    fn meet(&mut self, attendee: Attendee, now: Instant) -> bool {
+    fn meet(&mut self, presence: Presence, now: Instant) -> bool {
         if self.phase == Phase::Reaching {
             self.phase = Phase::Ringing;
         }
-        let tag = attendee.tag;
-        if let Some(person) = self.find(tag) {
-            person.heard = now;
-            person.attendee.muted = attendee.muted;
+        if let Some(person) = self.find(presence.tag) {
+            *person = Person {
+                presence,
+                heard: now,
+            };
             return false;
         }
         // Their program has started again.
-        (self.people).retain(|person| person.attendee.who != attendee.who);
+        (self.people).retain(|person| person.presence.who != presence.who);
         let heard = now;
-        self.people.push(Person { attendee, heard });
-        self.people.sort_by_key(|person| person.attendee.tag);
+        self.people.push(Person { presence, heard });
+        self.people.sort_by_key(|person| person.presence.tag);
         true
+    }
+
+    /// Where the camera of someone can be seen, if it is on.
+    fn camera(&self, tag: Tag) -> Option<RoomId> {
+        let mut people = self.people.iter();
+        people.find(|it| it.presence.tag == tag)?.presence.camera
+    }
+
+    fn cameras(&self) -> impl Iterator<Item = Tag> {
+        let on = self.people.iter().filter(|it| it.presence.camera.is_some());
+        on.map(|person| person.presence.tag)
     }
 
     fn find(&mut self, tag: Tag) -> Option<&mut Person> {
         let mut people = self.people.iter_mut();
-        people.find(|person| person.attendee.tag == tag)
+        people.find(|person| person.presence.tag == tag)
     }
 
     fn lose(&mut self, tag: Tag, now: Instant) {
-        self.keep(now, |person| person.attendee.tag != tag);
+        self.keep(now, |person| person.presence.tag != tag);
     }
 
     fn keep(&mut self, now: Instant, stays: impl Fn(&Person) -> bool) {
@@ -196,12 +226,20 @@ impl Gathering {
 
     fn state(&self, now: Instant) -> State {
         let entered = self.entered.map(|since| now - since);
-        let people = self.people.iter().map(|person| person.attendee.clone());
+        let people = self.people.iter().map(|person| &person.presence);
+        let people = people.map(|person| Attendee {
+            tag: person.tag,
+            who: person.who.clone(),
+            muted: person.muted,
+            films: person.camera.is_some(),
+            paused: false,
+        });
         State {
             phase: self.phase,
             weak: self.phase == Phase::Talking && (self.cut.is_some() || self.is_suspicious(now)),
             talked: entered.unwrap_or_default(),
             people: people.collect(),
+            no_camera: None,
         }
     }
 }
@@ -217,6 +255,16 @@ pub struct State {
     pub talked: Duration,
     /// The others.
     pub people: Vec<Attendee>,
+    /// Why this device cannot show anything now.
+    pub no_camera: Option<NoCamera>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCamera {
+    /// Too many are on: see [`camera::MOST`].
+    TooMany,
+    /// The relay does not know what cameras are.
+    OldRelay,
 }
 
 /// What happens in a call.
@@ -227,6 +275,8 @@ pub enum Event {
     Changed(State),
     /// Sound from someone, with a number that grows. Some may be missing.
     Voice(Tag, u64, Vec<u8>),
+    /// What the camera of someone sees.
+    Picture(Tag, Picture),
     /// Why it has [`Ending::Failed`]. Comes before that.
     Failed(Error),
 }
@@ -238,15 +288,30 @@ enum Command {
     Voice(Vec<u8>),
     Mute(bool),
     Renew(GroupKey),
+    Film(bool),
+    /// A picture of this device's camera.
+    Picture(Vec<u8>),
+    Look(Tag, bool),
+    StartAgain(Tag),
+    /// From the line with this number, for the place in the room of a camera.
+    Camera(SeatId, u32, Happened),
     /// From the line with this number.
     Line(u32, Happened),
 }
 
 /// A call that is running. Copies are of the same call.
 #[derive(Clone)]
-pub struct GroupCall(Sender<Command>);
+pub struct GroupCall {
+    commands: Sender<Command>,
+    pace: Arc<Mutex<Pace>>,
+}
 
 impl GroupCall {
+    fn new(commands: Sender<Command>) -> Self {
+        let pace = Arc::new(Mutex::new(Pace::new(Instant::now())));
+        Self { commands, pace }
+    }
+
     /// Enters a call. `on_event` is called from the thread of the call, with the call
     /// itself: what takes time holds it up.
     pub fn start(
@@ -257,7 +322,7 @@ impl GroupCall {
         on_event: impl FnMut(&Self, Event) + Send + 'static,
     ) -> tacita_core::Result<Self> {
         let (commands, arriving) = mpsc::channel();
-        let call = Self(commands);
+        let call = Self::new(commands);
         let on_event = Box::new(on_event);
         let running = Running::new(relay, room, cipher, entrance, on_event, call.clone())?;
         thread::spawn(move || running.run(&arriving));
@@ -267,33 +332,60 @@ impl GroupCall {
     // If the call has ended nobody listens, and that is fine.
 
     pub fn answer(&self) {
-        let _ = self.0.send(Command::Answer);
+        let _ = self.commands.send(Command::Answer);
     }
 
     /// Leaves the call, or does not enter it. The others go on.
     pub fn hang_up(&self) {
-        let _ = self.0.send(Command::HangUp);
+        let _ = self.commands.send(Command::HangUp);
     }
 
     /// Leaves the call, because this device is in another. No event follows.
     pub fn leave(&self) {
-        let _ = self.0.send(Command::Leave);
+        let _ = self.commands.send(Command::Leave);
     }
 
     /// Sends a piece of sound to all. It is lost if this device has not entered yet.
     pub fn speak(&self, voice: Vec<u8>) {
-        let _ = self.0.send(Command::Voice(voice));
+        let _ = self.commands.send(Command::Voice(voice));
     }
 
     /// Tells the others that they should not wait for this device to speak. The silence
     /// must come from whoever records.
     pub fn mute(&self, muted: bool) {
-        let _ = self.0.send(Command::Mute(muted));
+        let _ = self.commands.send(Command::Mute(muted));
+    }
+
+    /// Shows to the others what this device's camera sees, or no longer does. It has effect
+    /// when it enters.
+    pub fn film(&self, on: bool) {
+        let _ = self.commands.send(Command::Film(on));
+    }
+
+    /// See [`Call::next_picture`](crate::call::Call::next_picture).
+    pub fn next_picture(&self) -> Option<Order> {
+        lock(&self.pace).next(Instant::now())
+    }
+
+    /// Sends a picture in VP8.
+    pub fn show(&self, picture: Vec<u8>) {
+        let _ = self.commands.send(Command::Picture(picture));
+    }
+
+    /// Says whether anybody looks at the camera of someone. Without, nothing arrives from it.
+    /// If the network is slow, the first to be asked for are the last to be given up.
+    pub fn look(&self, at: Tag, on: bool) {
+        let _ = self.commands.send(Command::Look(at, on));
+    }
+
+    /// The pictures of someone could not be shown: asks for one that stands alone.
+    pub fn start_again(&self, from: Tag) {
+        let _ = self.commands.send(Command::StartAgain(from));
     }
 
     /// The group has changed.
     pub fn renew(&self, key: GroupKey) {
-        let _ = self.0.send(Command::Renew(key));
+        let _ = self.commands.send(Command::Renew(key));
     }
 }
 
@@ -313,6 +405,13 @@ struct Running {
     cipher: Arc<Mutex<GroupCipher>>,
     gathering: Gathering,
     muted: bool,
+    /// Whether this device's camera is on.
+    films: bool,
+    filming: Option<Filming>,
+    /// The relay does not know what cameras are.
+    old_relay: bool,
+    attention: Attention,
+    watching: Vec<Watching>,
     /// A piece of sound that waits for the next.
     half: Option<Vec<u8>>,
     /// How many have left.
@@ -347,6 +446,11 @@ impl Running {
             cipher: Arc::new(Mutex::new(cipher)),
             gathering: Gathering::new(entrance, Instant::now()),
             muted: false,
+            films: false,
+            filming: None,
+            old_relay: false,
+            attention: Attention::new(Instant::now()),
+            watching: Vec::new(),
             half: None,
             spoken: 0,
             told: None,
@@ -380,6 +484,7 @@ impl Running {
                 looked = Instant::now();
                 self.look_around(looked);
             }
+            let news = self.settle_cameras(Instant::now()) || news;
             self.tell();
             let every = match self.gathering.phase {
                 Phase::Ended(_) => return self.say_goodbye(),
@@ -404,7 +509,10 @@ impl Running {
             Command::Voice(voice) => self.speak(voice),
             Command::Mute(muted) => return std::mem::replace(&mut self.muted, muted) != muted,
             Command::Renew(key) => {
-                for tag in lock(&self.cipher).renew(key) {
+                self.filming.iter().for_each(|it| it.renew(&key));
+                self.watching.iter().for_each(|it| it.renew(&key));
+                let removed = lock(&self.cipher).renew(key);
+                for tag in removed {
                     self.gathering.lose(tag, now);
                 }
                 self.renewed = Some(now);
@@ -419,6 +527,26 @@ impl Running {
                     self.retry = Some(now + RETRY);
                 }
             },
+            Command::Film(on) => {
+                self.films = on;
+                // Whoever tries again may have another relay by then.
+                self.old_relay &= on;
+            }
+            Command::Picture(picture) => {
+                if let Some(filming) = &self.filming {
+                    filming.show(&picture, now);
+                }
+            }
+            Command::Look(tag, on) => self.attention.look(tag, on),
+            Command::StartAgain(tag) => {
+                let mut watching = self.watching.iter_mut();
+                if let Some(camera) = watching.find(|it| it.owner == tag) {
+                    camera.start_again();
+                }
+            }
+            Command::Camera(seat, attempt, happened) => {
+                self.follow_camera(seat, attempt, happened, now);
+            }
             // From a line that does not count any more.
             Command::Line(_, Happened::Joined(Ok(Some(line)))) => line.cutter.cut(),
             Command::Line(..) | Command::Leave => {}
@@ -456,10 +584,16 @@ impl Running {
         let (tag, who) = (opened.from, opened.who);
         match opened.payload.split_first() {
             Some((&HERE, rest)) => {
-                let muted = rest.first().is_some_and(|flags| flags & MUTED != 0);
-                let attendee = Attendee { tag, who, muted };
+                let (&flags, rest) = rest.split_first().unwrap_or((&0, &[]));
+                let camera = rest.first_chunk().filter(|_| flags & FILMS != 0);
+                let presence = Presence {
+                    tag,
+                    who,
+                    muted: flags & MUTED != 0,
+                    camera: camera.map(|room| RoomId::from_bytes(*room)),
+                };
                 // Whoever has just arrived does not know this device either.
-                return self.gathering.meet(attendee, now);
+                return self.gathering.meet(presence, now);
             }
             Some((&TALKS, rest)) => {
                 let Some(person) = self.gathering.find(tag) else {
@@ -510,7 +644,16 @@ impl Running {
     /// Those who have not entered stay silent, and the others do not see them.
     fn say_here(&self) {
         self.say(match self.gathering.phase {
-            Phase::Talking => vec![HERE, u8::from(self.muted) * MUTED],
+            Phase::Talking => {
+                let camera = self.filming.as_ref().filter(|filming| filming.open);
+                let camera = camera.map(|filming| filming.room().to_bytes());
+                let mut packet = vec![HERE, u8::from(self.muted) * MUTED];
+                if let Some(camera) = camera {
+                    packet[1] |= FILMS;
+                    packet.extend(camera);
+                }
+                packet
+            }
             _ => Vec::new(),
         });
     }
@@ -523,11 +666,100 @@ impl Running {
         }
     }
 
+    fn tell_camera(&self) -> impl camera::Tell {
+        let commands = self.itself.commands.clone();
+        move |seat, attempt, happened| {
+            let command = Command::Camera(seat, attempt, happened);
+            commands.send(command).is_ok()
+        }
+    }
+
+    fn follow_camera(&mut self, seat: SeatId, attempt: u32, happened: Happened, now: Instant) {
+        if let Some(filming) = self.filming.as_mut().filter(|it| it.seat() == seat) {
+            if filming.obey(attempt, happened, now).is_err() {
+                self.old_relay = true;
+            }
+            return;
+        }
+        let mut watching = self.watching.iter_mut();
+        if let Some(camera) = watching.find(|it| it.seat() == seat) {
+            let owner = camera.owner;
+            if let Some(picture) = camera.obey(attempt, happened, now) {
+                self.report(Event::Picture(owner, picture));
+            }
+        } else if let Happened::Joined(Ok(Some(line))) = happened {
+            // It has been closed in the meantime.
+            line.cutter.cut();
+        }
+    }
+
+    /// Why this device cannot film, whether it wants to or not.
+    fn no_camera(&self) -> Option<NoCamera> {
+        if self.old_relay {
+            return Some(NoCamera::OldRelay);
+        }
+        let ours = lock(&self.cipher).tag();
+        // If the last ones have started together, all agree on who gives up.
+        let before = |tag: &Tag| self.filming.is_none() || *tag < ours;
+        let others = self.gathering.cameras().filter(before).count();
+        (others >= camera::MOST).then_some(NoCamera::TooMany)
+    }
+
+    /// Opens and closes the rooms of the cameras, as things are now. Returns whether the
+    /// others should know at once.
+    fn settle_cameras(&mut self, now: Instant) -> bool {
+        let talking = self.gathering.phase == Phase::Talking;
+        let shown = self.filming.as_ref().is_some_and(|it| it.open);
+        let films = talking && self.films && self.no_camera().is_none();
+        if !films {
+            self.filming = None;
+        } else if self.filming.is_none() {
+            let pace = self.itself.pace.clone();
+            let (relay, tell) = (self.relay.clone(), self.tell_camera());
+            let filming = Filming::new(relay, &lock(&self.cipher), pace, now, tell);
+            // It fails only without random numbers. It tries again.
+            self.filming = filming.ok();
+        }
+
+        let (attention, gathering) = (&self.attention, &self.gathering);
+        let on = |tag| gathering.camera(tag).is_some();
+        let watches = |tag| talking && attention.watches(tag, on);
+        (self.watching)
+            .retain(|it| watches(it.owner) && gathering.camera(it.owner) == Some(it.room()));
+        let known: Vec<_> = self.watching.iter().map(|it| it.owner).collect();
+        let new = gathering.cameras().filter(|tag| !known.contains(tag));
+        let new: Vec<_> = (new.filter(|tag| watches(*tag)))
+            .filter_map(|tag| Some((tag, gathering.camera(tag)?)))
+            .collect();
+        for camera in new {
+            let (relay, tell) = (self.relay.clone(), self.tell_camera());
+            let watching = Watching::new(relay, &lock(&self.cipher), camera, now, tell);
+            self.watching.extend(watching.ok());
+        }
+        shown != self.filming.as_ref().is_some_and(|it| it.open)
+    }
+
+    fn look_at_cameras(&mut self, now: Instant) {
+        let tell = self.tell_camera();
+        let cameras = self.gathering.cameras().count() + 1;
+        if let Some(filming) = &mut self.filming {
+            filming.pass_time(cameras, now, tell.clone());
+        }
+        for camera in &mut self.watching {
+            camera.pass_time(now, tell.clone());
+        }
+        let late = self.watching.iter().all(|it| it.is_late(now));
+        (self.attention).pass_time(late, self.watching.len(), now);
+    }
+
     fn look_around(&mut self, now: Instant) {
         self.gathering.pass_time(now);
+        self.look_at_cameras(now);
         if (self.renewed).is_some_and(|when| now - when >= SEEN_BY_ALL) {
             self.renewed = None;
             lock(&self.cipher).forget_previous();
+            self.filming.iter().for_each(Filming::forget_previous);
+            self.watching.iter().for_each(Watching::forget_previous);
         }
         if self.retry.is_some_and(|when| now >= when) {
             self.join();
@@ -546,7 +778,7 @@ impl Running {
     fn join(&mut self) {
         self.retry = None;
         self.attempt += 1;
-        let (attempt, commands) = (self.attempt, self.itself.0.clone());
+        let (attempt, commands) = (self.attempt, self.itself.commands.clone());
         let (relay, room, seat) = (self.relay.clone(), self.room, self.seat);
         // If the relay was the one to go, somebody must open the room again.
         let create = self.gathering.entrance == Entrance::Start || self.gathering.entered.is_some();
@@ -567,7 +799,12 @@ impl Running {
     }
 
     fn tell(&mut self) {
-        let state = self.gathering.state(Instant::now());
+        let mut state = self.gathering.state(Instant::now());
+        for person in &mut state.people {
+            let watched = self.watching.iter().any(|it| it.owner == person.tag);
+            person.paused = person.films && !watched && self.attention.wants(person.tag);
+        }
+        state.no_camera = self.no_camera();
         let timeless = State {
             talked: Duration::ZERO,
             ..state.clone()
@@ -591,17 +828,18 @@ mod tests {
     }
 
     /// Someone with a tag and an identity of their own.
-    fn someone() -> Attendee {
+    fn someone() -> Presence {
         let mut client = Client::open(Store::in_memory().unwrap()).unwrap();
         let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
         client.create_group(&relay, "x", "x").unwrap();
         let group = client.chats().unwrap()[0].conversation.clone().unwrap();
         let room = RoomId::new().unwrap();
         let (_, cipher) = client.enter_group_call(&group, room).unwrap();
-        Attendee {
+        Presence {
             tag: cipher.tag(),
             who: client.identity().unwrap(),
             muted: false,
+            camera: None,
         }
     }
 
@@ -684,14 +922,16 @@ mod tests {
         let mut both = [alice.tag, bob.tag];
         both.sort();
         assert_eq!(tags(&gathering), both, "always in the same order");
-        let muted = Attendee {
+        let muted = Presence {
             muted: true,
             ..alice.clone()
         };
         assert!(!gathering.meet(muted.clone(), start + seconds(5)));
-        assert!(gathering.state(start).people.contains(&muted));
+        let state = gathering.state(start);
+        let silent = state.people.iter().filter(|person| person.muted);
+        assert_eq!(silent.map(|it| it.tag).collect::<Vec<_>>(), [muted.tag]);
         // With another tag it is the same person.
-        let back = Attendee {
+        let back = Presence {
             who: alice.who,
             ..someone()
         };
@@ -742,7 +982,7 @@ mod tests {
             cipher,
             entrance,
             Box::new(|_, _| {}),
-            GroupCall(commands),
+            GroupCall::new(commands),
         )
         .unwrap();
         (running, key)
@@ -764,6 +1004,90 @@ mod tests {
         assert_eq!(joining.gathering.phase, Phase::Reaching, "an old line");
         joining.obey(Command::Line(0, unreachable()), now);
         assert_eq!(joining.gathering.phase, Phase::Ended(Ending::Failed));
+    }
+
+    /// A camera that nobody can reach, of someone whose tag is so much.
+    fn camera(tag: u64) -> Presence {
+        Presence {
+            tag: Tag::from_number(tag),
+            camera: Some(RoomId::new().unwrap()),
+            ..someone()
+        }
+    }
+
+    #[test]
+    fn there_is_a_limit_to_the_cameras() {
+        let (mut running, _) = running(Entrance::Start);
+        let now = Instant::now();
+        running.gathering.enter(now);
+        for tag in 1..camera::MOST as u64 {
+            running.gathering.meet(camera(tag), now);
+        }
+        assert_eq!(running.no_camera(), None);
+        running.obey(Command::Film(true), now);
+        running.settle_cameras(now);
+        // If two were the last, everyone agrees on who stays.
+        let last = camera(u64::MAX);
+        running.gathering.meet(last.clone(), now);
+        running.settle_cameras(now);
+        assert!(running.filming.is_some());
+        running.gathering.lose(last.tag, now);
+        running.gathering.meet(camera(0), now);
+        running.settle_cameras(now);
+        assert!(running.filming.is_none());
+        assert_eq!(running.no_camera(), Some(NoCamera::TooMany));
+        running.gathering.lose(Tag::from_number(1), now);
+        running.settle_cameras(now);
+        assert!(running.filming.is_some(), "it still wants to");
+        running.obey(Command::Film(false), now);
+        running.settle_cameras(now);
+        assert!(running.filming.is_none());
+    }
+
+    #[test]
+    fn only_the_cameras_on_the_screen_are_watched() {
+        let (mut running, _) = running(Entrance::Ring);
+        let now = Instant::now();
+        let mut someone = camera(1);
+        let tag = someone.tag;
+        running.gathering.meet(someone.clone(), now);
+        running.obey(Command::Look(tag, true), now);
+        running.settle_cameras(now);
+        assert!(running.watching.is_empty(), "not before it is answered");
+        running.gathering.answer(now);
+        running.settle_cameras(now);
+        let first = running.watching[0].seat();
+        running.settle_cameras(now);
+        assert_eq!(running.watching[0].seat(), first);
+        // Off, and on again.
+        someone = Presence { tag, ..camera(1) };
+        running.gathering.meet(someone, now);
+        running.settle_cameras(now);
+        assert_eq!(running.watching.len(), 1);
+        assert_ne!(running.watching[0].seat(), first);
+        running.obey(Command::Look(tag, false), now);
+        running.settle_cameras(now);
+        assert!(running.watching.is_empty());
+    }
+
+    #[test]
+    fn a_camera_given_up_is_paused() {
+        let (mut running, _) = running(Entrance::Start);
+        let now = Instant::now();
+        running.gathering.enter(now);
+        for tag in [1, 2, 3] {
+            running.gathering.meet(camera(tag), now);
+        }
+        for tag in [2, 1] {
+            running.obey(Command::Look(Tag::from_number(tag), true), now);
+        }
+        running.attention.pass_time(true, 2, now + seconds(5));
+        running.settle_cameras(now);
+        running.tell();
+        let people = running.told.unwrap().people;
+        let paused = people.iter().map(|person| person.paused);
+        assert_eq!(paused.collect::<Vec<_>>(), [true, false, false]);
+        assert_eq!(running.watching[0].owner, Tag::from_number(2));
     }
 
     #[test]

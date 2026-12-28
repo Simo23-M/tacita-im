@@ -10,24 +10,25 @@ object NativeVideo {
     }
 
     /**
-     * What to do with what the camera sees now. Zero for nothing, or how many bits each second
-     * may have, below zero if the picture must stand alone.
+     * What to do with what the camera sees now. Zero for nothing, or the longest side of the
+     * picture in the highest 32 bits, and how many bits each second may have in the others.
+     * Below zero if the picture must stand alone.
      */
     @JvmStatic
-    external fun next(): Int
+    external fun next(): Long
 
     /** Sends a picture. */
     @JvmStatic
     external fun show(picture: ByteArray)
 
     /**
-     * Waits a little for a picture of the other person. If it stands alone [size] becomes its
-     * width and height, and otherwise zeros.
+     * Waits a little for a picture of the person in this [lane]. If it stands alone [size]
+     * becomes its width and height, and otherwise zeros.
      */
     @JvmStatic
-    external fun take(size: IntArray): ByteArray?
+    external fun take(lane: Int, size: IntArray): ByteArray?
 
     /** What was taken cannot be drawn: asks for a picture that stands alone. */
     @JvmStatic
-    external fun startAgain()
+    external fun startAgain(lane: Int)
 }

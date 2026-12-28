@@ -1,7 +1,10 @@
 //! Which call this device is in, and what the history keeps of it. See ADR 0028.
 
+use tacita_core::group_call::Tag;
+
 use super::*;
 use crate::group_call::GroupCall;
+use crate::video::Order;
 
 /// A call of either kind.
 #[derive(Clone)]
@@ -41,7 +44,46 @@ impl AnyCall {
         }
     }
 
-    /// The call, if it is between two people: only those have pictures.
+    /// See [`Call::next_picture`].
+    pub fn next_picture(&self) -> Option<Order> {
+        match self {
+            Self::Pair(call) => call.next_picture(),
+            Self::Group(call) => call.next_picture(),
+        }
+    }
+
+    /// Sends a picture in VP8.
+    pub fn show(&self, picture: Vec<u8>) {
+        match self {
+            Self::Pair(call) => call.show(picture),
+            Self::Group(call) => call.show(picture),
+        }
+    }
+
+    pub(super) fn film(&self, on: bool) {
+        match self {
+            Self::Pair(call) => call.film(on),
+            Self::Group(call) => call.film(on),
+        }
+    }
+
+    /// Says whether anybody looks at the pictures of someone, as in [`Update::Picture`].
+    pub fn look(&self, at: u64, on: bool) {
+        match self {
+            Self::Pair(call) => call.look(on),
+            Self::Group(call) => call.look(Tag::from_number(at), on),
+        }
+    }
+
+    /// The pictures of someone could not be shown: asks for one that stands alone.
+    pub fn start_again(&self, from: u64) {
+        match self {
+            Self::Pair(call) => call.start_again(),
+            Self::Group(call) => call.start_again(Tag::from_number(from)),
+        }
+    }
+
+    /// The call, if it is between two people.
     pub fn pair(self) -> Option<Call> {
         match self {
             Self::Pair(call) => Some(call),
@@ -60,6 +102,8 @@ pub(super) struct ActiveCall {
     /// Its number in the history. Missing until the other side is told.
     pub record: Option<i64>,
     pub muted: bool,
+    /// Whether this device's camera is on.
+    pub films: bool,
 }
 
 impl ActiveCall {
@@ -132,6 +176,7 @@ impl Shared {
             state: State::new(Phase::Reaching),
             record: None,
             muted: false,
+            films,
         });
         Ok(())
     }
@@ -149,13 +194,14 @@ impl Shared {
             call::Event::Joined => record = self.announce_call(call, &conversation, &ours),
             call::Event::Failed(error) => problem = Some(error),
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(0, number, voice)),
-            call::Event::Picture(picture) => (self.on_update)(Update::Picture(picture)),
+            call::Event::Picture(picture) => (self.on_update)(Update::Picture(0, picture)),
             call::Event::Phase(state) => {
                 let status = CallStatus {
                     conversation: conversation.clone(),
                     outgoing: true,
                     state,
                     people: None,
+                    no_camera: None,
                     problem: problem.take(),
                 };
                 self.call_changed(ours.room(), record, status);
@@ -221,7 +267,7 @@ impl Shared {
         let on_event = move |call: &Call, event| match event {
             call::Event::Joined | call::Event::Failed(_) => {}
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(0, number, voice)),
-            call::Event::Picture(picture) => (self.on_update)(Update::Picture(picture)),
+            call::Event::Picture(picture) => (self.on_update)(Update::Picture(0, picture)),
             call::Event::Phase(state) => {
                 // Kept until the call no longer needs this.
                 let _ = &turn;
@@ -236,6 +282,7 @@ impl Shared {
                     outgoing: false,
                     state,
                     people: None,
+                    no_camera: None,
                     problem: None,
                 };
                 self.call_changed(room, Some(record), status);
@@ -281,6 +328,7 @@ impl Shared {
             state: State::new(Phase::Ringing),
             record: Some(record),
             muted: false,
+            films: false,
         });
         drop(calls);
         if !mutual {
@@ -404,6 +452,7 @@ mod tests {
                 Call::start(relay(), secret, Side::Caller, false, |_, _| {}).unwrap(),
             ),
             muted: false,
+            films: false,
             conversation: alice.clone(),
             outgoing: true,
             room,

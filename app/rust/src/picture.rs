@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tacita_net::video::Picture;
 
@@ -15,66 +15,81 @@ const MOST: usize = 20;
 /// How long to wait for a picture before looking around.
 const PATIENCE: Duration = Duration::from_millis(100);
 
-/// What has arrived and has not been drawn yet.
-struct Arrived {
+/// The pictures of one person, that have arrived and have not been drawn yet.
+struct Lane {
+    /// Chosen by whoever draws, and never used again.
+    number: i32,
+    /// As in [`Update::Picture`](tacita_net::messenger::Update::Picture).
+    from: u64,
     pictures: VecDeque<Picture>,
     /// Some were thrown away: the next must stand alone.
     broken: bool,
 }
 
-static ARRIVED: Mutex<Arrived> = Mutex::new(Arrived {
-    pictures: VecDeque::new(),
-    broken: true,
-});
+impl Lane {
+    fn forget(&mut self) {
+        self.pictures.clear();
+        self.broken = true;
+    }
+}
+
+static LANES: Mutex<Vec<Lane>> = Mutex::new(Vec::new());
 static CHANGED: Condvar = Condvar::new();
 
-fn waiting() -> MutexGuard<'static, Arrived> {
-    ARRIVED.lock().unwrap_or_else(PoisonError::into_inner)
+fn lanes() -> MutexGuard<'static, Vec<Lane>> {
+    LANES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn arrived(picture: Picture) {
-    let mut arrived = waiting();
-    if arrived.pictures.len() >= MOST {
-        arrived.pictures.clear();
-        arrived.broken = true;
-        drop(arrived);
-        return ask_to_start_again();
+pub fn arrived(from: u64, picture: Picture) {
+    let mut lanes = lanes();
+    let Some(lane) = lanes.iter_mut().find(|lane| lane.from == from) else {
+        return;
+    };
+    if lane.pictures.len() >= MOST {
+        lane.forget();
+        drop(lanes);
+        return ask_to_start_again(from);
     }
-    if arrived.broken && picture.size.is_none() {
+    if lane.broken && picture.size.is_none() {
         return;
     }
-    arrived.broken = false;
-    arrived.pictures.push_back(picture);
-    CHANGED.notify_one();
+    lane.broken = false;
+    lane.pictures.push_back(picture);
+    CHANGED.notify_all();
 }
 
-/// Says whether someone is going to [`take`] the pictures.
-pub fn look(on: bool) {
-    forget();
+/// Someone is going to [`take`] the pictures of a person from this lane.
+pub fn look(number: i32, from: u64) {
+    look_away(number);
+    lanes().push(Lane {
+        number,
+        from,
+        pictures: VecDeque::new(),
+        broken: true,
+    });
     if let Some(call) = sound::call() {
-        call.look(on);
+        call.look(from, true);
     }
 }
 
-pub fn film(on: bool) {
-    if let Some(call) = sound::call() {
-        call.film(on);
+pub fn look_away(number: i32) {
+    let mut lanes = lanes();
+    let lane = lanes.iter().position(|lane| lane.number == number);
+    let from = lane.map(|index| lanes.swap_remove(index).from);
+    drop(lanes);
+    if let (Some(from), Some(call)) = (from, sound::call()) {
+        call.look(from, false);
     }
-}
-
-fn forget() {
-    let mut arrived = waiting();
-    arrived.pictures.clear();
-    arrived.broken = true;
 }
 
 /// What the camera must do now: see [`tacita_net::call::Call::next_picture`]. Zero for
-/// nothing, or the rate, below zero if the picture must stand alone.
-fn next() -> i32 {
+/// nothing, or the longest side of the picture, in the highest 32 bits, and the rate in the
+/// others. Below zero if the picture must stand alone.
+fn next() -> i64 {
     let order = sound::call().and_then(|call| call.next_picture());
     order.map_or(0, |order| {
-        let rate = i32::try_from(order.rate).unwrap_or(i32::MAX);
-        if order.key { -rate } else { rate }
+        let whole = i64::from(order.side) << 32 | i64::from(order.rate);
+        if order.key { -whole } else { whole }
     })
 }
 
@@ -85,22 +100,35 @@ fn show(picture: Vec<u8>) {
 }
 
 /// Waits for a picture to draw, but not for long.
-fn take() -> Option<Picture> {
-    let arrived = waiting();
-    let waited = CHANGED.wait_timeout_while(arrived, PATIENCE, |it| it.pictures.is_empty());
-    let (mut arrived, _) = waited.unwrap_or_else(PoisonError::into_inner);
-    arrived.pictures.pop_front()
+fn take(number: i32) -> Option<Picture> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut lanes = lanes();
+    loop {
+        let lane = lanes.iter_mut().find(|lane| lane.number == number);
+        if let Some(picture) = lane.and_then(|lane| lane.pictures.pop_front()) {
+            return Some(picture);
+        }
+        let left = deadline.checked_duration_since(Instant::now())?;
+        let waited = CHANGED.wait_timeout(lanes, left);
+        lanes = waited.unwrap_or_else(PoisonError::into_inner).0;
+    }
 }
 
 /// The decoder could not go on.
-fn start_again() {
-    forget();
-    ask_to_start_again();
+fn start_again(number: i32) {
+    let mut lanes = lanes();
+    let Some(lane) = lanes.iter_mut().find(|lane| lane.number == number) else {
+        return;
+    };
+    lane.forget();
+    let from = lane.from;
+    drop(lanes);
+    ask_to_start_again(from);
 }
 
-fn ask_to_start_again() {
+fn ask_to_start_again(from: u64) {
     if let Some(call) = sound::call() {
-        call.start_again();
+        call.start_again(from);
     }
 }
 
@@ -110,7 +138,7 @@ mod native {
     use std::{ptr, slice};
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn tacita_picture_next() -> i32 {
+    pub extern "C" fn tacita_picture_next() -> i64 {
         super::next()
     }
 
@@ -132,13 +160,13 @@ mod native {
     ///
     /// `data` must point to `room` bytes that nobody else uses meanwhile.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn tacita_picture_take(data: *mut u8, room: usize) -> usize {
-        let Some(picture) = super::take() else {
+    pub unsafe extern "C" fn tacita_picture_take(lane: i32, data: *mut u8, room: usize) -> usize {
+        let Some(picture) = super::take(lane) else {
             return 0;
         };
         let picture = picture.data;
         if data.is_null() || picture.len() > room {
-            super::start_again();
+            super::start_again(lane);
             return 0;
         }
         // SAFETY: the caller promises it, and there is enough room.
@@ -147,8 +175,8 @@ mod native {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn tacita_picture_start_again() {
-        super::start_again();
+    pub extern "C" fn tacita_picture_start_again(lane: i32) {
+        super::start_again(lane);
     }
 }
 
@@ -159,10 +187,10 @@ mod native {
 
     use jni::JNIEnv;
     use jni::objects::{JByteArray, JClass, JIntArray};
-    use jni::sys::{jbyteArray, jint};
+    use jni::sys::{jbyteArray, jint, jlong};
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_im_tacita_app_NativeVideo_next(_: JNIEnv, _: JClass) -> jint {
+    pub extern "system" fn Java_im_tacita_app_NativeVideo_next(_: JNIEnv, _: JClass) -> jlong {
         super::next()
     }
 
@@ -182,9 +210,10 @@ mod native {
     pub extern "system" fn Java_im_tacita_app_NativeVideo_take(
         env: JNIEnv,
         _class: JClass,
+        lane: jint,
         size: JIntArray,
     ) -> jbyteArray {
-        let Some(picture) = super::take() else {
+        let Some(picture) = super::take(lane) else {
             return ptr::null_mut();
         };
         let (width, height) = picture.size.unwrap_or_default();
@@ -195,8 +224,12 @@ mod native {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_im_tacita_app_NativeVideo_startAgain(_: JNIEnv, _: JClass) {
-        super::start_again();
+    pub extern "system" fn Java_im_tacita_app_NativeVideo_startAgain(
+        _: JNIEnv,
+        _: JClass,
+        lane: jint,
+    ) {
+        super::start_again(lane);
     }
 }
 
@@ -204,36 +237,43 @@ mod native {
 mod tests {
     use super::*;
 
-    fn picture(number: u8, key: bool) -> Picture {
-        Picture {
-            data: vec![number],
-            size: key.then_some((640, 480)),
-        }
+    fn picture(byte: u8, size: Option<(u16, u16)>) -> Picture {
+        let data = vec![byte];
+        Picture { data, size }
     }
 
-    fn taken() -> Vec<u8> {
-        std::iter::from_fn(take).map(|it| it.data[0]).collect()
+    fn taken(lane: i32) -> Option<u8> {
+        take(lane).map(|picture| picture.data[0])
     }
 
-    /// One test, because there is one call.
     #[test]
-    fn pictures_wait_to_be_drawn_but_not_too_many() {
-        arrived(picture(1, false));
-        arrived(picture(2, true));
-        arrived(picture(3, false));
-        assert_eq!(taken(), [2, 3], "the first needs what came before");
-        for number in 0..=MOST as u8 {
-            arrived(picture(number, false));
+    fn each_person_has_a_lane() {
+        look(1, 10);
+        look(2, 20);
+        let key = Some((640, 480));
+        arrived(10, picture(1, None));
+        assert_eq!(taken(1), None, "it does not stand alone");
+        arrived(10, picture(2, key));
+        arrived(20, picture(3, key));
+        arrived(30, picture(4, key));
+        arrived(10, picture(5, None));
+        assert_eq!(taken(2), Some(3));
+        assert_eq!([taken(1), taken(1)], [Some(2), Some(5)]);
+        // Whoever cannot follow starts again, alone.
+        start_again(1);
+        for (from, byte) in [(10, 6), (20, 7)] {
+            arrived(from, picture(byte, None));
         }
-        arrived(picture(100, false));
-        assert_eq!(taken(), [0; 0]);
-        arrived(picture(101, true));
-        look(false);
-        assert_eq!(taken(), [0; 0]);
-        arrived(picture(102, true));
-        start_again();
-        arrived(picture(103, false));
-        assert_eq!(taken(), [0; 0]);
-        assert_eq!(next(), 0, "there is no call");
+        assert_eq!((taken(1), taken(2)), (None, Some(7)));
+        for _ in 0..=MOST {
+            arrived(20, picture(8, None));
+        }
+        assert_eq!(taken(2), None);
+        look_away(2);
+        arrived(20, picture(9, key));
+        assert_eq!(taken(2), None);
+        look_away(1);
+        look_away(1);
+        assert!(lanes().is_empty());
     }
 }

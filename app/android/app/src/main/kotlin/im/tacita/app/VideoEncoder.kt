@@ -10,7 +10,6 @@ import android.os.HandlerThread
 import android.util.Size
 import android.view.Surface
 import java.io.IOException
-import kotlin.math.abs
 
 /** Turns what is drawn on [surface] into VP8, and sends it. */
 class VideoEncoder private constructor(private val codec: MediaCodec, val size: Size) {
@@ -68,13 +67,13 @@ class VideoEncoder private constructor(private val codec: MediaCodec, val size: 
     }
 
     /** Follows an order of [NativeVideo.next] for the picture that is about to be drawn. */
-    fun prepare(order: Int) {
+    fun prepare(rate: Int, alone: Boolean) {
         val changes = Bundle()
-        if (abs(order) != rate) {
-            rate = abs(order)
+        if (rate != this.rate) {
+            this.rate = rate
             changes.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate)
         }
-        if (order < 0) changes.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+        if (alone) changes.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
         if (changes.isEmpty) return
         try {
             codec.setParameters(changes)

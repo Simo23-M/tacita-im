@@ -80,7 +80,7 @@ These limits must be stated plainly to users.
 | Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
-| Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md)) |
+| Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. In a group, also which address watches which camera. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md), [ADR 0034](adr/0034-group-video.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
 | The relay, when a browser is linked | That two IP addresses are the phone and the browser of one person, when, and how much passes between them |
 | Directory (opt-in) | Which phone numbers and usernames are registered |
@@ -126,7 +126,7 @@ protocol. We accept it and will not claim otherwise.
    fuzzed. Voices and videos are the exception: the system's decoders read them, and only
    after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)). So are the voice and
    the pictures of a call, once it is answered ([ADR 0028](adr/0028-calls.md),
-   [ADR 0029](adr/0029-video-calls.md)). What a person chooses to send can be
+   [ADR 0029](adr/0029-video-calls.md), [ADR 0034](adr/0034-group-video.md)). What a person chooses to send can be
    in many more formats, and becomes one of these few ([ADR 0030](adr/0030-formats.md)).
 7. Files leave without what the phone hides in them: place, date, device
    ([ADR 0024](adr/0024-files.md)).

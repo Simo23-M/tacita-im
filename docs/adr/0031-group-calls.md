@@ -10,8 +10,8 @@ go, whoever started may leave first, and the group itself may change meanwhile.
 
 ## Decision
 
-**Voice only, for now.** Pictures of many people need several sizes of each, and a relay that
-chooses which to pass to whom. The packets leave room for them.
+**This is about the voice.** Pictures came later, in rooms of their own: see
+[ADR 0034](0034-group-video.md).
 
 **A call is a room with 32 seats.** The relay passes each packet to everyone else in the
 room, without knowing who they are. Whoever is in the room is in the call. It is over when

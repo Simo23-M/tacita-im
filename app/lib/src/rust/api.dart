@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `size_for`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -150,8 +150,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// it will do what the app answers to its messages.
   Stream<BrowserEvent> linkBrowser({required String code});
 
-  /// Says whether the other person's camera is on the screen. Without, nothing is sent.
-  Future<void> lookAtCall({required bool looking});
+  /// The camera of someone is on the screen: until then nothing arrives from it. `person`
+  /// is as in [`CallPerson::id`], or missing in a call between two. What arrives is taken
+  /// from `lane`, a number never used before.
+  Future<void> lookAtCall({String? person, required int lane});
+
+  /// It is no longer there.
+  Future<void> lookAway({required int lane});
 
   /// Call it when every message of a chat has been on the screen.
   Future<void> markRead({required String chat});
@@ -297,7 +302,7 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Calls the other person, or enters the call of a group, starting it if there is none.
   /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
-  /// camera is on: groups have no pictures.
+  /// camera is on, unless it is a group: there it is seen by those who come.
   Future<void> startCall({required String chat, required bool video});
 
   Future<Uint8List> sticker({required int id});
@@ -390,11 +395,14 @@ class CallInfo {
   /// The other person's camera is on. While it rings, it will be.
   final bool films;
 
-  /// The other app can receive pictures. Known only while talking.
+  /// The other app can receive pictures. Known only while talking, and not in a group.
   final bool sees;
 
   /// Who else is in the call, if it is of a group.
   final List<CallPerson>? people;
+
+  /// Why this device cannot film now, in a group.
+  final NoCamera? noCamera;
 
   /// Why it could not start.
   final Problem? problem;
@@ -408,6 +416,7 @@ class CallInfo {
     required this.films,
     required this.sees,
     this.people,
+    this.noCamera,
     this.problem,
   });
 
@@ -421,6 +430,7 @@ class CallInfo {
       films.hashCode ^
       sees.hashCode ^
       people.hashCode ^
+      noCamera.hashCode ^
       problem.hashCode;
 
   @override
@@ -436,6 +446,7 @@ class CallInfo {
           films == other.films &&
           sees == other.sees &&
           people == other.people &&
+          noCamera == other.noCamera &&
           problem == other.problem;
 }
 
@@ -448,10 +459,27 @@ class CallPerson {
   final String name;
   final bool muted;
 
-  const CallPerson({required this.id, required this.name, required this.muted});
+  /// Their camera is on.
+  final bool films;
+
+  /// It is on the screen, but this network is too slow for it now.
+  final bool paused;
+
+  const CallPerson({
+    required this.id,
+    required this.name,
+    required this.muted,
+    required this.films,
+    required this.paused,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ muted.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      muted.hashCode ^
+      films.hashCode ^
+      paused.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -460,7 +488,9 @@ class CallPerson {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          muted == other.muted;
+          muted == other.muted &&
+          films == other.films &&
+          paused == other.paused;
 }
 
 enum CallPhase {
@@ -1117,6 +1147,15 @@ class GroupMember {
           verified == other.verified &&
           you == other.you &&
           admin == other.admin;
+}
+
+/// Why nobody can see this device's camera.
+enum NoCamera {
+  /// Too many others are on.
+  tooMany,
+
+  /// The relay must be updated.
+  oldRelay,
 }
 
 /// A call in the history.

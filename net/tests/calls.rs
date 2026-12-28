@@ -156,7 +156,7 @@ fn check_pictures(from: &User, to: &User, length: usize) -> usize {
         });
         for count in 0..10 {
             let picture = to.wait(|update| match update {
-                Update::Picture(picture) => Some(picture),
+                Update::Picture(_, picture) => Some(picture),
                 _ => None,
             });
             assert_eq!(picture.data.len(), length);
@@ -261,7 +261,7 @@ fn whoever_looks_again_starts_from_a_whole_picture() {
     call(&alice).show(key_picture(200));
     let length = bob.wait(|update| match update {
         // Some of the others may still be on their way to him.
-        Update::Picture(picture) => Some(picture.data.len()).filter(|length| *length < 3000),
+        Update::Picture(_, picture) => Some(picture.data.len()).filter(|length| *length < 3000),
         _ => None,
     });
     assert_eq!(length, 200);

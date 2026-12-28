@@ -40,10 +40,10 @@ constexpr size_t kRoom = 128 * 1024;
 
 // The functions of the Rust library, which Dart has already loaded.
 struct Pictures {
-  int32_t (*next)() = nullptr;
+  int64_t (*next)() = nullptr;
   void (*show)(const uint8_t *data, size_t length) = nullptr;
-  size_t (*take)(uint8_t *data, size_t room) = nullptr;
-  void (*start_again)() = nullptr;
+  size_t (*take)(int32_t lane, uint8_t *data, size_t room) = nullptr;
+  void (*start_again)(int32_t lane) = nullptr;
 
   bool complete() const {
     return next != nullptr && show != nullptr && take != nullptr &&
@@ -72,13 +72,31 @@ const Pictures &ThePictures() {
   return pictures;
 }
 
-// A picture is about to be encoded, in a thread of GStreamer. Most of the times
-// nobody wants it.
+// Changes the width of the next pictures, if it is not that already. An encoder
+// that sees another size starts again by itself.
+void Resize(GstBin *bin, gint side) {
+  g_autoptr(GstElement) filter = gst_bin_get_by_name(bin, "size");
+  g_autoptr(GstCaps) now = nullptr;
+  g_object_get(filter, "caps", &now, nullptr);
+  gint width = 0;
+  gst_structure_get_int(gst_caps_get_structure(now, 0), "width", &width);
+  if (width == side) return;
+  g_autoptr(GstCaps) caps = gst_caps_new_simple(
+      "video/x-raw", "width", G_TYPE_INT, side, "height", GST_TYPE_INT_RANGE,
+      64, side, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr);
+  g_object_set(filter, "caps", caps, nullptr);
+}
+
+// A picture is about to be made smaller and encoded, in a thread of GStreamer.
+// Most of the times nobody wants it.
 GstPadProbeReturn OnRaw(GstPad *pad, GstPadProbeInfo *info, gpointer pointer) {
-  const int32_t order = ThePictures().next();
+  const int64_t order = ThePictures().next();
   if (order == 0) return GST_PAD_PROBE_DROP;
-  GstElement *encoder = GST_ELEMENT(pointer);
-  const gint rate = std::abs(order);
+  const int64_t wish = std::abs(order);
+  GstBin *bin = GST_BIN(pointer);
+  g_autoptr(GstElement) encoder = gst_bin_get_by_name(bin, "encoder");
+  Resize(bin, static_cast<gint>(wish >> 32));
+  const gint rate = static_cast<gint>(wish & 0xffffffff);
   gint now = 0;
   g_object_get(encoder, "target-bitrate", &now, nullptr);
   if (rate != now) g_object_set(encoder, "target-bitrate", rate, nullptr);
@@ -114,7 +132,7 @@ Video::Video(FlBinaryMessenger *messenger, FlTextureRegistrar *textures)
 
 Video::~Video() {
   camera_.pipeline.reset();
-  LookAway();
+  others_.clear();
   fl_method_channel_set_method_call_handler(channel_, nullptr, nullptr,
                                             nullptr);
   g_object_unref(channel_);
@@ -141,9 +159,10 @@ FlMethodResponse *Video::Handle(const std::string &method, FlValue *arguments) {
     camera_.pipeline.reset();
     camera_.screen.reset();
   } else if (method == "look") {
-    if (Look()) result = fl_value_new_int(other_.screen->id());
+    const int64_t texture = Look(fl_value_get_int(arguments));
+    if (texture != 0) result = fl_value_new_int(texture);
   } else if (method == "lookAway") {
-    LookAway();
+    others_.erase(fl_value_get_int(arguments));
   } else {
     return FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -205,7 +224,10 @@ void Video::OnMessage(View *view, GstMessage *message) {
     FlValue *size = fl_value_new_map();
     fl_value_set_string_take(size, "width", fl_value_new_int(width));
     fl_value_set_string_take(size, "height", fl_value_new_int(height));
-    Tell(view->event, size);
+    if (view->lane != 0) {
+      fl_value_set_string_take(size, "lane", fl_value_new_int(view->lane));
+    }
+    Tell(view->lane == 0 ? "filmed" : "seen", size);
   } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR &&
              view == &camera_) {
     // Someone has unplugged it. Dart answers by closing it.
@@ -218,13 +240,14 @@ bool Video::Film() {
       std::string("autovideosrc ! ") + kWish + " ! " + kQueue +
       " ! videoconvert ! videoscale ! video/x-raw,format=I420," + kSize +
       " ! tee name=copies ! " + kQueue + " ! " + kScreen + " copies. ! " +
-      kQueue + " ! " + kEncoder +
-      " ! appsink name=encoded sync=false async=false";
+      kQueue +
+      " ! videoscale name=shrinker ! capsfilter name=size caps=video/x-raw ! " +
+      kEncoder + " ! appsink name=encoded sync=false async=false";
   if (!Launch(&camera_, description)) return false;
   GstBin *bin = GST_BIN(camera_.pipeline->element());
-  g_autoptr(GstElement) encoder = gst_bin_get_by_name(bin, "encoder");
-  g_autoptr(GstPad) input = gst_element_get_static_pad(encoder, "sink");
-  gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BUFFER, OnRaw, encoder, nullptr);
+  g_autoptr(GstElement) shrinker = gst_bin_get_by_name(bin, "shrinker");
+  g_autoptr(GstPad) input = gst_element_get_static_pad(shrinker, "sink");
+  gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BUFFER, OnRaw, bin, nullptr);
   g_autoptr(GstElement) encoded = gst_bin_get_by_name(bin, "encoded");
   GstAppSinkCallbacks callbacks = {};
   callbacks.new_sample = OnEncoded;
@@ -244,40 +267,44 @@ bool Video::Film() {
   return true;
 }
 
-bool Video::Look() {
-  LookAway();
+int64_t Video::Look(int32_t lane) {
+  auto other = std::make_unique<Other>();
+  other->view.lane = lane;
   // The library has checked the size. This makes sure again.
   if (!Launch(
-          &other_,
+          &other->view,
           std::string("appsrc name=source is-live=true do-timestamp=true "
                       "format=time caps=video/x-vp8 ! vp8dec max-errors=0 ! "
                       "video/x-raw,width=[1,1280],height=[1,1280] ! ") +
               kScreen)) {
-    return false;
+    return 0;
   }
-  other_.pipeline->Watch(
-      [this](GstMessage *message) { OnMessage(&other_, message); });
-  gst_element_set_state(other_.pipeline->element(), GST_STATE_PLAYING);
-  looking_ = true;
-  decoding_ = std::thread([this] { Decode(); });
-  return true;
+  View *view = &other->view;
+  view->pipeline->Watch(
+      [this, view](GstMessage *message) { OnMessage(view, message); });
+  gst_element_set_state(view->pipeline->element(), GST_STATE_PLAYING);
+  other->decoding = std::thread(&Other::Decode, other.get());
+  const int64_t texture = view->screen->id();
+  others_[lane] = std::move(other);
+  return texture;
 }
 
-void Video::LookAway() {
-  looking_ = false;
+Video::Other::~Other() {
+  looking = false;
   // At most a tenth of a second.
-  if (decoding_.joinable()) decoding_.join();
-  other_.pipeline.reset();
-  other_.screen.reset();
+  if (decoding.joinable()) decoding.join();
+  // Until it is deleted, it draws on the screen.
+  view.pipeline.reset();
 }
 
-void Video::Decode() {
-  GstElement *pipeline = other_.pipeline->element();
+void Video::Other::Decode() {
+  GstElement *pipeline = view.pipeline->element();
   g_autoptr(GstElement) source =
       gst_bin_get_by_name(GST_BIN(pipeline), "source");
   std::vector<uint8_t> picture(kRoom);
-  while (looking_) {
-    const size_t length = ThePictures().take(picture.data(), picture.size());
+  while (looking) {
+    const size_t length =
+        ThePictures().take(view.lane, picture.data(), picture.size());
     if (length == 0) continue;
     GstBuffer *buffer =
         gst_buffer_new_memdup(picture.data(), static_cast<gsize>(length));
@@ -287,7 +314,7 @@ void Video::Decode() {
     // It did not understand one of them, and would refuse all the others.
     gst_element_set_state(pipeline, GST_STATE_READY);
     gst_element_set_state(pipeline, GST_STATE_PLAYING);
-    ThePictures().start_again();
+    ThePictures().start_again(view.lane);
   }
 }
 

@@ -141,6 +141,8 @@ pub struct Order {
     pub rate: u32,
     /// It must stand alone.
     pub key: bool,
+    /// The longest side of the picture, in pixels.
+    pub side: u16,
 }
 
 /// The least that still shows something, in bits each second.
@@ -183,6 +185,8 @@ pub struct Pace {
     open: bool,
     /// Bytes each second that the relay leaves for pictures.
     room: u32,
+    /// How many cameras are on in the call.
+    cameras: u32,
     rate: u32,
     number: u32,
     /// Sent and not seen yet.
@@ -204,6 +208,7 @@ impl Pace {
         Self {
             open: false,
             room: room(OLD_RELAY),
+            cameras: 1,
             rate: START,
             number: 0,
             flying: VecDeque::new(),
@@ -224,10 +229,26 @@ impl Pace {
         self.rate = self.rate.min(self.most());
     }
 
+    /// How many cameras are on. Together they take no more than one alone, for whoever sees
+    /// them all.
+    pub fn share(&mut self, cameras: usize) {
+        self.cameras = u32::try_from(cameras).unwrap_or(u32::MAX).max(1);
+        self.rate = self.rate.min(self.most());
+    }
+
     /// With some margin: encoders do not always obey.
     fn most(&self) -> u32 {
         let most = self.room.saturating_mul(8) / 5 * 4;
-        most.clamp(LEAST, MOST)
+        most.min(MOST / self.cameras).clamp(LEAST, MOST)
+    }
+
+    /// The longest side that a picture should have, in pixels. Many are seen small.
+    fn side(&self) -> u16 {
+        match self.cameras {
+            0..=2 => 640,
+            3 | 4 => 480,
+            _ => 320,
+        }
     }
 
     /// Whether the other side is looking.
@@ -272,6 +293,7 @@ impl Pace {
         Some(Order {
             rate: self.rate,
             key,
+            side: self.side(),
         })
     }
 
@@ -627,6 +649,50 @@ mod tests {
         let before = pace.rate;
         now += TRY_MORE;
         assert!(exchange(&mut pace, &mut now, 300) > before);
+    }
+
+    #[test]
+    fn cameras_share_the_network() {
+        let now = Instant::now();
+        let mut pace = Pace::new(now);
+        pace.allow(Some(160 * 1024));
+        let found = [1, 2, 3, 4, 5, 6, 100].map(|cameras| {
+            pace.share(cameras);
+            (pace.most() / 1000, pace.side())
+        });
+        let expected = [
+            (996, 640),
+            (600, 640),
+            (400, 480),
+            (300, 480),
+            (240, 320),
+            (200, 320),
+            (100, 320),
+        ];
+        assert_eq!(found, expected);
+        assert_eq!(pace.rate, LEAST, "it does not wait to go down");
+        pace.share(1);
+        assert_eq!(pace.rate, LEAST, "it goes up when it is known to be fine");
+    }
+
+    #[test]
+    fn the_first_who_sees_a_picture_tells_how_the_network_is() {
+        let mut now = Instant::now();
+        let mut pace = Pace::new(now);
+        pace.allow(Some(160 * 1024));
+        pace.open(true);
+        let ms = Duration::from_millis;
+        for _ in 0..200 {
+            if pace.next(now).is_some() {
+                let number = pace.sent(1000, now);
+                pace.seen(number, false, now + ms(20));
+                // Someone else, far behind.
+                pace.seen(number.saturating_sub(20), false, now + ms(21));
+                pace.seen(number, false, now + ms(45));
+            }
+            now += ms(50);
+        }
+        assert!(pace.rate > START, "{}", pace.rate);
     }
 
     #[test]

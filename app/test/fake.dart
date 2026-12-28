@@ -222,6 +222,7 @@ class FakeTacita implements Tacita {
     bool films = false,
     bool sees = false,
     List<CallPerson>? people,
+    NoCamera? noCamera,
     Problem? problem,
   }) {
     call = CallInfo(
@@ -233,6 +234,7 @@ class FakeTacita implements Tacita {
       talked: talked,
       films: films,
       sees: sees,
+      noCamera: noCamera,
       problem: problem,
     );
     update(AppUpdate.call);
@@ -278,8 +280,12 @@ class FakeTacita implements Tacita {
       callChanges.add(filming ? 'film' : 'stop filming');
 
   @override
-  Future<void> lookAtCall({required bool looking}) async =>
-      callChanges.add(looking ? 'look' : 'look away');
+  Future<void> lookAtCall({String? person, required int lane}) async =>
+      callChanges.add(['look', ?person].join(' '));
+
+  @override
+  Future<void> lookAway({required int lane}) async =>
+      callChanges.add('look away');
 
   /// What was sent, with its caption.
   final sentFiles = <(Draft, String)>[];

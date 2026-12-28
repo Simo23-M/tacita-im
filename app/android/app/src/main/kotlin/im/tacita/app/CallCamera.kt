@@ -18,6 +18,7 @@ import io.flutter.view.TextureRegistry.SurfaceProducer
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -136,21 +137,23 @@ class CallCamera(
 
     private fun send(picture: Bitmap) {
         val order = NativeVideo.next()
-        if (order == 0) return
-        val size = sizeToSend(picture.width, picture.height)
+        if (order == 0L) return
+        val wish = abs(order)
+        val rate = (wish and 0xffffffff).toInt()
+        val size = sizeToSend(picture.width, picture.height, (wish shr 32).toInt())
         val last = encoder
         val encoder = if (last?.size == size && !last.broken) last else {
             last?.close()
-            VideoEncoder.open(size, kotlin.math.abs(order)).also { encoder = it }
+            VideoEncoder.open(size, rate).also { encoder = it }
         }
         if (encoder != null) {
-            encoder.prepare(order)
+            encoder.prepare(rate, alone = order < 0)
             drawOn(encoder.surface, picture, size)
         }
     }
 
     companion object {
-        /** The longest side of a picture, in pixels. */
+        /** The longest side of what the camera gives, in pixels. */
         const val LONGEST = 640
 
         private fun drawOn(surface: Surface, picture: Bitmap, size: Size) {
@@ -165,9 +168,9 @@ class CallCamera(
             }
         }
 
-        /** Not larger than [LONGEST], and as encoders like it: made of squares of 16 pixels. */
-        fun sizeToSend(width: Int, height: Int): Size {
-            val scale = minOf(1f, LONGEST.toFloat() / max(width, height))
+        /** Not larger than [longest], and as encoders like it: made of squares of 16 pixels. */
+        fun sizeToSend(width: Int, height: Int, longest: Int): Size {
+            val scale = minOf(1f, longest.toFloat() / max(width, height))
             val fit = { side: Int -> max(16, (side * scale / 16).toInt() * 16) }
             return Size(fit(width), fit(height))
         }

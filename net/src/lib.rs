@@ -2,6 +2,7 @@
 
 pub mod browser;
 pub mod call;
+pub mod camera;
 pub mod dns;
 #[cfg(test)]
 #[path = "../tests/common/dns.rs"]

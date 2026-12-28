@@ -401,7 +401,10 @@ class RemoteTacita implements Tacita {
   Future<void> filmCall({required bool filming}) async {}
 
   @override
-  Future<void> lookAtCall({required bool looking}) async {}
+  Future<void> lookAtCall({String? person, required int lane}) async {}
+
+  @override
+  Future<void> lookAway({required int lane}) async {}
 
   // So do the camera and the other pages.
   @override
