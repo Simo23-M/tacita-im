@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::nickname::{Claim, Leaving};
+use tacita_core::client::recovery::{Forgetting, Saving};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::mailbox::ReadKey;
 use tacita_core::media::{EraseKey, PartId};
@@ -228,11 +229,20 @@ impl Connection {
 
     /// Takes a nickname, or says again that it is ours and where it leads.
     pub fn take_name(&self, claim: &Claim) -> Result<(), Error> {
-        let request = self.agent.put(self.name_url(claim.id));
+        self.hold(claim.id, (claim.key, claim.next), &claim.record)
+    }
+
+    /// The same for the backup of a user, which for the relay is a nickname like any other.
+    pub fn save_recovery(&self, saving: &Saving) -> Result<(), Error> {
+        self.hold(saving.place, (saving.key, saving.next), &saving.record)
+    }
+
+    fn hold(&self, id: NameId, keys: (NameKey, NameKey), record: &[u8]) -> Result<(), Error> {
+        let request = self.agent.put(self.name_url(id));
         let request = request
-            .header("Authorization", hold_with(claim.key))
-            .header("Next-Key", hex(claim.next.to_bytes()));
-        match request.send(&claim.record)?.status().as_u16() {
+            .header("Authorization", hold_with(keys.0))
+            .header("Next-Key", hex(keys.1.to_bytes()));
+        match request.send(record)?.status().as_u16() {
             404 => Err(Error::TooOld),
             409 => Err(Error::Taken),
             status => expect(status, &[200, 201]),
@@ -253,10 +263,16 @@ impl Connection {
 
     /// Also succeeds if it is not ours any more.
     pub fn leave_name(&self, leaving: &Leaving) -> Result<(), Error> {
-        let request = self.agent.delete(self.name_url(leaving.id));
-        let response = request
-            .header("Authorization", hold_with(leaving.key))
-            .call()?;
+        self.leave(leaving.id, leaving.key)
+    }
+
+    pub fn forget_recovery(&self, forgetting: &Forgetting) -> Result<(), Error> {
+        self.leave(forgetting.place, forgetting.key)
+    }
+
+    fn leave(&self, id: NameId, key: NameKey) -> Result<(), Error> {
+        let request = self.agent.delete(self.name_url(id));
+        let response = request.header("Authorization", hold_with(key)).call()?;
         expect(response.status().as_u16(), &[204, 404])
     }
 

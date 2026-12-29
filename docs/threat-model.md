@@ -88,6 +88,7 @@ These limits must be stated plainly to users.
 | Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. In a group, also which address watches which camera. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md), [ADR 0034](adr/0034-group-video.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
 | The global relay | That a user exists, from the day they register until they delete themselves, how many there are, and the IP addresses each comes from. Not their name or picture ([ADR 0041](adr/0041-users.md)) |
+| Whoever has your recovery key | Everything needed to be you from then on, for the relay and for your contacts. Not your chats of before ([ADR 0042](adr/0042-recovery-keys.md)) |
 | The relay where you have a nickname, which is the global one if there is one | That someone at your IP address holds it. It is not told the nickname, but can guess it by trying ([ADR 0040](adr/0040-nicknames.md)) |
 | The global relay or, without one, every relay you know, when you search | That your IP address is looking for a nickname, and which one if it can guess it |
 | Your relay, if you have several devices | Their IP addresses, and likely that they are of one person: the same messages go to all. In a call, how many devices ring ([ADR 0039](adr/0039-devices.md)) |

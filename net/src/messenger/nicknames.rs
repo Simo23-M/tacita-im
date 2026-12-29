@@ -79,7 +79,8 @@ impl Messenger {
                 connection.check_names()?;
                 return Ok(None);
             };
-            self.with_client(|client| client.read_nickname(relay, name, &record))
+            // It can end a chat, and the others must know.
+            self.change(|client| client.read_nickname(relay, name, &record))
                 .map(Some)
         };
         Ok(thread::scope(|scope| {
@@ -100,8 +101,11 @@ impl Messenger {
 
 impl Shared {
     /// Tells the relays what they must know again about the nickname of this person.
+    /// The same for what gives them their user back.
     pub(super) fn keep_nickname(self: &Arc<Self>) {
         let mut failed: Option<Instant> = None;
+        // If it fails the loop finds out why.
+        let _ = self.with_client(Client::check_recovery);
         loop {
             let rings = self.alarm.rings();
             if failed.is_none_or(|when| when.elapsed() >= REST) {
@@ -112,7 +116,9 @@ impl Shared {
                     Err(_) => failed = Some(Instant::now()),
                 }
             }
-            let limit = match self.with_client(Client::has_nicknames) {
+            let needed =
+                |client: &mut Client| Ok(client.has_nicknames()? || client.has_recovery()?);
+            let limit = match self.with_client(needed) {
                 Err(Error::Closed) => return,
                 Ok(true) if failed.is_some() => Some(REST),
                 Ok(true) => Some(POLL),
@@ -123,6 +129,8 @@ impl Shared {
     }
 
     fn tell_nicknames(self: &Arc<Self>) -> Result<()> {
+        // The backup first: it says with which keys the nickname could be held.
+        self.save_recovery()?;
         if let Some(claim) = self.with_client(Client::nickname_to_renew)? {
             // It may have come here from a device that was removed, with a new public id.
             self.receive_on_new()?;
@@ -144,6 +152,8 @@ impl Shared {
                 Err(error) => problem = Some(error),
             }
         }
+        // After it has been told, the others know it too.
+        self.save_recovery()?;
         problem.map_or(Ok(()), |error| Err(error.into()))
     }
 }

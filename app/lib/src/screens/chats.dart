@@ -235,16 +235,18 @@ class _Empty extends StatelessWidget {
                   // A user has already said that they are new.
                   if (model.user == UserState.unneeded &&
                       model.tacita is! RemoteTacita)
-                    TextButton(
-                      onPressed: () => unawaited(
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const UseAccountScreen(),
+                    for (final (label, screen) in [
+                      (strings.useAccount, const UseAccountScreen()),
+                      (strings.userTitle, const GlobalRelayScreen()),
+                    ])
+                      TextButton(
+                        onPressed: () => unawaited(
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => screen),
                           ),
                         ),
+                        child: Text(label),
                       ),
-                      child: Text(strings.useAccount),
-                    ),
                   const Spacer(),
                   _Warning(strings),
                 ],
@@ -431,6 +433,7 @@ class ConnectionBanner extends StatelessWidget {
     final error = Theme.of(context).colorScheme.error;
     final (text, color) = switch (model) {
       AppModel(storageFailing: true) => (strings.bannerStorage, error),
+      AppModel(user: UserState.moved) => (strings.userMoved, error),
       AppModel(connection: ConnectionStatus.wrongRelay) => (
         strings.problemWrongRelay,
         error,

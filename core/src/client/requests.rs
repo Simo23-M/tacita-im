@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{OptionalExtension as _, params};
 
 use super::{
-    Author, Client, Event, accept, company, create_invite, drafts, nickname, now, profile,
-    receipts, record_at, relays, set_id,
+    Author, Client, Event, accept, company, create_invite, drafts, end_chats, nickname, now,
+    profile, receipts, record_at, relays, rename, set_id,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -162,12 +162,18 @@ impl Client {
     pub fn accept_stranger(&mut self, number: i64) -> Result<QueueId> {
         self.store.transaction(|db| {
             let (stranger, invite) = load(db, number)?;
+            // They would not have asked if they still had the chat that there was then. One
+            // from later is of two people who have asked each other.
+            let name = end_chats(db, &stranger.identity, stranger.time + 1)?;
             let (queue, conversation) = accept(db, &invite, invite.destination.address().relay())?;
             let sql = "UPDATE conversations SET peer_name = ?2 WHERE id = ?1";
             db.sql
                 .execute(sql, params![conversation.as_bytes(), stranger.name])?;
             let content = Content::Text(stranger.text);
             let message = record_at(db, &conversation, Author::Peer, &content, stranger.time)?;
+            if let Some(name) = name {
+                rename(db, queue, &name)?;
+            }
             // Only now they learn that it has arrived.
             if let Some(id) = stranger.id {
                 set_id(db, message, id)?;

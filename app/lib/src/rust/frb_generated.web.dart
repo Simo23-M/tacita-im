@@ -220,6 +220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Frame dco_decode_frame(dynamic raw);
 
   @protected
+  GlobalRelay dco_decode_global_relay(dynamic raw);
+
+  @protected
   GroupEvent dco_decode_group_event(dynamic raw);
 
   @protected
@@ -392,6 +395,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Quote dco_decode_quote(dynamic raw);
+
+  @protected
+  RecoveryState dco_decode_recovery_state(dynamic raw);
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
@@ -613,6 +619,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Frame sse_decode_frame(SseDeserializer deserializer);
 
   @protected
+  GlobalRelay sse_decode_global_relay(SseDeserializer deserializer);
+
+  @protected
   GroupEvent sse_decode_group_event(SseDeserializer deserializer);
 
   @protected
@@ -799,6 +808,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Quote sse_decode_quote(SseDeserializer deserializer);
+
+  @protected
+  RecoveryState sse_decode_recovery_state(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
@@ -1063,6 +1075,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_frame(Frame self, SseSerializer serializer);
 
   @protected
+  void sse_encode_global_relay(GlobalRelay self, SseSerializer serializer);
+
+  @protected
   void sse_encode_group_event(GroupEvent self, SseSerializer serializer);
 
   @protected
@@ -1320,6 +1335,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_quote(Quote self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_recovery_state(RecoveryState self, SseSerializer serializer);
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);

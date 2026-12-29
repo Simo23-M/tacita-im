@@ -11,7 +11,7 @@
 use rusqlite::{OptionalExtension as _, params};
 
 use super::requests::{public_mailbox, publish, unpublish};
-use super::{Client, devices, now};
+use super::{Client, devices, end_chats, now, recovery};
 use crate::address::{QueueId, RelayAddress};
 use crate::device::groups::Roster;
 use crate::device::{Device, Identity};
@@ -24,6 +24,9 @@ use crate::{Error, Result};
 const DAY: u64 = 24 * 60 * 60;
 /// How long one can be busy taking a nickname before giving it back, in seconds.
 const TAKING: u64 = 10 * 60;
+/// How much two clocks can differ, in seconds. A chat that began this little before the other
+/// person came back could be the new one, so it stays.
+const CLOCKS: u64 = 60 * 60;
 /// After this a relay has forgotten a nickname by itself, except the global one.
 const FORGOTTEN: u64 = 90 * DAY;
 
@@ -77,27 +80,19 @@ pub struct Found {
 pub enum User {
     /// There is no global relay.
     Unneeded,
-    /// They must take a nickname there with [`Client::take_nickname`].
+    /// They must take a nickname there with [`Client::take_nickname`], or have the one of
+    /// before back with [`Client::recover`].
     Missing,
     Registered,
+    /// They were, and now are on another device, with their recovery key. What is here is of
+    /// use only to read. See ADR 0042.
+    Moved,
 }
 
 impl Client {
     /// Only the first device registers the person: the others are of someone who has.
     pub fn user(&mut self) -> Result<User> {
-        self.store.transaction(|db| {
-            let Some(global) = db.global else {
-                return Ok(User::Unneeded);
-            };
-            if Device::open(db)?.owner().is_some() {
-                return Ok(User::Registered);
-            }
-            let held = load(db)?.filter(|row| !row.lost).and_then(|row| row.held);
-            Ok(match held {
-                Some(held) if held.relay == *global => User::Registered,
-                _ => User::Missing,
-            })
-        })
+        self.store.transaction(user)
     }
 
     pub fn nickname(&mut self) -> Result<Option<OwnNickname>> {
@@ -125,6 +120,10 @@ impl Client {
         self.store.transaction(|db| {
             if db.global.is_some_and(|global| global != relay) {
                 return Err(Error::OtherRelay);
+            }
+            // The same identity would be on two devices.
+            if recovery::has_moved(db)? {
+                return Err(Error::NoUser);
             }
             match public_mailbox(db)? {
                 None => drop(publish(db, relay)?),
@@ -163,6 +162,7 @@ impl Client {
                 give_back(db, &held)?;
             }
             stay(db, claim)?;
+            recovery::follow_nickname(db, &claim.relay)?;
             let row = Row {
                 version,
                 holder: me,
@@ -298,6 +298,11 @@ impl Client {
         let record = Record::open(record, relay, name)?;
         self.store.transaction(|db| {
             let us = Device::open(db)?.person();
+            // A chat from before they began again leads to a device that they have lost.
+            let before = record.restarted.min(now()).saturating_sub(CLOCKS);
+            if before > 0 && *record.person() != us {
+                end_chats(db, record.person(), before)?;
+            }
             Ok(Found {
                 own: *record.person() == us,
                 chat: chat_with(db, &record)?,
@@ -305,6 +310,61 @@ impl Client {
             })
         })
     }
+}
+
+pub(super) fn user(db: &Transaction) -> Result<User> {
+    let Some(global) = db.global else {
+        return Ok(User::Unneeded);
+    };
+    if Device::open(db)?.owner().is_some() {
+        return Ok(User::Registered);
+    }
+    if recovery::has_moved(db)? {
+        return Ok(User::Moved);
+    }
+    let held = load(db)?.filter(|row| !row.lost).and_then(|row| row.held);
+    Ok(match held {
+        Some(held) if held.relay == *global => User::Registered,
+        _ => User::Missing,
+    })
+}
+
+/// What a backup on this relay says about the nickname, if it is there.
+pub(super) fn to_recover(
+    db: &Transaction,
+    relay: &RelayAddress,
+) -> Result<Option<(Nickname, NameKey, Option<NameKey>)>> {
+    let held = load(db)?.filter(|row| !row.lost).and_then(|row| row.held);
+    let held = held.filter(|held| held.relay == *relay);
+    Ok(held.map(|held| (held.name, held.key, held.next)))
+}
+
+/// The nickname that the person had, which from now on leads to this device. The relay must
+/// be told, and gets another key for it.
+pub(super) fn recover(
+    db: &Transaction,
+    relay: &RelayAddress,
+    name: Nickname,
+    (key, next): (NameKey, Option<NameKey>),
+) -> Result<()> {
+    publish(db, relay)?;
+    let next = match next {
+        Some(next) => next,
+        None => NameKey::new()?,
+    };
+    let row = Row {
+        version: 1,
+        holder: Device::open(db)?.identity(),
+        held: Some(Held {
+            relay: relay.clone(),
+            name,
+            key,
+            next: Some(next),
+        }),
+        renewed: 0,
+        lost: false,
+    };
+    save(db, &row)
 }
 
 struct Row {
@@ -429,6 +489,7 @@ fn claim(
             identity: device.identity(),
         },
         owner: device.owner().cloned(),
+        restarted: device.restarted()?,
     };
     Ok(Claim {
         relay: relay.clone(),
@@ -479,6 +540,7 @@ fn give_back(db: &Transaction, held: &Held) -> Result<()> {
 }
 
 fn give_up(db: &Transaction) -> Result<()> {
+    recovery::forget(db)?;
     let Some(mut row) = load(db)? else {
         return Ok(());
     };
@@ -531,6 +593,7 @@ pub(super) fn share(db: &Transaction) -> Result<()> {
 pub(super) fn adopt(db: &Transaction, shared: SharedNickname) -> Result<()> {
     let before = load(db)?;
     let me = Device::open(db)?.identity();
+    let left = shared.held.is_none();
     if let Some(row) = &before {
         let rank = |version: i64, holder: &Identity| (version, holder.as_bytes().to_vec());
         if rank(shared.version, &shared.holder) <= rank(row.version, &row.holder) {
@@ -560,7 +623,11 @@ pub(super) fn adopt(db: &Transaction, shared: SharedNickname) -> Result<()> {
         renewed: 0,
         lost: false,
     };
-    save(db, &row)
+    save(db, &row)?;
+    match left {
+        true => recovery::forget(db),
+        false => Ok(()),
+    }
 }
 
 /// Some devices of this person are no longer theirs. They know the key, so it must change,

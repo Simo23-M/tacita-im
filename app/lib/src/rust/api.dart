@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -99,6 +99,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// on the same relay if `relay` is empty. Of a user it is always on the global relay.
   Future<void> createPublicId({required String relay});
 
+  /// A new recovery key, to show once: nothing remembers it. The one from before stops
+  /// working.
+  Future<String> createRecoveryKey();
+
   /// The call of this moment, or the last one if it has ended. `None` if there has been
   /// none since the app started, or its chat has been deleted.
   Future<CallInfo?> currentCall();
@@ -131,6 +135,8 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> filmCall({required bool filming});
 
   Future<void> forgetSticker({required int id});
+
+  Future<GlobalRelay> globalRelay();
 
   Future<GroupInfo> group({required String group});
 
@@ -292,6 +298,11 @@ abstract class Tacita implements RustOpaqueInterface {
   /// From now on this device receives the requests, and not another of this person.
   Future<void> receiveNicknameHere();
 
+  /// Becomes the user that a recovery key is of. Only for a device without chats.
+  Future<void> recover({required String key});
+
+  Future<RecoveryState> recovery();
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
 
@@ -360,6 +371,9 @@ abstract class Tacita implements RustOpaqueInterface {
     required int id,
     int? answers,
   });
+
+  /// Chooses the global relay if it answers, or none.
+  Future<void> setGlobalRelay({String? address});
 
   Future<void> setGroupAdmin({
     required String group,
@@ -1158,6 +1172,28 @@ class Frame {
           duration == other.duration;
 }
 
+/// Where people register.
+class GlobalRelay {
+  /// `None` if there is none.
+  final String? address;
+
+  /// It came with the app, and nobody can choose another.
+  final bool fixed;
+
+  const GlobalRelay({this.address, required this.fixed});
+
+  @override
+  int get hashCode => address.hashCode ^ fixed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlobalRelay &&
+          runtimeType == other.runtimeType &&
+          address == other.address &&
+          fixed == other.fixed;
+}
+
 /// Its author is that of the message.
 class GroupEvent {
   final GroupEventKind kind;
@@ -1670,6 +1706,15 @@ enum Problem {
   /// Too short, too long, or with characters that a nickname cannot have.
   invalidNickname,
 
+  /// Too short, too long, or with a mistake.
+  invalidRecovery,
+
+  /// Of a user who was deleted, or not the last one made, or for another global relay.
+  unknownRecovery,
+
+  /// There is no user on the global relay.
+  noUser,
+
   /// Only the first device of a person adds and removes the others.
   notFirstDevice,
   tooManyDevices,
@@ -1793,6 +1838,16 @@ class Quote {
           once == other.once;
 }
 
+/// Whether this person could come back after losing every device. See ADR 0042.
+enum RecoveryState {
+  /// Not for this device: there is no user, or it is not the first of the person.
+  unavailable,
+
+  /// There is no key.
+  missing,
+  ready,
+}
+
 /// What two people compare to be sure that nobody is between them.
 class SafetyCodes {
   final String yours;
@@ -1892,7 +1947,11 @@ enum UserState {
   /// This app has no global relay, and nicknames are for those who want one.
   unneeded,
 
-  /// They must first take a nickname with [`Tacita::take_nickname`].
+  /// They must first take a nickname with [`Tacita::take_nickname`], or have the one of
+  /// before back with [`Tacita::recover`].
   missing,
   registered,
+
+  /// They are on another device now, with their recovery key. This one can only be read.
+  moved,
 }

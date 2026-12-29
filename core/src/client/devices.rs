@@ -11,8 +11,8 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::{self, Kind, Membership, let_in, new_mailbox};
 use super::{
-    Client, Event, Origin, calls, circles, company, files, handle, nickname, profile, record_by_us,
-    relay_of, relays, trust,
+    Client, Event, Origin, calls, circles, company, files, handle, nickname, now, profile,
+    record_by_us, relay_of, relays, trust,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -231,11 +231,7 @@ impl Client {
                 db.sql.execute("DELETE FROM joining", [])?;
                 mailbox.retire(db)?;
             }
-            let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes)";
-            if db.sql.query_row(sql, [], |row| row.get(0))?
-                || device.owner().is_some()
-                || company::is_ours(db)?
-            {
+            if !is_unused(db)? {
                 return Err(Error::InUseAlready);
             }
             let relay = code.destination.address().relay();
@@ -316,6 +312,14 @@ impl Client {
             None => Ok(false),
         })
     }
+}
+
+/// Whether this device can still become one of someone else: it has no chats, and says to be
+/// nobody.
+pub(super) fn is_unused(db: &Transaction) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes)";
+    let receives: bool = db.sql.query_row(sql, [], |row| row.get(0))?;
+    Ok(!receives && Device::open(db)?.owner().is_none() && !company::is_ours(db)?)
 }
 
 /// The same on both devices only if nobody is in between. Whoever would want to pass for
@@ -813,8 +817,8 @@ fn adopt_chat(db: &Transaction, device: &Device, chat: &SharedChat) -> Result<()
     db.sql
         .execute(sql, params![queue, chat.name, chat.own_name])?;
     let (domain, believed) = chat.company.clone().unzip();
-    let sql = "INSERT INTO conversations (id, mailbox, peer_identity, peer_name, company, believed)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+    let sql = "INSERT INTO conversations (id, mailbox, peer_identity, peer_name, company, believed, began)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
     db.sql.execute(
         sql,
         params![
@@ -823,7 +827,8 @@ fn adopt_chat(db: &Transaction, device: &Device, chat: &SharedChat) -> Result<()
             chat.person.as_bytes(),
             clean_name(&chat.peer_name),
             domain,
-            believed.unwrap_or(0)
+            believed.unwrap_or(0),
+            now()
         ],
     )?;
     if chat.verified {

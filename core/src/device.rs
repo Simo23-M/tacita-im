@@ -161,6 +161,13 @@ impl ConversationId {
     }
 }
 
+/// What an identity consists of. Deliberately without `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Secret {
+    pub private: [u8; 32],
+    pub public: [u8; 32],
+}
+
 /// The device whose keys and conversations are in the database.
 pub struct Device<'a> {
     db: &'a Transaction<'a>,
@@ -234,6 +241,48 @@ impl<'a> Device<'a> {
             .sql
             .execute(sql, params![owner.person.as_bytes(), owner.signature])?;
         Ok(())
+    }
+
+    /// To write in a backup, and nowhere else.
+    pub(crate) fn secret(&self) -> Result<Secret> {
+        // The library gives the private half only as what it stores, which stays the same
+        // because existing databases have it.
+        #[derive(serde::Deserialize)]
+        struct Stored {
+            private: Vec<u8>,
+            public: Vec<u8>,
+        }
+        let failed = Error::Crypto("read the identity");
+        let stored = Json::to_vec(&self.signer).ok();
+        let stored = stored.and_then(|bytes| Json::from_slice::<Stored>(&bytes).ok());
+        let halves = stored.and_then(|it| {
+            let (private, public) = (it.private.try_into().ok()?, it.public.try_into().ok()?);
+            Some(Secret { private, public })
+        });
+        halves.ok_or(failed)
+    }
+
+    /// Takes the identity of a device that is lost, at this time in seconds since 1970. This
+    /// one must not have done anything with its own.
+    pub(crate) fn become_again(self, secret: &Secret, now: u64) -> Result<()> {
+        let scheme = CIPHERSUITE.signature_algorithm();
+        let (private, public) = (secret.private.to_vec(), secret.public.to_vec());
+        let signer = SignatureKeyPair::from_raw(scheme, private, public);
+        let storage = &self.provider.storage;
+        SignatureKeyPair::delete(storage, self.signer.public(), scheme)?;
+        signer.store(storage)?;
+        let sql = "UPDATE device SET identity = ?1, restarted = ?2";
+        self.db.sql.execute(sql, params![signer.public(), now])?;
+        // Both halves must be of the same key.
+        let test = b"tacita recovery test";
+        let device = Self { signer, ..self };
+        device.identity().check(test, &device.sign(test)?)
+    }
+
+    /// When the person began again on this device, in seconds since 1970, or 0.
+    pub(crate) fn restarted(&self) -> Result<u64> {
+        let sql = "SELECT restarted FROM device";
+        Ok(self.db.sql.query_row(sql, [], |row| row.get(0))?)
     }
 
     /// Signs something outside MLS. The message must start with a text that says what it is

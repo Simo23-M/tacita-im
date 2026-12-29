@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1159309166;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -800342761;
 
 // Section: executor
 
@@ -1278,6 +1278,55 @@ fn wire__crate__api__Tacita_create_public_id_impl(
         },
     )
 }
+fn wire__crate__api__Tacita_create_recovery_key_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Tacita_create_recovery_key",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::Problem>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::Tacita::create_recovery_key(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__Tacita_current_call_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1770,6 +1819,55 @@ fn wire__crate__api__Tacita_forget_sticker_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::Tacita::forget_sticker(&*api_that_guard, api_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__Tacita_global_relay_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Tacita_global_relay",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::Problem>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::Tacita::global_relay(&*api_that_guard)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3822,6 +3920,105 @@ fn wire__crate__api__Tacita_receive_nickname_here_impl(
         },
     )
 }
+fn wire__crate__api__Tacita_recover_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Tacita_recover",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
+            >>::sse_decode(&mut deserializer);
+            let api_key = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::Problem>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::Tacita::recover(&*api_that_guard, api_key)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__Tacita_recovery_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Tacita_recovery",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::Problem>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::Tacita::recovery(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__Tacita_refresh_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4617,6 +4814,57 @@ fn wire__crate__api__Tacita_send_sticker_impl(
                         api_id,
                         api_answers,
                     )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__Tacita_set_global_relay_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Tacita_set_global_relay",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
+            >>::sse_decode(&mut deserializer);
+            let api_address = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::Problem>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::Tacita::set_global_relay(&*api_that_guard, api_address)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -5971,6 +6219,18 @@ impl SseDecode for crate::api::Frame {
     }
 }
 
+impl SseDecode for crate::api::GlobalRelay {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_address = <Option<String>>::sse_decode(deserializer);
+        let mut var_fixed = <bool>::sse_decode(deserializer);
+        return crate::api::GlobalRelay {
+            address: var_address,
+            fixed: var_fixed,
+        };
+    }
+}
+
 impl SseDecode for crate::api::GroupEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6653,12 +6913,15 @@ impl SseDecode for crate::api::Problem {
             26 => crate::api::Problem::InCall,
             27 => crate::api::Problem::NicknameTaken,
             28 => crate::api::Problem::InvalidNickname,
-            29 => crate::api::Problem::NotFirstDevice,
-            30 => crate::api::Problem::TooManyDevices,
-            31 => crate::api::Problem::DeviceInUse,
-            32 => crate::api::Problem::Locked,
-            33 => crate::api::Problem::NewerDatabase,
-            34 => crate::api::Problem::Storage,
+            29 => crate::api::Problem::InvalidRecovery,
+            30 => crate::api::Problem::UnknownRecovery,
+            31 => crate::api::Problem::NoUser,
+            32 => crate::api::Problem::NotFirstDevice,
+            33 => crate::api::Problem::TooManyDevices,
+            34 => crate::api::Problem::DeviceInUse,
+            35 => crate::api::Problem::Locked,
+            36 => crate::api::Problem::NewerDatabase,
+            37 => crate::api::Problem::Storage,
             _ => unreachable!("Invalid variant for Problem: {}", inner),
         };
     }
@@ -6708,6 +6971,19 @@ impl SseDecode for crate::api::Quote {
             text: var_text,
             file: var_file,
             once: var_once,
+        };
+    }
+}
+
+impl SseDecode for crate::api::RecoveryState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::RecoveryState::Unavailable,
+            1 => crate::api::RecoveryState::Missing,
+            2 => crate::api::RecoveryState::Ready,
+            _ => unreachable!("Invalid variant for RecoveryState: {}", inner),
         };
     }
 }
@@ -6793,6 +7069,7 @@ impl SseDecode for crate::api::UserState {
             0 => crate::api::UserState::Unneeded,
             1 => crate::api::UserState::Missing,
             2 => crate::api::UserState::Registered,
+            3 => crate::api::UserState::Moved,
             _ => unreachable!("Invalid variant for UserState: {}", inner),
         };
     }
@@ -6837,87 +7114,92 @@ fn pde_ffi_dispatcher_primary_impl(
         22 => wire__crate__api__Tacita_comparison_qr_impl(port, ptr, rust_vec_len, data_len),
         23 => wire__crate__api__Tacita_create_group_impl(port, ptr, rust_vec_len, data_len),
         24 => wire__crate__api__Tacita_create_public_id_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__Tacita_current_call_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__Tacita_delete_chat_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__Tacita_delete_public_id_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__Tacita_device_code_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__Tacita_devices_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__Tacita_drop_nickname_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__Tacita_fetch_file_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__Tacita_file_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__Tacita_film_call_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__Tacita_forget_sticker_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__Tacita_group_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__Tacita_hang_up_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__Tacita_hide_device_code_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__Tacita_introduce_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__Tacita_invite_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__Tacita_invite_qr_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__Tacita_invite_text_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__Tacita_invite_to_group_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__Tacita_is_unlinked_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__Tacita_is_video_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__Tacita_join_group_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__Tacita_leave_company_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__Tacita_link_browser_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__Tacita_link_digits_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__Tacita_link_to_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__Tacita_look_at_call_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__Tacita_look_away_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__Tacita_mark_read_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__Tacita_mark_requests_seen_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__Tacita_messages_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__Tacita_mute_call_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__Tacita_new_devices_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__Tacita_nickname_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__Tacita_open_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__Tacita_open_group_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__Tacita_open_once_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__Tacita_picture_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__Tacita_prefer_relay_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__Tacita_prepare_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__Tacita_prepare_pixels_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__Tacita_prepare_video_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__Tacita_prepare_voice_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__Tacita_preview_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__Tacita_preview_animation_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__Tacita_profile_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__Tacita_public_id_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__Tacita_public_id_qr_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__Tacita_read_browser_code_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__Tacita_read_code_impl(port, ptr, rust_vec_len, data_len),
-        74 => {
+        25 => wire__crate__api__Tacita_create_recovery_key_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__Tacita_current_call_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__Tacita_delete_chat_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__Tacita_delete_public_id_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__Tacita_device_code_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__Tacita_devices_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__Tacita_drop_nickname_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__Tacita_fetch_file_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__Tacita_file_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__Tacita_film_call_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__Tacita_forget_sticker_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__Tacita_global_relay_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__Tacita_group_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__Tacita_hang_up_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__Tacita_hide_device_code_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__Tacita_introduce_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__Tacita_invite_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__Tacita_invite_qr_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__Tacita_invite_text_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__Tacita_invite_to_group_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__Tacita_is_unlinked_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__Tacita_is_video_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__Tacita_join_group_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__Tacita_leave_company_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__Tacita_link_browser_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__Tacita_link_digits_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__Tacita_link_to_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__Tacita_look_at_call_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__Tacita_look_away_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__Tacita_mark_read_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__Tacita_mark_requests_seen_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__Tacita_messages_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__Tacita_mute_call_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__Tacita_new_devices_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__Tacita_nickname_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__Tacita_open_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__Tacita_open_group_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__Tacita_open_once_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__Tacita_picture_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__Tacita_prefer_relay_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__Tacita_prepare_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__Tacita_prepare_pixels_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__Tacita_prepare_video_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__Tacita_prepare_voice_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__Tacita_preview_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__Tacita_preview_animation_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__Tacita_profile_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__Tacita_public_id_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__Tacita_public_id_qr_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__Tacita_read_browser_code_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__Tacita_read_code_impl(port, ptr, rust_vec_len, data_len),
+        76 => {
             wire__crate__api__Tacita_receive_nickname_here_impl(port, ptr, rust_vec_len, data_len)
         }
-        75 => wire__crate__api__Tacita_refresh_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__Tacita_refuse_device_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__Tacita_refuse_request_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__Tacita_relays_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__Tacita_remove_from_group_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__Tacita_remove_relay_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__Tacita_rename_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__Tacita_rename_group_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__Tacita_request_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__Tacita_requests_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__Tacita_scan_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__Tacita_search_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__Tacita_send_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__Tacita_send_file_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__Tacita_send_sticker_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__Tacita_set_group_admin_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__Tacita_set_idle_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__Tacita_set_profile_name_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__Tacita_set_profile_picture_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__Tacita_set_receipts_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__Tacita_set_verified_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__Tacita_start_call_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__Tacita_sticker_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__Tacita_stickers_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__Tacita_take_nickname_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__Tacita_unlink_device_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__Tacita_updates_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__Tacita_user_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__prepare_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__Tacita_recover_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__Tacita_recovery_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__Tacita_refresh_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__Tacita_refuse_device_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__Tacita_refuse_request_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__Tacita_relays_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__Tacita_remove_from_group_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__Tacita_remove_relay_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__Tacita_rename_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__Tacita_rename_group_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__Tacita_request_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__Tacita_requests_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__Tacita_scan_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__Tacita_search_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__Tacita_send_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__Tacita_send_file_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__Tacita_send_sticker_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__Tacita_set_global_relay_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__Tacita_set_group_admin_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__Tacita_set_idle_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__Tacita_set_profile_name_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__Tacita_set_profile_picture_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__Tacita_set_receipts_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__Tacita_set_verified_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__Tacita_start_call_impl(port, ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__Tacita_sticker_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__Tacita_stickers_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__Tacita_take_nickname_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__Tacita_unlink_device_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__Tacita_updates_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__Tacita_user_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__prepare_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6931,9 +7213,9 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         17 => wire__crate__api__Tacita_close_browser_impl(ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__Tacita_speaking_impl(ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__Tacita_tell_browser_impl(ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__core_troubles_impl(ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__Tacita_speaking_impl(ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__Tacita_tell_browser_impl(ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__core_troubles_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7431,6 +7713,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::Frame> for crate::api::Frame 
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::GlobalRelay {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.address.into_into_dart().into_dart(),
+            self.fixed.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::GlobalRelay {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::GlobalRelay> for crate::api::GlobalRelay {
+    fn into_into_dart(self) -> crate::api::GlobalRelay {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::GroupEvent {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -7736,12 +8034,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::Problem {
             Self::InCall => 26.into_dart(),
             Self::NicknameTaken => 27.into_dart(),
             Self::InvalidNickname => 28.into_dart(),
-            Self::NotFirstDevice => 29.into_dart(),
-            Self::TooManyDevices => 30.into_dart(),
-            Self::DeviceInUse => 31.into_dart(),
-            Self::Locked => 32.into_dart(),
-            Self::NewerDatabase => 33.into_dart(),
-            Self::Storage => 34.into_dart(),
+            Self::InvalidRecovery => 29.into_dart(),
+            Self::UnknownRecovery => 30.into_dart(),
+            Self::NoUser => 31.into_dart(),
+            Self::NotFirstDevice => 32.into_dart(),
+            Self::TooManyDevices => 33.into_dart(),
+            Self::DeviceInUse => 34.into_dart(),
+            Self::Locked => 35.into_dart(),
+            Self::NewerDatabase => 36.into_dart(),
+            Self::Storage => 37.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7803,6 +8104,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::Quote {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Quote {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::Quote> for crate::api::Quote {
     fn into_into_dart(self) -> crate::api::Quote {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::RecoveryState {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Unavailable => 0.into_dart(),
+            Self::Missing => 1.into_dart(),
+            Self::Ready => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::RecoveryState {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::RecoveryState> for crate::api::RecoveryState {
+    fn into_into_dart(self) -> crate::api::RecoveryState {
         self
     }
 }
@@ -7880,6 +8198,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::UserState {
             Self::Unneeded => 0.into_dart(),
             Self::Missing => 1.into_dart(),
             Self::Registered => 2.into_dart(),
+            Self::Moved => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -8314,6 +8633,14 @@ impl SseEncode for crate::api::Frame {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::Picture>::sse_encode(self.picture, serializer);
         <u32>::sse_encode(self.duration, serializer);
+    }
+}
+
+impl SseEncode for crate::api::GlobalRelay {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.address, serializer);
+        <bool>::sse_encode(self.fixed, serializer);
     }
 }
 
@@ -8892,12 +9219,15 @@ impl SseEncode for crate::api::Problem {
                 crate::api::Problem::InCall => 26,
                 crate::api::Problem::NicknameTaken => 27,
                 crate::api::Problem::InvalidNickname => 28,
-                crate::api::Problem::NotFirstDevice => 29,
-                crate::api::Problem::TooManyDevices => 30,
-                crate::api::Problem::DeviceInUse => 31,
-                crate::api::Problem::Locked => 32,
-                crate::api::Problem::NewerDatabase => 33,
-                crate::api::Problem::Storage => 34,
+                crate::api::Problem::InvalidRecovery => 29,
+                crate::api::Problem::UnknownRecovery => 30,
+                crate::api::Problem::NoUser => 31,
+                crate::api::Problem::NotFirstDevice => 32,
+                crate::api::Problem::TooManyDevices => 33,
+                crate::api::Problem::DeviceInUse => 34,
+                crate::api::Problem::Locked => 35,
+                crate::api::Problem::NewerDatabase => 36,
+                crate::api::Problem::Storage => 37,
                 _ => {
                     unimplemented!("");
                 }
@@ -8934,6 +9264,23 @@ impl SseEncode for crate::api::Quote {
         <String>::sse_encode(self.text, serializer);
         <Option<crate::api::FileKind>>::sse_encode(self.file, serializer);
         <bool>::sse_encode(self.once, serializer);
+    }
+}
+
+impl SseEncode for crate::api::RecoveryState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::RecoveryState::Unavailable => 0,
+                crate::api::RecoveryState::Missing => 1,
+                crate::api::RecoveryState::Ready => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -8999,6 +9346,7 @@ impl SseEncode for crate::api::UserState {
                 crate::api::UserState::Unneeded => 0,
                 crate::api::UserState::Missing => 1,
                 crate::api::UserState::Registered => 2,
+                crate::api::UserState::Moved => 3,
                 _ => {
                     unimplemented!("");
                 }

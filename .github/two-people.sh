@@ -18,7 +18,7 @@ done
 [ -n "$address" ] || { cat "$log"; exit 1; }
 
 cd app
-for test in two_people two_devices first_start; do
+for test in two_people two_devices first_start recovery; do
   LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run --auto-servernum \
     flutter test "integration_test/${test}_test.dart" -d linux --dart-define=RELAY="$address"
 done

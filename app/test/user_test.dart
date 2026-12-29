@@ -31,7 +31,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final tacita = FakeTacita()
-      ..globalRelay = _global
+      ..globalAddress = _global
       ..relayList.insert(0, _global);
     prepare?.call(tacita);
     await tester.pumpWidget(
@@ -81,6 +81,8 @@ void main() {
 
     await fill(tester, 'Ann', 'ann_1');
     await tap(tester, create);
+    // What comes next is in recovery_test.dart.
+    await tap(tester, find.text('Not now'));
     expect(find.text('Create your user'), findsNothing);
     expect(find.text('Create an invite'), findsOneWidget);
     expect(tacita.ownNickname.name, 'ann_1');

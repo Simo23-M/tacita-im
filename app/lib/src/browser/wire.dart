@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 5;
+const wireVersion = 6;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///

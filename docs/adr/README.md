@@ -46,3 +46,4 @@ add a new record that supersedes the old one.
 | [0039](0039-devices.md) | One person, several devices | Accepted for development |
 | [0040](0040-nicknames.md) | Nicknames | Accepted for development |
 | [0041](0041-users.md) | Users and the global relay | Accepted for development |
+| [0042](0042-recovery-keys.md) | Recovery keys | Accepted for development |

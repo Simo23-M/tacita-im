@@ -536,7 +536,7 @@ class FakeTacita implements Tacita {
   }) async => faces.contains(chat) ? _picture : null;
 
   /// Where people register, if there is such a relay.
-  String? globalRelay;
+  String? globalAddress;
 
   /// The first is the one to propose.
   final relayList = [goodRelay];
@@ -548,7 +548,7 @@ class FakeTacita implements Tacita {
         address: address,
         host: address.split('@').last,
         chats: address == goodRelay ? chatList.length : 0,
-        global: address == globalRelay,
+        global: address == globalAddress,
       ),
   ]);
 
@@ -785,6 +785,53 @@ class FakeTacita implements Tacita {
   @override
   Future<String?> publicId() async => ownId;
 
+  /// Whether it came with the app.
+  bool globalFixed = true;
+
+  @override
+  Future<GlobalRelay> globalRelay() async =>
+      _answer(GlobalRelay(address: globalAddress, fixed: globalFixed));
+
+  @override
+  Future<void> setGlobalRelay({String? address}) async {
+    _answer(null);
+    if (address != null && !address.contains('@')) throw Problem.invalidRelay;
+    globalAddress = address;
+  }
+
+  /// Whether they are on another device now.
+  bool moved = false;
+
+  /// The only one that works.
+  String? recoveryKey;
+  int _recoveryKeys = 0;
+
+  @override
+  Future<RecoveryState> recovery() async => _answer(switch (recoveryKey) {
+    _ when await user() != UserState.registered => RecoveryState.unavailable,
+    null => RecoveryState.missing,
+    _ => RecoveryState.ready,
+  });
+
+  @override
+  Future<String> createRecoveryKey() async {
+    _answer(null);
+    return recoveryKey = 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-000${++_recoveryKeys}';
+  }
+
+  @override
+  Future<void> recover({required String key}) async {
+    _answer(null);
+    if (key.length < 28) throw Problem.invalidRecovery;
+    if (key != recoveryKey) throw Problem.unknownRecovery;
+    ownNickname = const NicknameInfo(
+      name: 'ann',
+      host: 'global',
+      here: true,
+      lost: false,
+    );
+  }
+
   /// What [nickname] answers, and what each search finds.
   NicknameInfo ownNickname = const NicknameInfo(here: false, lost: false);
   final people = <String, List<FoundPerson>>{};
@@ -793,7 +840,8 @@ class FakeTacita implements Tacita {
 
   @override
   Future<UserState> user() async => _answer(switch (ownNickname) {
-    _ when globalRelay == null => UserState.unneeded,
+    _ when globalAddress == null => UserState.unneeded,
+    _ when moved => UserState.moved,
     NicknameInfo(name: _?, lost: false) => UserState.registered,
     _ => UserState.missing,
   });
@@ -809,16 +857,18 @@ class FakeTacita implements Tacita {
     _answer(null);
     if (name.length < 3) throw Problem.invalidNickname;
     if (people.containsKey(name)) throw Problem.nicknameTaken;
-    if (globalRelay == null && ownNickname.host == null && relay != goodRelay) {
+    if (globalAddress == null &&
+        ownNickname.host == null &&
+        relay != goodRelay) {
       throw Problem.invalidRelay;
     }
     ownNickname = NicknameInfo(
       name: name,
-      host: globalRelay == null ? 'relay.example' : 'global',
+      host: globalAddress == null ? 'relay.example' : 'global',
       here: true,
       lost: false,
     );
-    if (globalRelay != null) ownId ??= 'TACITA:FIRST';
+    if (globalAddress != null) ownId ??= 'TACITA:FIRST';
   }
 
   @override

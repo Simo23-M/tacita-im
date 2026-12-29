@@ -371,6 +371,25 @@ class RemoteTacita implements Tacita {
   @override
   Future<UserState> user() async => UserState.values.byName(await _ask('user'));
 
+  // These belong to the device.
+
+  @override
+  Future<RecoveryState> recovery() async => RecoveryState.unavailable;
+
+  @override
+  Future<String> createRecoveryKey() async => throw Problem.notFirstDevice;
+
+  @override
+  Future<void> recover({required String key}) async =>
+      throw Problem.deviceInUse;
+
+  @override
+  Future<GlobalRelay> globalRelay() async => const GlobalRelay(fixed: true);
+
+  @override
+  Future<void> setGlobalRelay({String? address}) async =>
+      throw Problem.notFirstDevice;
+
   @override
   Future<NicknameInfo> nickname() => _ask('nickname');
 

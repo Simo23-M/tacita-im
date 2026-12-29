@@ -2,6 +2,8 @@
 //!
 //! Chats never move: each stays on the relay where it began, whatever happens here.
 
+use rusqlite::OptionalExtension as _;
+
 use super::Client;
 use crate::address::RelayAddress;
 use crate::store::Transaction;
@@ -62,6 +64,30 @@ impl Client {
         self.store.global.as_ref()
     }
 
+    /// Whether [`Client::set_global`] works. Only while Tacita has no global relay of its own.
+    pub fn can_set_global(&self) -> bool {
+        !self.fixed_global
+    }
+
+    /// Chooses the global relay, or none. Whoever had a user on another is nobody until they
+    /// register on this one. Each device of a person has to be told.
+    pub fn set_global(&mut self, relay: Option<&RelayAddress>) -> Result<()> {
+        if self.fixed_global {
+            return Err(Error::Rejected);
+        }
+        self.store.transaction(|db| {
+            db.sql.execute("DELETE FROM global", [])?;
+            if let Some(relay) = relay {
+                let sql = "INSERT INTO global (relay) VALUES (?1)";
+                db.sql.execute(sql, [relay.to_string()])?;
+                show(db, relay)?;
+            }
+            Ok(())
+        })?;
+        self.store.global = relay.cloned();
+        Ok(())
+    }
+
     /// No longer proposes a relay. The chats that are there go on.
     pub fn remove_relay(&mut self, relay: &RelayAddress) -> Result<()> {
         self.store.transaction(|db| {
@@ -83,6 +109,14 @@ impl Client {
             Ok(())
         })
     }
+}
+
+/// See [`Client::set_global`].
+pub(super) fn chosen_global(db: &Transaction) -> Result<Option<RelayAddress>> {
+    let sql = "SELECT relay FROM global";
+    let relay: Option<String> = db.sql.query_row(sql, [], |row| row.get(0)).optional()?;
+    let relay = relay.map(|relay| relay.parse().map_err(|_| Error::Damaged));
+    relay.transpose()
 }
 
 /// It is always in the list, also if it was there and had been removed.
@@ -112,6 +146,31 @@ mod tests {
     #[test]
     fn the_global_relay_is_valid() {
         assert_eq!(GLOBAL.is_some(), built_in().is_some());
+    }
+
+    #[test]
+    fn the_global_relay_can_be_chosen_if_there_is_none() {
+        let relay = |host| RelayAddress::new([1; 32], host).unwrap();
+        let (first, second) = (relay("a.example"), relay("b.example"));
+        let mut client = Client::open(Store::in_memory().unwrap()).unwrap();
+        assert!(client.can_set_global() && client.global().is_none());
+        for chosen in [Some(&first), Some(&second), None, Some(&second)] {
+            client.set_global(chosen).unwrap();
+            assert_eq!(client.global(), chosen);
+            // And when the app starts again.
+            client = Client::open(client.store).unwrap();
+            assert_eq!(client.global(), chosen);
+        }
+        let global = |known: Vec<KnownRelay>| -> Vec<_> {
+            let known = known.into_iter().filter(|it| it.global);
+            known.map(|it| it.address).collect()
+        };
+        assert_eq!(global(client.relays().unwrap()), [second]);
+        // Not if the app has its own.
+        let mut client = client.with_global(first.clone()).unwrap();
+        assert!(!client.can_set_global());
+        assert_eq!(client.set_global(None), Err(Error::Rejected));
+        assert_eq!(client.global(), Some(&first));
     }
 
     #[test]

@@ -7,6 +7,7 @@
 mod calls;
 mod group_calls;
 mod nicknames;
+mod recovery;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -281,6 +282,15 @@ impl Messenger {
     pub fn add_relay(&self, relay: &RelayAddress) -> Result<()> {
         Connection::new(relay).check()?;
         self.with_client(|client| client.add_relay(relay))
+    }
+
+    /// Chooses the global relay, or none. Changes nothing if it does not answer, or if it
+    /// cannot keep nicknames. See [`Client::set_global`].
+    pub fn set_global(&self, relay: Option<&RelayAddress>) -> Result<()> {
+        if let Some(relay) = relay {
+            Connection::new(relay).check_names()?;
+        }
+        self.change(|client| client.set_global(relay))
     }
 
     /// Creates a group with only this device in it. Saves nothing if the relay does not

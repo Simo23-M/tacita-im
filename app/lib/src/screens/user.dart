@@ -10,6 +10,8 @@ import '../theme.dart';
 import 'devices.dart';
 import 'new_chat.dart';
 import 'profile.dart';
+import 'recovery.dart';
+import 'relays.dart';
 import 'search.dart';
 
 /// The first thing anyone does: to exist for the others, on the global relay. The chats come
@@ -26,6 +28,9 @@ class _CreateUserScreenState extends State<CreateUserScreen> with Submitting {
   final _nickname = TextEditingController();
   bool _loaded = false;
   Profile? _profile;
+
+  /// Whether the global relay is one that this person has chosen.
+  bool _chosen = false;
 
   /// Whether someone else has taken the nickname from before.
   String? _lost;
@@ -50,9 +55,11 @@ class _CreateUserScreenState extends State<CreateUserScreen> with Submitting {
     try {
       final profile = await tacita.profile();
       final nickname = await tacita.nickname();
+      final global = await tacita.globalRelay();
       if (!mounted) return;
       setState(() {
         _profile = profile;
+        _chosen = !global.fixed;
         if (nickname.lost) _lost = nickname.name;
       });
       if (_name.text.isEmpty) _name.text = profile.name;
@@ -73,8 +80,14 @@ class _CreateUserScreenState extends State<CreateUserScreen> with Submitting {
   Future<void> _create() => submit((model) async {
     await model.tacita.setProfileName(name: _name.text);
     await model.tacita.takeNickname(name: _nickname.text, relay: '');
-    // The chats take the place of this screen.
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    // The chats take the place of this screen, and before them comes what would save
+    // their user.
     await model.reload();
+    if (navigator.mounted) {
+      navigator.open(const RecoveryKeyScreen(offer: true));
+    }
   });
 
   @override
@@ -145,18 +158,21 @@ class _CreateUserScreenState extends State<CreateUserScreen> with Submitting {
               ),
             ],
             const SizedBox(height: 24),
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => unawaited(
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const UseAccountScreen(),
-                        ),
+            for (final (label, screen) in [
+              (strings.useAccount, const UseAccountScreen()),
+              (strings.recoverUser, const RecoverScreen()),
+              if (_chosen) (strings.globalOther, const GlobalRelayScreen()),
+            ])
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => unawaited(
+                        Navigator.of(
+                          context,
+                        ).push(MaterialPageRoute<void>(builder: (_) => screen)),
                       ),
-                    ),
-              child: Text(strings.useAccount),
-            ),
+                child: Text(label),
+              ),
           ],
         ),
       ),

@@ -39,6 +39,15 @@ impl Profile {
     }
 }
 
+/// The name of someone who has just come back, with no chats to tell.
+pub(super) fn restore_name(db: &Transaction, name: &str) -> Result<()> {
+    if !name.is_empty() {
+        let sql = "UPDATE profile SET name = ?1";
+        db.sql.execute(sql, [clean_name(name)])?;
+    }
+    Ok(())
+}
+
 impl Client {
     pub fn profile(&mut self) -> Result<Profile> {
         self.store.transaction(load)

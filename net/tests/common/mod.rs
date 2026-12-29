@@ -140,6 +140,7 @@ impl User {
     }
 
     /// Waits for an update that `pick` accepts, ignoring the others.
+    #[track_caller]
     pub fn wait<T>(&self, pick: impl Fn(Update) -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -151,6 +152,7 @@ impl User {
     }
 
     /// Waits for something that updates bring about, now or later.
+    #[track_caller]
     pub fn wait_until(&self, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !done(self) {

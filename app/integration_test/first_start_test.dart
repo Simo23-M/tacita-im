@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
+import 'package:tacita/src/screens/recovery.dart';
 import 'package:tacita/src/system.dart';
 
 const relay = String.fromEnvironment('RELAY');
@@ -83,6 +84,13 @@ void main() {
       () async => await ann.user() == UserState.registered,
     );
     // She looks for him and writes.
+    // The recovery key has a trial of its own.
+    await tap(
+      find.descendant(
+        of: find.byType(RecoveryKeyScreen),
+        matching: find.byType(OutlinedButton),
+      ),
+    );
     await tap(find.byIcon(Icons.search));
     await see(find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'bob_$last');

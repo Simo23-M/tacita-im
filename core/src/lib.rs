@@ -14,6 +14,7 @@
 //! | [`call`] | What protects a call |
 //! | [`group_call`] | What protects a call in a group |
 //! | [`invite`] | Starting a conversation from a link or QR code |
+//! | [`nickname`], [`recovery`] | What the global relay keeps for a person |
 //! | `request` | What someone without an invite sends to a public id |
 //! | `sync` | What the devices of one person tell each other |
 
@@ -33,7 +34,9 @@ pub mod mailbox;
 pub mod media;
 pub mod nickname;
 mod random;
+pub mod recovery;
 mod request;
+mod secret_box;
 pub mod store;
 mod sync;
 

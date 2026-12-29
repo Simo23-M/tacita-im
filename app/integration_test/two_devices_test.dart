@@ -74,7 +74,7 @@ void main() {
       ),
     );
     await waitFor(find.byType(TextButton));
-    await tester.tap(find.byType(TextButton));
+    await tester.tap(find.byType(TextButton).first);
     await tester.pumpAndSettle();
     final code = await phone.deviceCode(relay: relay);
     expect((await bob.readCode(text: code.text)).kind, CodeKind.device);

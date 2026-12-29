@@ -19,6 +19,7 @@ pub mod groups;
 pub mod nickname;
 pub mod profile;
 mod receipts;
+pub mod recovery;
 pub mod relays;
 pub mod requests;
 pub mod stickers;
@@ -163,6 +164,8 @@ pub struct Chat {
 
 pub struct Client {
     store: Store,
+    /// Whether the global relay came with the app, and nobody can choose another.
+    fixed_global: bool,
 }
 
 impl Client {
@@ -176,6 +179,10 @@ impl Client {
     pub fn trusting(mut store: Store, verify: Verify) -> Result<Self> {
         store.verify = verify;
         store.global = relays::built_in();
+        let fixed_global = store.global.is_some();
+        if !fixed_global {
+            store.global = store.transaction(relays::chosen_global)?;
+        }
         store.transaction(|db| {
             let device = Device::open(db)?;
             relays::add_global(db)?;
@@ -183,13 +190,17 @@ impl Client {
             circles::offer_again(db)?;
             groups::show_owners(db, &device)
         })?;
-        Ok(Self { store })
+        Ok(Self {
+            store,
+            fixed_global,
+        })
     }
 
     /// Uses this as the global relay, instead of the one that comes with the app. For those
     /// who run their own, and for tests.
     pub fn with_global(mut self, relay: RelayAddress) -> Result<Self> {
         self.store.global = Some(relay);
+        self.fixed_global = true;
         self.store.transaction(relays::add_global)?;
         Ok(self)
     }
@@ -348,16 +359,7 @@ impl Client {
 
     /// Changes what this device's owner calls the other side.
     pub fn rename(&mut self, queue: QueueId, name: &str) -> Result<()> {
-        self.store.transaction(|db| {
-            let sql = "UPDATE mailboxes SET name = ?2 WHERE queue = ?1";
-            if db.sql.execute(sql, params![queue.to_bytes(), name])? == 0 {
-                return Err(Error::UnknownConversation);
-            }
-            match conversation_on(db, queue)? {
-                Some(chat) => devices::tell(db, &Sync::Name(chat, name.to_owned())),
-                None => Ok(()),
-            }
-        })
+        self.store.transaction(|db| rename(db, queue, name))
     }
 
     /// Deletes a chat, or an invite, with its messages and keys. If it is a group, this
@@ -542,13 +544,14 @@ fn accept(
         device.start_conversation(&invite.identity, &invite.key_package)?;
     Outbox::new(db).push(&invite.destination, &welcome)?;
     db.sql.execute(
-        "INSERT INTO conversations (id, mailbox, peer, peer_identity)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO conversations (id, mailbox, peer, peer_identity, began)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             conversation.as_bytes(),
             queue.to_bytes(),
             invite.destination.to_string(),
             invite.identity.as_bytes(),
+            now(),
         ],
     )?;
     // Sent encrypted, so the relay cannot read it.
@@ -617,8 +620,9 @@ fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option
             return Err(Error::Rejected);
         }
         db.sql.execute(
-            "INSERT INTO conversations (id, mailbox, peer_identity) VALUES (?1, ?2, ?3)",
-            params![conversation.as_bytes(), queue, peer.as_bytes()],
+            "INSERT INTO conversations (id, mailbox, peer_identity, began)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![conversation.as_bytes(), queue, peer.as_bytes(), now()],
         )?;
         let sql = "UPDATE mailboxes SET key_package = NULL WHERE queue = ?1";
         db.sql.execute(sql, [queue])?;
@@ -1021,6 +1025,17 @@ fn delete_conversation(
     peer.map_or(Ok(()), |peer| trust::forget(db, &peer))
 }
 
+fn rename(db: &Transaction, queue: QueueId, name: &str) -> Result<()> {
+    let sql = "UPDATE mailboxes SET name = ?2 WHERE queue = ?1";
+    if db.sql.execute(sql, params![queue.to_bytes(), name])? == 0 {
+        return Err(Error::UnknownConversation);
+    }
+    match conversation_on(db, queue)? {
+        Some(chat) => devices::tell(db, &Sync::Name(chat, name.to_owned())),
+        None => Ok(()),
+    }
+}
+
 /// The last thing sent in a chat between two people.
 fn farewell(
     db: &Transaction,
@@ -1044,6 +1059,36 @@ fn farewell(
         Err(error) => return Err(error),
     }
     groups::forget_contact(db, conversation)
+}
+
+/// Ends the open chats with someone who no longer has them: those that began before a time, in
+/// seconds since 1970. They can be read, and whoever has one of their old devices is told.
+/// Returns what the last one was called here, if its owner had chosen.
+fn end_chats(db: &Transaction, peer: &Identity, before: u64) -> Result<Option<String>> {
+    let sql = "SELECT id, name FROM conversations JOIN mailboxes ON mailbox = queue
+               WHERE peer_identity = ?1 AND NOT closed AND began < ?2
+               ORDER BY conversations.rowid";
+    let before = i64::try_from(before).unwrap_or(i64::MAX);
+    let chats: Vec<(Vec<u8>, String)> = db
+        .sql
+        .prepare(sql)?
+        .query_map(params![peer.as_bytes(), before], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let device = Device::open(db)?;
+    let mut last = None;
+    for (id, name) in chats {
+        let chat = ConversationId::from_bytes(id);
+        farewell(db, &device, &chat, Told::NotYet)?;
+        let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";
+        db.sql.execute(sql, [chat.as_bytes()])?;
+        // As if they had said it. Nobody answers it, so it needs no id.
+        let nothing = MessageId::from_bytes([0; 16]);
+        devices::tell(db, &Sync::Told(chat, nothing, Content::Closed))?;
+        last = Some(name).filter(|name| !name.is_empty());
+    }
+    Ok(last)
 }
 
 /// A message on its way.

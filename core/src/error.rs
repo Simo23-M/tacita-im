@@ -73,6 +73,17 @@ pub enum Error {
     )]
     InvalidNickname,
 
+    /// Too short, too long, or with a mistake.
+    #[error("the recovery key is not valid")]
+    InvalidRecovery,
+
+    #[error("the relay has nothing for this recovery key")]
+    UnknownRecovery,
+
+    /// See ADR 0041.
+    #[error("there is no user on the global relay")]
+    NoUser,
+
     /// Companies write only to those who write to them (ADR 0023).
     #[error("a company must wait for the other side to write")]
     MustWait,

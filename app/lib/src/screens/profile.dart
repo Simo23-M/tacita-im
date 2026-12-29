@@ -19,6 +19,7 @@ import 'name_editor.dart';
 import 'nickname.dart';
 import 'notifications.dart';
 import 'public_id.dart';
+import 'recovery.dart';
 import 'relays.dart';
 
 /// Who this device's owner is for the others, and what concerns every chat.
@@ -32,6 +33,7 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   Profile? _profile;
   NicknameInfo? _nickname;
+  RecoveryState _recovery = RecoveryState.unavailable;
   bool _working = false;
 
   @override
@@ -45,10 +47,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final profile = await tacita.profile();
       final nickname = await tacita.nickname();
+      final recovery = await tacita.recovery();
       if (!mounted) return;
       setState(() {
         _profile = profile;
         _nickname = nickname;
+        _recovery = recovery;
       });
     } on Problem {
       // The banner of the chats says that they cannot be read.
@@ -111,6 +115,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => open(const NicknameScreen()),
                   ),
+                  if (_recovery != RecoveryState.unavailable)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(strings.recovery),
+                      subtitle: Text(
+                        _recovery == RecoveryState.ready
+                            ? strings.recoveryReady
+                            : strings.recoveryMissing,
+                        style: muted,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => open(const RecoveryKeyScreen()),
+                    ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: () => open(const PublicIdScreen()),

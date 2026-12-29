@@ -12,6 +12,7 @@ use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::nickname::{OwnNickname, User};
+use tacita_core::client::recovery::Recovery;
 use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{self, Content, MessageId, Note, clean_name};
@@ -87,6 +88,12 @@ pub enum Problem {
     NicknameTaken,
     /// Too short, too long, or with characters that a nickname cannot have.
     InvalidNickname,
+    /// Too short, too long, or with a mistake.
+    InvalidRecovery,
+    /// Of a user who was deleted, or not the last one made, or for another global relay.
+    UnknownRecovery,
+    /// There is no user on the global relay.
+    NoUser,
     /// Only the first device of a person adds and removes the others.
     NotFirstDevice,
     TooManyDevices,
@@ -140,9 +147,30 @@ pub enum BrowserNews {
 pub enum UserState {
     /// This app has no global relay, and nicknames are for those who want one.
     Unneeded,
-    /// They must first take a nickname with [`Tacita::take_nickname`].
+    /// They must first take a nickname with [`Tacita::take_nickname`], or have the one of
+    /// before back with [`Tacita::recover`].
     Missing,
     Registered,
+    /// They are on another device now, with their recovery key. This one can only be read.
+    Moved,
+}
+
+/// Whether this person could come back after losing every device. See ADR 0042.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryState {
+    /// Not for this device: there is no user, or it is not the first of the person.
+    Unavailable,
+    /// There is no key.
+    Missing,
+    Ready,
+}
+
+/// Where people register.
+pub struct GlobalRelay {
+    /// `None` if there is none.
+    pub address: Option<String>,
+    /// It came with the app, and nobody can choose another.
+    pub fixed: bool,
 }
 
 /// The nickname of this person. See ADR 0040.
@@ -1391,7 +1419,46 @@ impl Tacita {
             User::Unneeded => UserState::Unneeded,
             User::Missing => UserState::Missing,
             User::Registered => UserState::Registered,
+            User::Moved => UserState::Moved,
         })
+    }
+
+    pub fn recovery(&self) -> Result<RecoveryState, Problem> {
+        Ok(match self.with_client(Client::recovery)? {
+            Recovery::Unavailable => RecoveryState::Unavailable,
+            Recovery::Missing => RecoveryState::Missing,
+            Recovery::Ready => RecoveryState::Ready,
+        })
+    }
+
+    /// A new recovery key, to show once: nothing remembers it. The one from before stops
+    /// working.
+    pub fn create_recovery_key(&self) -> Result<String, Problem> {
+        let key = self.messenger.create_recovery().map_err(from_messenger)?;
+        Ok(key.to_string())
+    }
+
+    /// Becomes the user that a recovery key is of. Only for a device without chats.
+    pub fn recover(&self, key: String) -> Result<(), Problem> {
+        let key = key.parse().map_err(from_core)?;
+        self.messenger.recover(&key).map_err(from_messenger)
+    }
+
+    pub fn global_relay(&self) -> Result<GlobalRelay, Problem> {
+        self.with_client(|client| {
+            Ok(GlobalRelay {
+                address: client.global().map(ToString::to_string),
+                fixed: !client.can_set_global(),
+            })
+        })
+    }
+
+    /// Chooses the global relay if it answers, or none.
+    pub fn set_global_relay(&self, address: Option<String>) -> Result<(), Problem> {
+        let relay = address.as_deref().map(parse_relay).transpose()?;
+        self.messenger
+            .set_global(relay.as_ref())
+            .map_err(from_messenger)
     }
 
     /// Looks for a nickname on the global relay or, if there is none, on all those that this
@@ -2339,6 +2406,9 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
         Error::InvalidNickname => Problem::InvalidNickname,
+        Error::InvalidRecovery => Problem::InvalidRecovery,
+        Error::UnknownRecovery => Problem::UnknownRecovery,
+        Error::NoUser => Problem::NoUser,
         Error::NotFirst => Problem::NotFirstDevice,
         Error::TooManyDevices => Problem::TooManyDevices,
         Error::InUseAlready => Problem::DeviceInUse,

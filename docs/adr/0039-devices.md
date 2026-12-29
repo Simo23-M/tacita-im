@@ -46,8 +46,8 @@ keys at once.
 - **The same keys on all the devices:** simpler, and wrong. MLS wants each key used by one
   device only, and a stolen one could not be told from the others.
 - **A key for the account, above the devices:** the first device could be lost without
-  consequences, but the key would have to be written down somewhere. It can come later, with
-  recovery.
+  consequences, but the key would have to be written down somewhere. For losing them all there is now
+  a [recovery key](0042-recovery-keys.md).
 - **The phone passes everything on, as with a [browser](0033-browser.md):** nothing would
   arrive while it is off.
 - **One group for each pair of devices:** with five and five every message would be sent

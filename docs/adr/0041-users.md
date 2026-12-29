@@ -36,7 +36,12 @@ not answer they can see them and register later: a relay that is off must not hi
 id on another relay stops working when they register.
 
 **Without an address there are no users.** The constant in the core is empty until the relay
-exists. Until then the app works as before. `--dart-define=GLOBAL=<address>` gives it another.
+exists, and `--dart-define=GLOBAL=<address>` gives an app another.
+
+**Until then the address can be chosen in the app,** at the start or among the relays. Without one
+the app works as before. With one it asks for a user, and only then: a wrong address can always be
+changed. Each device of a person must be told. An app that has an address of its own does not
+offer this, because people who choose differently do not find each other.
 
 ## Alternatives
 
@@ -58,7 +63,7 @@ exists. Until then the app works as before. `--dart-define=GLOBAL=<address>` giv
 - **Its address cannot change.** Nicknames depend on it, so it must be a domain and not an IP
   address, and losing `relay.key` or the database loses all the users.
 - **Whoever loses every device loses the nickname for good,** and so does whoever deletes the app
-  without deleting the user first. A recovery key is the next step.
+  without deleting the user first, unless they have a [recovery key](0042-recovery-keys.md).
 - The public id is a queue, and those still expire after 90 days without the app. Then the user
   exists and is found, but requests fail until they come back.
 - Mobile networks put many people behind one address, so there 500 can register in a day and not

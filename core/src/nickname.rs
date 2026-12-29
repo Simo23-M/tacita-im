@@ -7,16 +7,13 @@
 use std::fmt;
 use std::str::FromStr;
 
-use openmls::prelude::OpenMlsCrypto as _;
-use openmls_rust_crypto::RustCrypto;
-use openmls_traits::types::{AeadType, HashType};
-
 use crate::address::RelayAddress;
 use crate::device::groups::Owner;
 use crate::device::{Device, Identity, SIGNATURE_LEN};
 use crate::invite::PublicId;
 use crate::mailbox::Destination;
 use crate::random::random_bytes;
+use crate::secret_box::{self, SealKey};
 use crate::{Error, Result};
 
 const MIN_LEN: usize = 3;
@@ -29,9 +26,8 @@ const LABEL: &[u8] = b"tacita nickname v1";
 const DERIVE: &[u8] = b"tacita nickname key v1";
 
 const ID_LEN: usize = 16;
-const KEY_LEN: usize = 32;
-const NONCE_LEN: usize = 12;
 const IDENTITY_LEN: usize = 32;
+const OWNER_LEN: usize = IDENTITY_LEN + SIGNATURE_LEN;
 
 /// A name that belongs to one person on each relay. Always in its only spelling: small
 /// letters without accents, digits and `_`, beginning with a letter. With more alphabets
@@ -74,6 +70,10 @@ impl FromStr for Nickname {
 pub struct NameId([u8; ID_LEN]);
 
 impl NameId {
+    pub(crate) fn from_bytes(bytes: [u8; ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
     pub fn to_bytes(self) -> [u8; ID_LEN] {
         self.0
     }
@@ -104,6 +104,9 @@ pub(crate) struct Record {
     pub id: PublicId,
     /// Whose device it is, if it is not their first.
     pub owner: Option<Owner>,
+    /// When they lost everything and began again, in seconds since 1970, or 0. They have no
+    /// chat from before then. See ADR 0042.
+    pub restarted: u64,
 }
 
 impl Record {
@@ -111,35 +114,27 @@ impl Record {
     pub fn seal(&self, device: &Device, relay: &RelayAddress, name: &Nickname) -> Result<Vec<u8>> {
         let owner = self.owner.as_ref();
         let owner = owner.map(|it| [it.person.as_bytes(), &it.signature[..]].concat());
+        let restarted = match self.restarted {
+            0 => Vec::new(),
+            time => time.to_be_bytes().to_vec(),
+        };
         let body = [
             self.id.destination.to_bytes().as_slice(),
             self.id.identity.as_bytes(),
             owner.as_deref().unwrap_or_default(),
+            &restarted,
         ]
         .concat();
         let signature = device.sign(&signed(relay, name, &body))?;
         let plain = [&signature[..], &body].concat();
         let (_, key) = derive(relay, name)?;
-        let nonce: [u8; NONCE_LEN] = random_bytes()?;
-        let sealed = RustCrypto::default()
-            .aead_encrypt(AeadType::ChaCha20Poly1305, &key, &plain, &nonce, &[VERSION])
-            .map_err(|_| Error::Crypto("seal a nickname"))?;
-        Ok([&[VERSION], &nonce[..], &sealed].concat())
+        secret_box::seal(&key, VERSION, &plain)
     }
 
     /// Accepts only what a device has signed for this nickname on this relay.
     pub fn open(bytes: &[u8], relay: &RelayAddress, name: &Nickname) -> Result<Self> {
-        let (&version, rest) = bytes.split_first().ok_or(Error::Malformed)?;
-        if version != VERSION {
-            return Err(Error::Unsupported);
-        }
-        let (nonce, sealed) = rest
-            .split_first_chunk::<NONCE_LEN>()
-            .ok_or(Error::Malformed)?;
         let (_, key) = derive(relay, name)?;
-        let plain = RustCrypto::default()
-            .aead_decrypt(AeadType::ChaCha20Poly1305, &key, sealed, nonce, &[VERSION])
-            .map_err(|_| Error::Rejected)?;
+        let plain = secret_box::open(&key, VERSION, bytes)?;
         let (signature, body) = plain
             .split_first_chunk::<SIGNATURE_LEN>()
             .ok_or(Error::Malformed)?;
@@ -153,6 +148,13 @@ impl Record {
         if destination.address().relay() != relay {
             return Err(Error::OtherRelay);
         }
+        // An owner is longer, and either can be missing.
+        let (rest, restarted) = match rest.split_last_chunk() {
+            Some((rest, time)) if matches!(rest.len(), 0 | OWNER_LEN) => {
+                (rest, u64::from_be_bytes(*time))
+            }
+            _ => (rest, 0),
+        };
         let owner = match rest {
             [] => None,
             _ => {
@@ -173,6 +175,7 @@ impl Record {
                 identity,
             },
             owner,
+            restarted,
         })
     }
 
@@ -190,30 +193,8 @@ pub fn id(relay: &RelayAddress, name: &Nickname) -> Result<NameId> {
     Ok(derive(relay, name)?.0)
 }
 
-/// They differ from relay to relay, so that two relays cannot compare what they have.
-fn derive(relay: &RelayAddress, name: &Nickname) -> Result<(NameId, [u8; KEY_LEN])> {
-    let failed = |_| Error::Crypto("derive the place of a nickname");
-    let crypto = RustCrypto::default();
-    let secret = crypto
-        .hkdf_extract(
-            HashType::Sha2_256,
-            relay.to_string().as_bytes(),
-            name.0.as_bytes(),
-        )
-        .map_err(failed)?;
-    let bytes = crypto
-        .hkdf_expand(
-            HashType::Sha2_256,
-            secret.as_slice(),
-            DERIVE,
-            ID_LEN + KEY_LEN,
-        )
-        .map_err(failed)?;
-    let (id, key) = bytes.as_slice().split_at(ID_LEN);
-    Ok((
-        NameId(id.try_into().expect("the length asked for")),
-        key.try_into().expect("the length asked for"),
-    ))
+fn derive(relay: &RelayAddress, name: &Nickname) -> Result<(NameId, SealKey)> {
+    secret_box::derive(relay, name.0.as_bytes(), DERIVE)
 }
 
 fn signed(relay: &RelayAddress, name: &Nickname, body: &[u8]) -> Vec<u8> {
@@ -282,9 +263,11 @@ mod tests {
                             identity: device.identity(),
                         },
                         owner: None,
+                        restarted: 0,
                     })
                 };
-                let mine = record(&here)?;
+                let mut mine = record(&here)?;
+                mine.restarted = 1;
                 let sealed = mine.seal(&device, &here, &name("ann"))?;
                 assert!(sealed.len() < 512, "{}", sealed.len());
                 assert!(Record::open(&sealed, &here, &name("ann"))? == mine);
