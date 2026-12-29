@@ -333,6 +333,37 @@ final _shapes = <_Shape<Object>>[
       squares: from.next(),
     ),
   ),
+  _Shape<NicknameInfo>(
+    (it) => [it.name, it.host, it.here, it.lost],
+    (from) => NicknameInfo(
+      name: from.next(),
+      host: from.next(),
+      here: from.next(),
+      lost: from.next(),
+    ),
+  ),
+  _Shape<SearchResult>(
+    (it) => [it.name, it.found, it.silent],
+    (from) => SearchResult(
+      name: from.next(),
+      found: from.list(),
+      silent: from.list(),
+    ),
+  ),
+  _Shape<FoundPerson>(
+    (it) => [it.host, it.code, it.own, it.chat],
+    (from) => FoundPerson(
+      host: from.next(),
+      code: from.next(),
+      own: from.next(),
+      chat: from.next(),
+    ),
+  ),
+  _Shape<SilentRelay>(
+    (it) => [it.host, it.problem],
+    (from) =>
+        SilentRelay(host: from.next(), problem: from.choice(Problem.values)),
+  ),
   _Shape<SafetyCodes>(
     (it) => [it.yours, it.theirs, it.devices],
     (from) => SafetyCodes(

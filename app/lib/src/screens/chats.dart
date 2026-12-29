@@ -23,6 +23,7 @@ import 'public_id.dart';
 import 'relays.dart';
 import 'report.dart';
 import 'requests.dart';
+import 'search.dart';
 
 /// The first screen. Behind the others there is the list of chats, or nothing if the
 /// list is already beside them.
@@ -135,6 +136,10 @@ class ChatList extends StatelessWidget {
         child: Column(
           children: [
             const ConnectionBanner(),
+            if (chats != null)
+              SearchBarButton(
+                onTap: () => navigate().open(const SearchScreen()),
+              ),
             if (model.requests.isNotEmpty)
               _RequestsRow(
                 model.requests,

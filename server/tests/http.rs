@@ -44,7 +44,18 @@ fn create(agent: &Agent, base: &str, key: &str) -> u16 {
 
 fn deliver(agent: &Agent, base: &str, envelope: u32, payload: &[u8]) -> u16 {
     let url = format!("{base}/q/{QUEUE}/{envelope:032x}");
-    agent.post(url).send(payload).unwrap().status().as_u16()
+    status(agent.post(url).send(payload))
+}
+
+/// The relay does not wait for the end of what is too large, so sending the rest can fail
+/// before the answer is read.
+fn status(sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> u16 {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+    match sent {
+        Ok(response) => response.status().as_u16(),
+        Err(ureq::Error::Io(error)) if matches!(error.kind(), BrokenPipe | ConnectionReset) => 413,
+        Err(error) => panic!("{error}"),
+    }
 }
 
 /// Status, envelope id and payload.
@@ -297,7 +308,7 @@ fn parts_of_files_are_kept_apart_until_erased() {
     let url = |part: &str| format!("{base}/f/{part}");
     let add = |part, payload: &[u8]| {
         let request = agent.put(url(part)).header("Authorization", KEY);
-        request.send(payload).unwrap().status().as_u16()
+        status(request.send(payload))
     };
     let read = |part| {
         let mut response = agent.get(url(part)).call().unwrap();

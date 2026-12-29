@@ -336,16 +336,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
                 help: strings.nameHelp,
               ),
               const SizedBox(height: 24),
-              Label(strings.firstMessageLabel),
-              TextField(
-                controller: _message,
-                enableIMEPersonalizedLearning: false,
-                textCapitalization: TextCapitalization.sentences,
-                keyboardType: TextInputType.multiline,
-                minLines: 2,
-                maxLines: 6,
-                decoration: InputDecoration(helperText: strings.requestHelp),
-              ),
+              FirstMessageField(_message),
             ],
             const SizedBox(height: 32),
             ValueListenableBuilder(
@@ -373,6 +364,35 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// What to say to someone who has not accepted anything yet.
+class FirstMessageField extends StatelessWidget {
+  const FirstMessageField(this.controller, {this.autofocus = false, super.key});
+
+  final TextEditingController controller;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Label(strings.firstMessageLabel),
+        TextField(
+          controller: controller,
+          autofocus: autofocus,
+          enableIMEPersonalizedLearning: false,
+          textCapitalization: TextCapitalization.sentences,
+          keyboardType: TextInputType.multiline,
+          minLines: 2,
+          maxLines: 6,
+          decoration: InputDecoration(helperText: strings.requestHelp),
+        ),
+      ],
     );
   }
 }

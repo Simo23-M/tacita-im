@@ -16,6 +16,7 @@ import '../theme.dart';
 import 'company.dart';
 import 'devices.dart';
 import 'name_editor.dart';
+import 'nickname.dart';
 import 'notifications.dart';
 import 'public_id.dart';
 import 'relays.dart';
@@ -30,6 +31,7 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   Profile? _profile;
+  NicknameInfo? _nickname;
 
   /// The one on the screen, so that it is read again only when it changes.
   MediaImage? _picture;
@@ -45,9 +47,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _load(Tacita tacita) async {
     try {
       final profile = await tacita.profile();
+      final nickname = await tacita.nickname();
       if (!mounted) return;
       setState(() {
         _profile = profile;
+        _nickname = nickname;
         _picture = profile.picture.isEmpty
             ? null
             : MediaImage.data(tacita, profile.picture, side: Avatar.side);
@@ -136,7 +140,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     initial: profile.name,
                     save: (name) => model.tacita.setProfileName(name: name),
                   ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 16),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.nickname),
+                    subtitle: Text(switch (_nickname) {
+                      NicknameInfo(:final name?, :final host?, lost: false) =>
+                        strings.nicknameOn(name, host),
+                      NicknameInfo(:final name?, lost: true) =>
+                        strings.nicknameLost(name),
+                      _ => strings.nicknameNone,
+                    }, style: muted),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => open(const NicknameScreen()),
+                  ),
+                  const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: () => open(const PublicIdScreen()),
                     icon: const Icon(Icons.qr_code),

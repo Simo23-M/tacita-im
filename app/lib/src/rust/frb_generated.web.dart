@@ -214,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileState dco_decode_file_state(dynamic raw);
 
   @protected
+  FoundPerson dco_decode_found_person(dynamic raw);
+
+  @protected
   Frame dco_decode_frame(dynamic raw);
 
   @protected
@@ -259,6 +262,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ContactRequest> dco_decode_list_contact_request(dynamic raw);
 
   @protected
+  List<FoundPerson> dco_decode_list_found_person(dynamic raw);
+
+  @protected
   List<GroupGuest> dco_decode_list_group_guest(dynamic raw);
 
   @protected
@@ -280,10 +286,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<SilentRelay> dco_decode_list_silent_relay(dynamic raw);
+
+  @protected
   List<Sticker> dco_decode_list_sticker(dynamic raw);
 
   @protected
   NewDevice dco_decode_new_device(dynamic raw);
+
+  @protected
+  NicknameInfo dco_decode_nickname_info(dynamic raw);
 
   @protected
   NoCamera dco_decode_no_camera(dynamic raw);
@@ -383,6 +395,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
+
+  @protected
+  SearchResult dco_decode_search_result(dynamic raw);
+
+  @protected
+  SilentRelay dco_decode_silent_relay(dynamic raw);
 
   @protected
   Sticker dco_decode_sticker(dynamic raw);
@@ -586,6 +604,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileState sse_decode_file_state(SseDeserializer deserializer);
 
   @protected
+  FoundPerson sse_decode_found_person(SseDeserializer deserializer);
+
+  @protected
   Frame sse_decode_frame(SseDeserializer deserializer);
 
   @protected
@@ -633,6 +654,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FoundPerson> sse_decode_list_found_person(SseDeserializer deserializer);
+
+  @protected
   List<GroupGuest> sse_decode_list_group_guest(SseDeserializer deserializer);
 
   @protected
@@ -654,10 +678,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<SilentRelay> sse_decode_list_silent_relay(SseDeserializer deserializer);
+
+  @protected
   List<Sticker> sse_decode_list_sticker(SseDeserializer deserializer);
 
   @protected
   NewDevice sse_decode_new_device(SseDeserializer deserializer);
+
+  @protected
+  NicknameInfo sse_decode_nickname_info(SseDeserializer deserializer);
 
   @protected
   NoCamera sse_decode_no_camera(SseDeserializer deserializer);
@@ -769,6 +799,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
+
+  @protected
+  SearchResult sse_decode_search_result(SseDeserializer deserializer);
+
+  @protected
+  SilentRelay sse_decode_silent_relay(SseDeserializer deserializer);
 
   @protected
   Sticker sse_decode_sticker(SseDeserializer deserializer);
@@ -1015,6 +1051,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_state(FileState self, SseSerializer serializer);
 
   @protected
+  void sse_encode_found_person(FoundPerson self, SseSerializer serializer);
+
+  @protected
   void sse_encode_frame(Frame self, SseSerializer serializer);
 
   @protected
@@ -1075,6 +1114,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_found_person(
+    List<FoundPerson> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_group_guest(
     List<GroupGuest> self,
     SseSerializer serializer,
@@ -1114,10 +1159,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_silent_relay(
+    List<SilentRelay> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sticker(List<Sticker> self, SseSerializer serializer);
 
   @protected
   void sse_encode_new_device(NewDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_nickname_info(NicknameInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_no_camera(NoCamera self, SseSerializer serializer);
@@ -1263,6 +1317,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_result(SearchResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_silent_relay(SilentRelay self, SseSerializer serializer);
 
   @protected
   void sse_encode_sticker(Sticker self, SseSerializer serializer);

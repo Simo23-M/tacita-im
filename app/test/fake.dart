@@ -778,6 +778,67 @@ class FakeTacita implements Tacita {
   @override
   Future<String?> publicId() async => ownId;
 
+  /// What [nickname] answers, and what each search finds.
+  NicknameInfo ownNickname = const NicknameInfo(here: false, lost: false);
+  final people = <String, List<FoundPerson>>{};
+  final silentRelays = <SilentRelay>[];
+  final searches = <String>[];
+
+  @override
+  Future<NicknameInfo> nickname() async => _answer(ownNickname);
+
+  @override
+  Future<void> takeNickname({
+    required String name,
+    required String relay,
+  }) async {
+    _answer(null);
+    if (name.length < 3) throw Problem.invalidNickname;
+    if (people.containsKey(name)) throw Problem.nicknameTaken;
+    if (ownNickname.host == null && relay != goodRelay) {
+      throw Problem.invalidRelay;
+    }
+    ownNickname = NicknameInfo(
+      name: name,
+      host: 'relay.example',
+      here: true,
+      lost: false,
+    );
+  }
+
+  @override
+  Future<void> receiveNicknameHere() async {
+    _answer(null);
+    ownNickname = NicknameInfo(
+      name: ownNickname.name,
+      host: ownNickname.host,
+      here: true,
+      lost: false,
+    );
+  }
+
+  @override
+  Future<void> dropNickname() async {
+    _answer(null);
+    ownNickname = NicknameInfo(
+      host: ownNickname.host,
+      here: false,
+      lost: false,
+    );
+  }
+
+  @override
+  Future<SearchResult> search({required String name}) async {
+    _answer(null);
+    if (name.length < 3) throw Problem.invalidNickname;
+    searches.add(name);
+    return SearchResult(
+      name: name.toLowerCase(),
+      found: people[name.toLowerCase()] ?? const [],
+      silent: [...silentRelays],
+    );
+  }
+
   @override
   Future<QrCode?> publicIdQr() async =>
       ownId == null ? null : inviteQr(chat: '');
@@ -785,7 +846,9 @@ class FakeTacita implements Tacita {
   @override
   Future<void> createPublicId({required String relay}) async {
     _answer(null);
-    if (relay != goodRelay) throw Problem.invalidRelay;
+    if (relay != goodRelay && (relay.isNotEmpty || ownId == null)) {
+      throw Problem.invalidRelay;
+    }
     ownId = ownId == null ? 'TACITA:FIRST' : 'TACITA:SECOND';
   }
 

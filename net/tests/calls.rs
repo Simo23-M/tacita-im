@@ -202,7 +202,8 @@ fn two_people_see_each_other() {
     check_pictures(&bob, &alice, 3000);
     call(&alice).film(false);
     wait_state(&bob, |state| !state.films);
-    assert_eq!(call(&alice).next_picture(), None);
+    // Bob may have known of a moment without pictures from before.
+    alice.wait_until(|alice| call(alice).next_picture().is_none());
     let camera = call(&bob);
     bob.messenger.hang_up();
     assert_eq!(wait_end(&alice).0, Ending::HungUp);

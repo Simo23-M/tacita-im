@@ -236,6 +236,14 @@ final _methods = <String, _Method>{
     (tacita, from) => tacita.createPublicId(relay: from.next()),
   ),
   'deletePublicId': _changes((tacita, _) => tacita.deletePublicId()),
+  'nickname': _reads((tacita, _) => tacita.nickname()),
+  'search': _reads((tacita, from) => tacita.search(name: from.next())),
+  'takeNickname': _changes(
+    (tacita, from) =>
+        tacita.takeNickname(name: from.next(), relay: from.next()),
+  ),
+  'receiveNicknameHere': _changes((tacita, _) => tacita.receiveNicknameHere()),
+  'dropNickname': _changes((tacita, _) => tacita.dropNickname()),
   'becomeCompany': _changes(
     (tacita, from) => tacita.becomeCompany(domain: from.next()),
   ),

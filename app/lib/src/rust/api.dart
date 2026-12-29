@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
@@ -95,7 +95,8 @@ abstract class Tacita implements RustOpaqueInterface {
     required List<String> chats,
   });
 
-  /// Creates the public id. If there is one already, it stops working.
+  /// Creates the public id. If there is one already, it stops working, and the new one is
+  /// on the same relay if `relay` is empty.
   Future<void> createPublicId({required String relay});
 
   /// The call of this moment, or the last one if it has ended. `None` if there has been
@@ -115,6 +116,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// The devices of this device's owner. Empty if there is only this one.
   Future<List<OwnDevice>> devices();
+
+  /// Anyone can take the nickname then. The public id remains.
+  Future<void> dropNickname();
 
   /// Asks for a file that was not fetched alone, or tries again.
   Future<void> fetchFile({required int message});
@@ -202,6 +206,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Those who have read the code.
   Future<List<NewDevice>> newDevices();
 
+  /// The nickname of this person, and where a new one would be.
+  Future<NicknameInfo> nickname();
+
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
   /// bytes kept by the system.
   static Future<Tacita> open({required String path, required List<int> key}) =>
@@ -273,6 +280,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Reads an invite or a public id, also from the message that it came with.
   Future<CodeInfo> readCode({required String text});
 
+  /// From now on this device receives the requests, and not another of this person.
+  Future<void> receiveNicknameHere();
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
 
@@ -317,6 +327,9 @@ abstract class Tacita implements RustOpaqueInterface {
     required int height,
     required int stride,
   });
+
+  /// Looks for a nickname on all the relays that this device knows.
+  Future<SearchResult> search({required String name});
 
   /// If the other person has not joined yet, the text leaves as soon as they do. `answers`
   /// is the [`ChatMessage::number`] of the message that it answers, if any.
@@ -374,6 +387,10 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// The stickers kept on this device, the last used first.
   Future<List<Sticker>> stickers();
+
+  /// Takes a nickname, and gives back the one from before. `relay` counts only if
+  /// [`NicknameInfo::host`] is missing. It creates the public id if there is none.
+  Future<void> takeNickname({required String name, required String relay});
 
   /// Sends a message to the page. Those sent while it is away are lost. Not in the
   /// background, so that they leave in order.
@@ -1075,6 +1092,40 @@ enum FileState {
   gone,
 }
 
+class FoundPerson {
+  final String host;
+
+  /// To pass to [`Tacita::request`].
+  final String code;
+
+  /// Whether it is this person.
+  final bool own;
+
+  /// The chat with them, or the request, if there is one.
+  final String? chat;
+
+  const FoundPerson({
+    required this.host,
+    required this.code,
+    required this.own,
+    this.chat,
+  });
+
+  @override
+  int get hashCode =>
+      host.hashCode ^ code.hashCode ^ own.hashCode ^ chat.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundPerson &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          code == other.code &&
+          own == other.own &&
+          chat == other.chat;
+}
+
 class Frame {
   final Picture picture;
 
@@ -1369,6 +1420,42 @@ class NewDevice {
           approved == other.approved;
 }
 
+/// The nickname of this person. See ADR 0040.
+class NicknameInfo {
+  /// Without the `@`. `None` if there is none.
+  final String? name;
+
+  /// The relay where it is, or where a new one has to be. `None` if one can choose.
+  final String? host;
+
+  /// Whether this is the device that receives the requests.
+  final bool here;
+
+  /// Whether someone else has it now.
+  final bool lost;
+
+  const NicknameInfo({
+    this.name,
+    this.host,
+    required this.here,
+    required this.lost,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ host.hashCode ^ here.hashCode ^ lost.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NicknameInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          host == other.host &&
+          here == other.here &&
+          lost == other.lost;
+}
+
 /// Why nobody can see this device's camera.
 enum NoCamera {
   /// Too many others are on.
@@ -1565,6 +1652,12 @@ enum Problem {
   /// There is already a call.
   inCall,
 
+  /// Someone else has this nickname on that relay.
+  nicknameTaken,
+
+  /// Too short, too long, or with characters that a nickname cannot have.
+  invalidNickname,
+
   /// Only the first device of a person adds and removes the others.
   notFirstDevice,
   tooManyDevices,
@@ -1713,6 +1806,53 @@ class SafetyCodes {
           yours == other.yours &&
           theirs == other.theirs &&
           devices == other.devices;
+}
+
+class SearchResult {
+  /// What was looked for, in the only way a nickname is written.
+  final String name;
+
+  /// At most one for each relay.
+  final List<FoundPerson> found;
+
+  /// The relays that could not be asked.
+  final List<SilentRelay> silent;
+
+  const SearchResult({
+    required this.name,
+    required this.found,
+    required this.silent,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ found.hashCode ^ silent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchResult &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          found == other.found &&
+          silent == other.silent;
+}
+
+class SilentRelay {
+  final String host;
+  final Problem problem;
+
+  const SilentRelay({required this.host, required this.problem});
+
+  @override
+  int get hashCode => host.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SilentRelay &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          problem == other.problem;
 }
 
 class Sticker {

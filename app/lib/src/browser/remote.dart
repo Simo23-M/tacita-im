@@ -369,6 +369,22 @@ class RemoteTacita implements Tacita {
   Future<void> deletePublicId() => _ask('deletePublicId');
 
   @override
+  Future<NicknameInfo> nickname() => _ask('nickname');
+
+  @override
+  Future<SearchResult> search({required String name}) => _ask('search', [name]);
+
+  @override
+  Future<void> takeNickname({required String name, required String relay}) =>
+      _ask('takeNickname', [name, relay]);
+
+  @override
+  Future<void> receiveNicknameHere() => _ask('receiveNicknameHere');
+
+  @override
+  Future<void> dropNickname() => _ask('dropNickname');
+
+  @override
   Future<void> becomeCompany({required String domain}) =>
       _ask('becomeCompany', [domain]);
 

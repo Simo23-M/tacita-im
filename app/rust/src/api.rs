@@ -11,6 +11,7 @@ use tacita_browser as browser;
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
+use tacita_core::client::nickname::OwnNickname;
 use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{self, Content, MessageId, Note, clean_name};
@@ -18,6 +19,7 @@ use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::{Domain, record_value};
 use tacita_core::invite::{Code, Invite, PublicId};
 use tacita_core::media::{self, Viewing};
+use tacita_core::nickname::Nickname;
 use tacita_core::store::{Secret, Store};
 use tacita_media::{Frames, Size};
 use tacita_net::browser::{self as link, BrowserLink};
@@ -81,6 +83,10 @@ pub enum Problem {
     NoCalls,
     /// There is already a call.
     InCall,
+    /// Someone else has this nickname on that relay.
+    NicknameTaken,
+    /// Too short, too long, or with characters that a nickname cannot have.
+    InvalidNickname,
     /// Only the first device of a person adds and removes the others.
     NotFirstDevice,
     TooManyDevices,
@@ -127,6 +133,42 @@ pub enum BrowserNews {
     Expired,
     /// The relay cannot be used, and the problem says why.
     Failed,
+}
+
+/// The nickname of this person. See ADR 0040.
+pub struct NicknameInfo {
+    /// Without the `@`. `None` if there is none.
+    pub name: Option<String>,
+    /// The relay where it is, or where a new one has to be. `None` if one can choose.
+    pub host: Option<String>,
+    /// Whether this is the device that receives the requests.
+    pub here: bool,
+    /// Whether someone else has it now.
+    pub lost: bool,
+}
+
+pub struct SearchResult {
+    /// What was looked for, in the only way a nickname is written.
+    pub name: String,
+    /// At most one for each relay.
+    pub found: Vec<FoundPerson>,
+    /// The relays that could not be asked.
+    pub silent: Vec<SilentRelay>,
+}
+
+pub struct FoundPerson {
+    pub host: String,
+    /// To pass to [`Tacita::request`].
+    pub code: String,
+    /// Whether it is this person.
+    pub own: bool,
+    /// The chat with them, or the request, if there is one.
+    pub chat: Option<String>,
+}
+
+pub struct SilentRelay {
+    pub host: String,
+    pub problem: Problem,
 }
 
 /// From the browser that shows the chats of this device. See ADR 0033.
@@ -1261,9 +1303,14 @@ impl Tacita {
         Ok(self.public_id()?.and_then(|text| qr(&text)))
     }
 
-    /// Creates the public id. If there is one already, it stops working.
+    /// Creates the public id. If there is one already, it stops working, and the new one is
+    /// on the same relay if `relay` is empty.
     pub fn create_public_id(&self, relay: String) -> Result<(), Problem> {
-        let relay = parse_relay(&relay)?;
+        let before = self.with_client(Client::public_id)?;
+        let relay = match before {
+            Some(id) if relay.is_empty() => id.destination.address().relay().clone(),
+            _ => parse_relay(&relay)?,
+        };
         self.messenger
             .publish(&relay)
             .map(drop)
@@ -1273,6 +1320,75 @@ impl Tacita {
     /// Nobody can use the public id any more. The requests already here remain.
     pub fn delete_public_id(&self) -> Result<(), Problem> {
         self.messenger.unpublish().map_err(from_messenger)
+    }
+
+    /// The nickname of this person, and where a new one would be.
+    pub fn nickname(&self) -> Result<NicknameInfo, Problem> {
+        let (own, id) = self.with_client(|client| Ok((client.nickname()?, client.public_id()?)))?;
+        let relay = nickname_relay(own.as_ref(), id.as_ref());
+        Ok(NicknameInfo {
+            host: relay.map(|relay| relay.host().to_owned()),
+            here: own.as_ref().is_some_and(|own| own.here),
+            lost: own.as_ref().is_some_and(|own| own.lost),
+            name: own.map(|own| own.name.to_string()),
+        })
+    }
+
+    /// Takes a nickname, and gives back the one from before. `relay` counts only if
+    /// [`NicknameInfo::host`] is missing. It creates the public id if there is none.
+    pub fn take_nickname(&self, name: String, relay: String) -> Result<(), Problem> {
+        let name: Nickname = name.parse().map_err(from_core)?;
+        let (own, id) = self.with_client(|client| Ok((client.nickname()?, client.public_id()?)))?;
+        let relay = match nickname_relay(own.as_ref(), id.as_ref()) {
+            Some(relay) => relay.clone(),
+            None => parse_relay(&relay)?,
+        };
+        self.messenger
+            .take_nickname(&relay, &name)
+            .map_err(from_messenger)
+    }
+
+    /// From now on this device receives the requests, and not another of this person.
+    pub fn receive_nickname_here(&self) -> Result<(), Problem> {
+        match self.with_client(Client::nickname)? {
+            Some(own) => self
+                .messenger
+                .take_nickname(&own.relay, &own.name)
+                .map_err(from_messenger),
+            None => Ok(()),
+        }
+    }
+
+    /// Anyone can take the nickname then. The public id remains.
+    pub fn drop_nickname(&self) -> Result<(), Problem> {
+        self.messenger.drop_nickname().map_err(from_messenger)
+    }
+
+    /// Looks for a nickname on all the relays that this device knows.
+    pub fn search(&self, name: String) -> Result<SearchResult, Problem> {
+        let name: Nickname = name.parse().map_err(from_core)?;
+        let mut result = SearchResult {
+            name: name.to_string(),
+            found: Vec::new(),
+            silent: Vec::new(),
+        };
+        for answer in self.messenger.find(&name).map_err(from_messenger)? {
+            let host = answer.relay.host().to_owned();
+            match answer.found {
+                Ok(Some(found)) => result.found.push(FoundPerson {
+                    host,
+                    code: found.id.to_string(),
+                    own: found.own,
+                    chat: found.chat.map(|queue| hex(&queue.to_bytes())),
+                }),
+                Ok(None) => {}
+                Err(error) => result.silent.push(SilentRelay {
+                    host,
+                    problem: from_messenger(error),
+                }),
+            }
+        }
+        Ok(result)
     }
 
     /// Accepts an invite and receives on its relay. Show [`Tacita::read_code`]
@@ -2060,6 +2176,15 @@ fn parse_relay(text: &str) -> Result<RelayAddress, Problem> {
     text.trim().parse().map_err(|_| Problem::InvalidRelay)
 }
 
+/// A nickname leads to the public id, so it is on the same relay.
+fn nickname_relay<'a>(
+    own: Option<&'a OwnNickname>,
+    id: Option<&'a PublicId>,
+) -> Option<&'a RelayAddress> {
+    let public = id.map(|id| id.destination.address().relay());
+    public.or(own.map(|own| &own.relay))
+}
+
 /// People may copy it from the address bar.
 fn parse_domain(text: &str) -> Result<Domain, Problem> {
     let text = text.trim().to_lowercase();
@@ -2136,6 +2261,7 @@ fn from_relay(error: &relay::Error) -> Problem {
     match error {
         relay::Error::WrongKey => Problem::WrongRelay,
         relay::Error::TooOld => Problem::OldRelay,
+        relay::Error::Taken => Problem::NicknameTaken,
         error if error.is_refusal() => Problem::RelayBusy,
         _ => Problem::RelayUnreachable,
     }
@@ -2162,6 +2288,7 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::CannotAnswer => Problem::CannotAnswer,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
+        Error::InvalidNickname => Problem::InvalidNickname,
         Error::NotFirst => Problem::NotFirstDevice,
         Error::TooManyDevices => Problem::TooManyDevices,
         Error::InUseAlready => Problem::DeviceInUse,

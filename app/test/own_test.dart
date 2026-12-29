@@ -121,7 +121,7 @@ void main() {
   group('the profile', () {
     testWidgets('has a name and a picture', (tester) async {
       system.picture = Uint8List.fromList([1, 2]);
-      final tacita = await start(tester);
+      final tacita = await start(tester, size: const Size(360, 1200));
       await tap(tester, find.byTooltip('Profile'));
       await tap(tester, find.text('Add a picture'));
       expect(tacita.profilePicture, isNotEmpty);

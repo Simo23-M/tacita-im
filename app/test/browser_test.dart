@@ -109,6 +109,12 @@ void main() {
       ),
       QrCode(size: 2, border: 4, squares: Uint8List.fromList([1, 0, 0, 1])),
       const SafetyCodes(yours: 'y', theirs: 't', devices: 2),
+      const NicknameInfo(name: 'n', host: 'h', here: true, lost: false),
+      const SearchResult(
+        name: 'n',
+        found: [FoundPerson(host: 'h', code: 'c', own: false, chat: 'd')],
+        silent: [SilentRelay(host: 'i', problem: Problem.oldRelay)],
+      ),
       const Sticker(id: 1, width: 2, height: 3),
       null,
       true,

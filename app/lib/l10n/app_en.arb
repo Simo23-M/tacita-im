@@ -476,7 +476,7 @@
   "replaceId": "Change ID",
   "replaceIdBody": "The current one stops working wherever you put it. Chats and requests remain.",
   "deleteId": "Remove ID",
-  "deleteIdBody": "Nobody will be able to write to you without an invite. Chats and requests remain.",
+  "deleteIdBody": "Nobody will be able to write to you without an invite, and if you have a nickname it becomes free. Chats and requests remain.",
   "problemAlreadyTalking": "You already have a chat with this person, or a request that they have not accepted yet. Look in your chats.",
   "call": "Call",
   "callIncoming": "Incoming call",
@@ -781,5 +781,71 @@
   "problemNotFirstDevice": "Only your first device can do it.",
   "problemTooManyDevices": "You already have five devices. Remove one first.",
   "problemDeviceInUse": "This device already has chats of its own, so it cannot join another account.",
-  "done": "Done"
+  "done": "Done",
+  "search": "Search a nickname",
+  "searchBody": "Write the whole nickname. It is looked for on all the relays that you know.",
+  "searchNoRelays": "You do not know any relay yet. Add one to search there.",
+  "searchNobody": "Nobody is called @{name} on your relays.",
+  "@searchNobody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "searchTrust": "A nickname says who took it first on that relay, not who they are. Compare the codes in the details of the chat.",
+  "searchWrite": "Write",
+  "searchOpen": "Open the chat",
+  "searchYou": "This is you",
+  "searchSilent": "{host}: {problem}",
+  "@searchSilent": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "problem": {
+        "type": "String"
+      }
+    }
+  },
+  "nickname": "Nickname",
+  "nicknameNone": "None: only those who have your code can write to you",
+  "nicknameOn": "@{name} on {host}",
+  "@nicknameOn": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "nicknameBody": "Anyone who knows it and uses the same relay can find you and send you a request. You choose whether to accept.",
+  "nicknameRisk": "Whoever runs the relay can guess it, and connect it to your IP address. If you do not open Tacita for 90 days it becomes free again.",
+  "nicknameHelp": "3 to 32 letters without accents, digits or _. It begins with a letter.",
+  "nicknameTake": "Take it",
+  "nicknameWhere": "It will be on {host}, like your ID.",
+  "@nicknameWhere": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "nicknameChange": "Change it",
+  "nicknameChangeBody": "The current one becomes free, and anyone can take it.",
+  "nicknameDrop": "Give it up",
+  "nicknameElsewhere": "Requests arrive on another of your devices.",
+  "nicknameHere": "Receive them here",
+  "nicknameLost": "Someone else has @{name} now. You can take another one.",
+  "@nicknameLost": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "problemNicknameTaken": "Someone else already has this nickname on that relay.",
+  "problemInvalidNickname": "A nickname has 3 to 32 letters without accents, digits or _, and begins with a letter."
 }

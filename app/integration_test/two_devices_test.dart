@@ -116,6 +116,21 @@ void main() {
       return chat.last?.text == 'vi leggo entrambi' && chat.unread == 0;
     }, 'read on the phone too');
 
+    // Whoever knows the nickname finds the person, from whichever device they took it.
+    await phone.takeNickname(name: 'Alice_1', relay: relay);
+    final seen = (await bob.search(name: '@alice_1')).found.single;
+    expect((seen.own, seen.chat), (false, withAlice));
+    await expectLater(
+      bob.takeNickname(name: 'alice_1', relay: relay),
+      throwsA(Problem.nicknameTaken),
+    );
+    // The list of chats is beside the chat.
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'alice_1');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await waitFor(find.text('@alice_1'));
+
     // Removed, it forgets everything.
     final computer = (await phone.devices()).firstWhere((it) => !it.this_);
     await phone.unlinkDevice(id: computer.id);
