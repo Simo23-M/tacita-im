@@ -136,6 +136,7 @@ The whole app with the real core. Start a relay and use the address it prints:
 
 ```bash
 flutter test integration_test/two_people_test.dart -d linux --dart-define=RELAY=ADDRESS
+flutter test integration_test/two_devices_test.dart -d linux --dart-define=RELAY=ADDRESS
 ```
 
 The screens as they are in the page:

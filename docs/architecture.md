@@ -77,9 +77,11 @@ through the relay.
 
 ## Conversations and devices
 
-Each *device* is an MLS member; an account is a set of devices. A 1:1 chat is a
-group containing the devices of two people. Adding a device changes every group
-its owner belongs to and is shown to contacts.
+Each *device* is an MLS member; a person is a set of devices, and the first signs for the
+others. A 1:1 chat is a group containing the devices of two people. Adding a device changes
+every group its owner belongs to and is shown to contacts. The devices of a person also have
+a group of their own, where they keep each other up to date
+([ADR 0039](adr/0039-devices.md)).
 
 ### Commit ordering
 
@@ -106,7 +108,10 @@ A chat needs a key package from one side. It travels in an *invite*, which works
 The relay never sees it, and there is no list of people. Texts written before the
 invite is used wait on the device ([ADR 0026](adr/0026-first-messages.md)). A *public id*
 is an address without a key package. Whoever has it sends a sealed request with an invite
-inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids.md)).
+inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids.md)). A
+*nickname* leads to a public id. Each relay keeps its own, under numbers derived from them,
+and the app looks for one on all the relays that the device knows
+([ADR 0040](adr/0040-nicknames.md)).
 
 ## A message, end to end
 

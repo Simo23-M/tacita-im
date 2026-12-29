@@ -24,11 +24,12 @@ There are no dates. A phase ends when its exit criterion is met.
   [voices and videos](adr/0025-voices-and-videos.md), in
   [almost any format](adr/0030-formats.md).
 - **Phase 4, in advance:** [writing before the other person joins](adr/0026-first-messages.md)
-  and [public ids](adr/0027-public-ids.md), without a directory.
+  and [public ids](adr/0027-public-ids.md), and finding people by a
+  [nickname](adr/0040-nicknames.md).
 - **Phase 6, in advance:** [voice](adr/0028-calls.md) and [video calls](adr/0029-video-calls.md)
   between two people, and [calls in groups](adr/0031-group-calls.md), with
   [cameras](adr/0034-group-video.md) too.
-- **Phase 2, in part:** a [profile](adr/0036-profile.md), a [list of
+- **Phase 2, in part:** [several devices](adr/0039-devices.md) for one person, a [profile](adr/0036-profile.md), a [list of
   relays](adr/0037-known-relays.md), [answers and receipts](adr/0035-answers-and-receipts.md)
   and [photos to open once](adr/0038-photos-to-open-once.md).
 - **Phase 5, in advance:** the chats of a phone in a [browser](adr/0033-browser.md).
