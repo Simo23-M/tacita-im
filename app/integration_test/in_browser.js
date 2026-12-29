@@ -111,7 +111,7 @@ async function main() {
 
     const chooser = page.waitForEvent('filechooser');
     await press('Attach');
-    await page.getByText('Photo').first().click();
+    await page.getByText('Photo, GIF or video').first().click();
     // Larger than what usually leaves.
     const large = await page.evaluate(() => {
       const canvas = document.createElement('canvas');
