@@ -181,10 +181,13 @@ void main() {
           event(GroupEventKind.renamed, author: 'Alice', name: 'Sea'),
           event(GroupEventKind.opened),
           event(GroupEventKind.restricted, author: 'Alice'),
+          event(GroupEventKind.deviceAdded, aboutYou: true),
+          event(GroupEventKind.deviceAdded, author: 'Bob', person: 'Bob'),
+          event(GroupEventKind.deviceRemoved, author: 'Bob', person: 'Bob'),
         ],
       );
     }, size: const Size(360, 1600));
-    expect(kinds, hasLength(9), reason: 'the list above has them all');
+    expect(kinds, hasLength(11), reason: 'the list above has them all');
     await tap(tester, find.text('Trip'));
     for (final text in [
       'You created the group',
@@ -203,6 +206,9 @@ void main() {
       'Alice renamed the group “Sea”',
       'Now everyone can add people',
       'Now only administrators can add people',
+      'You read from one more device',
+      'Bob reads from one more device',
+      'Bob reads from one device less',
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }

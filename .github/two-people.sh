@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts a relay, and two people who write to each other through the real app.
+# Starts a relay, and people who write to each other through the real app.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -18,5 +18,7 @@ done
 [ -n "$address" ] || { cat "$log"; exit 1; }
 
 cd app
-LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run --auto-servernum \
-  flutter test integration_test/two_people_test.dart -d linux --dart-define=RELAY="$address"
+for test in two_people two_devices; do
+  LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run --auto-servernum \
+    flutter test "integration_test/${test}_test.dart" -d linux --dart-define=RELAY="$address"
+done

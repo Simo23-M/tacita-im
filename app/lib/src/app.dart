@@ -89,6 +89,7 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   Future<void> _leave() async {
     final model = _model;
     if (model == null || widget.erase == null) return;
+    model.removeListener(_askBackground);
     _navigator.currentState?.popUntil((it) => it.isFirst);
     setState(() => _model = null);
     unawaited(_events?.cancel());
@@ -133,13 +134,13 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   /// Asks once whether to receive messages while the app is closed: without it nothing
   /// arrives, and nobody would know why.
   void _askBackground() {
-    if (_asking || !_model!.shouldAskBackground) return;
+    final model = _model;
+    if (_asking || model == null || !model.shouldAskBackground) return;
     _asking = true;
     // The screens may be changing now.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final context = _navigator.currentContext;
-      final model = _model!;
-      if (context != null && model.shouldAskBackground) {
+      if (context != null && model == _model && model.shouldAskBackground) {
         final wanted = await showDialog<bool>(
           context: context,
           builder: (_) => const BackgroundDialog(),

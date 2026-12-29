@@ -145,6 +145,7 @@ class AppModel extends ChangeNotifier {
         _readAgain = false;
         final first = chats == null;
         final read = await tacita.chats();
+        if (_disposed) return;
         final requests = await tacita.requests();
         if (_disposed) return;
         chats = read;
