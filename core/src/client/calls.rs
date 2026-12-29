@@ -6,7 +6,8 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::Membership;
 use super::{
-    Author, Client, Event, check_writable, company, devices, enqueue, record, relay_of, set_id,
+    Author, Client, Event, Origin, check_writable, circles, company, devices, enqueue, record,
+    relay_of, set_id,
 };
 use crate::address::RelayAddress;
 use crate::call::{CallSecret, RoomId};
@@ -24,7 +25,10 @@ pub struct IncomingCall {
     pub record: i64,
     /// Where the room is.
     pub relay: RelayAddress,
+    /// What this device needs to answer.
     pub secret: CallSecret,
+    /// The same for all the devices of the two sides, and only a name.
+    pub call: RoomId,
 }
 
 /// A call in a group that may still be going on.
@@ -159,6 +163,25 @@ impl Client {
         })
     }
 
+    /// What to call each device of the other side with.
+    pub fn call_secrets(
+        &mut self,
+        conversation: &ConversationId,
+        secret: &CallSecret,
+    ) -> Result<Vec<CallSecret>> {
+        self.store.transaction(|db| {
+            let Some(circle) = circles::ready(db, conversation)? else {
+                return Ok(vec![secret.clone()]);
+            };
+            let peer = circles::peer(db, conversation)?;
+            let roster = Device::open(db)?.roster(&circle.id)?;
+            let theirs = roster.members.iter().filter(|it| *it.person() == peer);
+            theirs
+                .map(|device| secret.for_device(&device.identity))
+                .collect()
+        })
+    }
+
     /// Tells the other side that this device is calling. Be in the room first, or they will
     /// find nobody. Returns the call's number in the history, where it is unanswered until
     /// [`Client::call_ended`].
@@ -204,9 +227,10 @@ impl Client {
     /// called at the same time.
     pub fn forget_call(&mut self, record: i64) -> Result<()> {
         self.store.transaction(|db| {
-            db.sql
-                .execute("DELETE FROM messages WHERE number = ?1", [record])?;
-            Ok(())
+            if let Some((chat, id)) = name_of(db, record)? {
+                devices::tell(db, &Sync::Dropped(chat, id))?;
+            }
+            drop_record(db, record)
         })
     }
 }
@@ -240,16 +264,24 @@ pub(super) fn arrived(
     db: &Transaction,
     relay: &RelayAddress,
     conversation: &ConversationId,
-    secret: CallSecret,
+    (origin, secret): (Origin, CallSecret),
     id: MessageId,
 ) -> Result<Event> {
     if !may_call(db, conversation)? {
         return Ok(Event::Refused(Error::NoCalls));
     }
+    let record = add_record(db, conversation, Author::Peer, id)?;
+    if devices::catch_up(db, conversation, id)? {
+        return Ok(Event::Elsewhere(conversation.clone()));
+    }
     let call = IncomingCall {
-        record: add_record(db, conversation, Author::Peer, id)?,
+        record,
         relay: relay.clone(),
-        secret,
+        call: secret.room(),
+        secret: match origin {
+            Origin::Circle => secret.for_device(&Device::open(db)?.identity())?,
+            _ => secret,
+        },
     };
     Ok(Event::Call(conversation.clone(), call))
 }
@@ -264,7 +296,14 @@ fn may_call(db: &Transaction, conversation: &ConversationId) -> Result<bool> {
 
 /// This person is calling with another device.
 pub(super) fn by_us(db: &Transaction, conversation: &ConversationId, id: MessageId) -> Result<()> {
-    add_record(db, conversation, Author::Me, id).map(drop)
+    add_record(db, conversation, Author::Me, id)?;
+    devices::catch_up(db, conversation, id).map(drop)
+}
+
+pub(super) fn drop_record(db: &Transaction, record: i64) -> Result<()> {
+    let sql = "DELETE FROM messages WHERE number = ?1";
+    db.sql.execute(sql, [record])?;
+    Ok(())
 }
 
 fn add_record(

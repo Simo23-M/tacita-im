@@ -713,7 +713,10 @@ impl Membership {
             Content::GroupCall(room) => {
                 let call = calls::opened(db, &self.id, Author::Member(&author), room)?;
                 set_id(db, call.record, id)?;
-                Event::GroupCall(self.id.clone(), call)
+                match devices::catch_up(db, &self.id, id)? {
+                    true => Event::Elsewhere(self.id.clone()),
+                    false => Event::GroupCall(self.id.clone(), call),
+                }
             }
             Content::Closed => {
                 self.leaving(db, device, &before, &author)?;

@@ -132,6 +132,15 @@ impl User {
         }
     }
 
+    /// Waits for something that updates bring about, now or later.
+    pub fn wait_until(&self, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(self) {
+            assert!(Instant::now() < deadline);
+            let _ = self.updates.recv_timeout(Duration::from_millis(100));
+        }
+    }
+
     pub fn wait_connected(&self) {
         self.wait(|update| matches!(update, Update::Received(Event::Connected(_))).then_some(()));
     }
@@ -156,4 +165,20 @@ pub fn connect(relay: &RelayAddress, inviter: &User, guest: &User) {
     let invite = invite.parse().unwrap();
     guest.messenger.accept(&invite, relay).unwrap();
     inviter.wait_connected();
+}
+
+/// Makes a new device one of those of `first`.
+pub fn link(relay: &RelayAddress, first: &User) -> User {
+    let new = User::new();
+    let code = first.messenger.start_linking(relay).unwrap().to_string();
+    let digits = new.messenger.link_to(&code.parse().unwrap(), "PC").unwrap();
+    let candidate = first.wait(|_| {
+        let candidates = first.messenger.with_client(Client::candidates).unwrap();
+        candidates.into_iter().next()
+    });
+    assert_eq!(candidate.code, digits);
+    first.messenger.approve(candidate.number, "Phone").unwrap();
+    new.wait_until(|new| new.messenger.with_client(Client::devices).unwrap().len() == 2);
+    first.messenger.stop_linking().unwrap();
+    new
 }

@@ -183,6 +183,10 @@ impl Shared {
         record: Option<i64>,
     ) -> bool {
         let mut calls = lock(&self.call);
+        if record.is_some_and(|record| calls.is_taken(record)) {
+            call.leave();
+            return false;
+        }
         if calls.active.is_some() {
             drop(calls);
             call.leave();
@@ -212,15 +216,20 @@ impl Shared {
         let mut calls = lock(&self.call);
         let current = calls.active.as_mut().filter(|call| call.room == room);
         let is_current = current.is_some();
-        if let Some(call) = current {
-            call.state = status.state;
-        }
+        let before = current.map(|call| std::mem::replace(&mut call.state, status.state).phase);
         if is_current && ending.is_some() {
             calls.active = None;
         }
         drop(calls);
         let group = status.conversation.clone();
         let talked = status.state.talked;
+        let decided = matches!(
+            status.state.phase,
+            Phase::Talking | Phase::Ended(Ending::Declined)
+        );
+        if let (Some(Phase::Ringing), true, Some(record)) = (before, decided, record) {
+            self.call_is_ours(record);
+        }
         let missed = !status.outgoing
             && talked == Duration::ZERO
             && matches!(ending, Some(Ending::Unanswered | Ending::Failed));

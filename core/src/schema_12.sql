@@ -54,6 +54,15 @@ CREATE TABLE joining (
     name        TEXT NOT NULL
 ) STRICT;
 
+-- What another device of this person has said about messages that are not here yet: they
+-- travel by other roads. As encoded by sync.rs, in the order of arrival.
+CREATE TABLE foretold (
+    number  INTEGER PRIMARY KEY,
+    message BLOB NOT NULL,
+    sync    BLOB NOT NULL
+) STRICT;
+CREATE INDEX foretold_by_message ON foretold (message);
+
 -- Mailboxes that the app must not show: not of a chat, or not the one that names it.
 CREATE VIEW inner_mailboxes AS
     SELECT mailbox FROM public_id

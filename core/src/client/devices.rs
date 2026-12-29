@@ -88,6 +88,24 @@ impl Client {
         self.store.transaction(|db| Ok(Device::open(db)?.person()))
     }
 
+    /// Every device that reads this chat, of this person and of the other, with whether it is
+    /// of the other. Empty while it is only between two devices.
+    pub fn readers(&mut self, chat: &ConversationId) -> Result<Vec<(Identity, bool)>> {
+        self.store.transaction(|db| {
+            let Some(circle) = circles::ready(db, chat)? else {
+                return Ok(Vec::new());
+            };
+            let device = Device::open(db)?;
+            let us = device.person();
+            let members = device.roster(&circle.id)?.members.into_iter();
+            let readers = members.map(|it| {
+                let theirs = *it.person() != us;
+                (it.identity, theirs)
+            });
+            Ok(readers.collect())
+        })
+    }
+
     /// A code with which another device can ask to be of this person, until
     /// [`Client::stop_linking`]. Only the first device can do it.
     pub fn start_linking(&mut self, relay: &RelayAddress) -> Result<LinkCode> {
@@ -661,7 +679,8 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
     | Sync::Blocked(chat)
     | Sync::Opened(chat, _)
     | Sync::Answered(chat, _)
-    | Sync::Called(chat, ..)) = &sync
+    | Sync::Called(chat, ..)
+    | Sync::Dropped(chat, _)) = &sync
     else {
         return Err(Error::Rejected);
     };
@@ -670,7 +689,6 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
         return Ok(None);
     }
     let queue = |db| super::queue_of(db, &chat);
-    let number = |id| super::number_of(db, &chat, id);
     let synced = Some(Event::Synced);
     Ok(match sync {
         Sync::Told(_, id, content) => {
@@ -678,14 +696,6 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
             handle(db, device, &chat, &relay, Origin::Told, content, id)?
         }
         Sync::Said(_, id, content) => record_by_us(db, &chat, content, id)?,
-        Sync::Read(_, id) => {
-            if let Some(number) = number(id)? {
-                let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";
-                let params = params![queue(db)?.to_bytes(), number];
-                db.sql.execute(sql, params)?;
-            }
-            Some(Event::Seen(chat))
-        }
         Sync::Name(_, name) => {
             let sql = "UPDATE mailboxes SET name = ?2 WHERE queue = ?1";
             db.sql.execute(sql, params![queue(db)?.to_bytes(), name])?;
@@ -703,22 +713,72 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
             trust::shut(db, &chat, super::Told::Already)?;
             synced
         }
-        Sync::Opened(_, id) => {
-            if let Some(number) = number(id)? {
-                files::opened_elsewhere(db, number)?;
-            }
-            synced
-        }
-        Sync::Answered(_, id) => number(id)?.map(|number| Event::CallElsewhere(chat, number)),
-        Sync::Called(_, id, outcome) => match number(id)? {
-            Some(number) => {
-                calls::went(db, number, outcome)?;
-                Some(Event::CallElsewhere(chat, number))
-            }
-            None => None,
-        },
-        _ => return Err(Error::Rejected),
+        sync => about_message(db, &chat, sync)?,
     })
+}
+
+/// How many words about messages that are not here to keep. Of some the message will never
+/// come, for example because it was deleted here.
+const MAX_EARLY: u32 = 500;
+
+fn about_message(db: &Transaction, chat: &ConversationId, sync: Sync) -> Result<Option<Event>> {
+    let (Sync::Read(_, id)
+    | Sync::Opened(_, id)
+    | Sync::Answered(_, id)
+    | Sync::Called(_, id, _)
+    | Sync::Dropped(_, id)) = sync
+    else {
+        return Err(Error::Rejected);
+    };
+    let Some(number) = super::number_of(db, chat, id)? else {
+        let sql = "INSERT INTO foretold (message, sync) VALUES (?1, ?2)";
+        db.sql.execute(sql, params![id.to_bytes(), sync.encode()])?;
+        let sql = "DELETE FROM foretold WHERE number <= (SELECT max(number) FROM foretold) - ?1";
+        db.sql.execute(sql, [MAX_EARLY])?;
+        return Ok(None);
+    };
+    Ok(Some(match sync {
+        Sync::Read(..) => {
+            let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";
+            let queue = super::queue_of(db, chat)?;
+            db.sql.execute(sql, params![queue.to_bytes(), number])?;
+            Event::Seen(chat.clone())
+        }
+        Sync::Opened(..) => {
+            files::opened_elsewhere(db, number)?;
+            Event::Synced
+        }
+        sync => {
+            match sync {
+                Sync::Called(.., outcome) => calls::went(db, number, outcome)?,
+                Sync::Dropped(..) => calls::drop_record(db, number)?,
+                _ => {}
+            }
+            Event::CallElsewhere(chat.clone(), number)
+        }
+    }))
+}
+
+/// A message has arrived, or a call: applies what the other devices of this person had
+/// already said about it. Returns whether they have taken care of the call.
+pub(super) fn catch_up(db: &Transaction, chat: &ConversationId, id: MessageId) -> Result<bool> {
+    let sql = "SELECT sync FROM foretold WHERE message = ?1 ORDER BY number";
+    let early: Vec<Vec<u8>> = db
+        .sql
+        .prepare(sql)?
+        .query_map([id.to_bytes()], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if early.is_empty() {
+        return Ok(false);
+    }
+    let sql = "DELETE FROM foretold WHERE message = ?1";
+    db.sql.execute(sql, [id.to_bytes()])?;
+    let mut taken = false;
+    for sync in early {
+        let event = about_message(db, chat, Sync::decode(&sync)?)?;
+        taken |= matches!(event, Some(Event::CallElsewhere(..)));
+    }
+    Ok(taken)
 }
 
 fn exists(db: &Transaction, chat: &ConversationId) -> Result<bool> {

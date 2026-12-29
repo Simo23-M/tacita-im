@@ -7,7 +7,7 @@
 mod calls;
 mod group_calls;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
@@ -20,9 +20,9 @@ use tacita_core::client::files::{Direction, Manner, Outcome, Work};
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
 use tacita_core::content::CallOutcome;
-use tacita_core::device::ConversationId;
+use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::Domain;
-use tacita_core::invite::{Invite, PublicId};
+use tacita_core::invite::{Invite, LinkCode, PublicId};
 use tacita_core::mailbox::Mailbox;
 use tacita_core::media::About;
 
@@ -141,11 +141,10 @@ impl Messenger {
 
     /// Like [`Messenger::start`], but asks other DNS servers. For tests.
     pub fn start_asking(
-        mut client: Client,
+        client: Client,
         resolvers: Vec<SocketAddr>,
         on_update: impl Fn(Update) + Send + Sync + 'static,
     ) -> Result<Self> {
-        let mailboxes = client.mailboxes()?;
         let messenger = Self(Arc::new(Shared {
             client: Mutex::new(Some(client)),
             on_update: Box::new(on_update),
@@ -164,9 +163,7 @@ impl Messenger {
             let shared = messenger.0.clone();
             thread::spawn(move || shared.keep_moving(direction));
         }
-        for mailbox in mailboxes {
-            messenger.receive_on(mailbox);
-        }
+        messenger.0.receive_on_new()?;
         Ok(messenger)
     }
 
@@ -179,11 +176,19 @@ impl Messenger {
         self.0.with_client(work)
     }
 
+    /// The same, for changes that the other devices of this person, or the other sides of
+    /// the chats, should know.
+    pub fn change<T>(&self, work: impl FnOnce(&mut Client) -> tacita_core::Result<T>) -> Result<T> {
+        let result = self.with_client(work)?;
+        self.0.alarm.ring();
+        Ok(result)
+    }
+
     /// Creates an invite for one person. Saves nothing if the relay does not answer.
     pub fn invite(&self, relay: &RelayAddress) -> Result<Invite> {
         Connection::new(relay).check()?;
         let invite = self.with_client(|client| client.invite(relay))?;
-        self.receive_on_new(invite.destination.address().queue())?;
+        self.0.receive_on_new()?;
         Ok(invite)
     }
 
@@ -199,7 +204,7 @@ impl Messenger {
                 .map(|chat| chat.queue)
                 .ok_or(tacita_core::Error::UnknownConversation)
         })?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -209,7 +214,7 @@ impl Messenger {
     pub fn publish(&self, relay: &RelayAddress) -> Result<PublicId> {
         Connection::new(relay).check()?;
         let id = self.with_client(|client| client.publish(relay))?;
-        self.receive_on_new(id.destination.address().queue())?;
+        self.0.receive_on_new()?;
         // The old one, if any, must be deleted.
         self.0.alarm.ring();
         Ok(id)
@@ -233,7 +238,7 @@ impl Messenger {
     ) -> Result<QueueId> {
         Connection::new(relay).check()?;
         let queue = self.with_client(|client| client.request(id, relay, own_name, text))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -241,7 +246,7 @@ impl Messenger {
     /// See [`Client::accept_stranger`].
     pub fn accept_stranger(&self, number: i64) -> Result<QueueId> {
         let queue = self.with_client(|client| client.accept_stranger(number))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -284,7 +289,7 @@ impl Messenger {
     ) -> Result<QueueId> {
         Connection::new(relay).check_slots()?;
         let queue = self.with_client(|client| client.create_group(relay, name, own_name))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         Ok(queue)
     }
 
@@ -298,7 +303,7 @@ impl Messenger {
     /// See [`Client::join_group`].
     pub fn join_group(&self, group: &ConversationId, own_name: &str) -> Result<QueueId> {
         let queue = self.with_client(|client| client.join_group(group, own_name))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -308,6 +313,45 @@ impl Messenger {
         self.with_client(|client| client.change_group(group, change))?;
         self.0.alarm.ring();
         Ok(())
+    }
+
+    /// Lets another device ask to be of this person. Saves nothing if the relay does not
+    /// answer. See [`Client::start_linking`].
+    pub fn start_linking(&self, relay: &RelayAddress) -> Result<LinkCode> {
+        Connection::new(relay).check()?;
+        let code = self.with_client(|client| client.start_linking(relay))?;
+        self.0.receive_on_new()?;
+        Ok(code)
+    }
+
+    /// See [`Client::stop_linking`].
+    pub fn stop_linking(&self) -> Result<()> {
+        self.change(Client::stop_linking)
+    }
+
+    /// See [`Client::approve`].
+    pub fn approve(&self, candidate: i64, own_name: &str) -> Result<()> {
+        self.change(|client| client.approve(candidate, own_name))?;
+        self.0.receive_on_new()
+    }
+
+    /// Asks to be a device of someone. Saves nothing if the relay does not answer. See
+    /// [`Client::link_to`].
+    pub fn link_to(&self, code: &LinkCode, name: &str) -> Result<String> {
+        Connection::new(code.destination.address().relay()).check()?;
+        let digits = self.change(|client| client.link_to(code, name))?;
+        self.0.receive_on_new()?;
+        Ok(digits)
+    }
+
+    /// See [`Client::cancel_link`].
+    pub fn cancel_link(&self) -> Result<()> {
+        self.change(Client::cancel_link)
+    }
+
+    /// See [`Client::unlink`].
+    pub fn unlink(&self, device: &Identity) -> Result<()> {
+        self.change(|client| client.unlink(device))
     }
 
     /// Asks the DNS for the proof that the domain names this device, and makes this the
@@ -479,29 +523,7 @@ impl Messenger {
             receivers.generation += 1;
             receivers.queues.clear();
         }
-        for mailbox in self.with_client(Client::mailboxes)? {
-            self.receive_on(mailbox);
-        }
-        Ok(())
-    }
-
-    fn receive_on_new(&self, queue: QueueId) -> Result<()> {
-        let mailboxes = self.with_client(Client::mailboxes)?;
-        let mut new = mailboxes.into_iter();
-        if let Some(mailbox) = new.find(|mailbox| mailbox.address().queue() == queue) {
-            self.receive_on(mailbox);
-        }
-        Ok(())
-    }
-
-    fn receive_on(&self, mailbox: Mailbox) {
-        let mut receivers = lock(&self.0.receivers);
-        if !receivers.queues.insert(mailbox.address().queue()) {
-            return;
-        }
-        let generation = receivers.generation;
-        let shared = self.0.clone();
-        thread::spawn(move || shared.keep_receiving(&mailbox, generation));
+        self.0.receive_on_new()
     }
 }
 
@@ -746,6 +768,20 @@ impl Shared {
         problem.map_or(Ok(()), |error| Err(error.into()))
     }
 
+    /// Starts receiving on the mailboxes that nobody is looking at.
+    fn receive_on_new(self: &Arc<Self>) -> Result<()> {
+        let mailboxes = self.with_client(Client::mailboxes)?;
+        let mut receivers = lock(&self.receivers);
+        let generation = receivers.generation;
+        for mailbox in mailboxes {
+            if receivers.queues.insert(mailbox.address().queue()) {
+                let shared = self.clone();
+                thread::spawn(move || shared.keep_receiving(&mailbox, generation));
+            }
+        }
+        Ok(())
+    }
+
     fn keep_receiving(self: &Arc<Self>, mailbox: &Mailbox, generation: u64) {
         let connection = Connection::new(mailbox.address().relay());
         let (queue, key) = (mailbox.address().queue(), mailbox.read_key());
@@ -805,8 +841,14 @@ impl Shared {
         let event = self.with_client(|client| client.receive(queue, id, &payload))?;
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
+        // Perhaps there is something to answer, a change to make or a file to fetch, or a
+        // chat that has begun on another device of this person.
+        self.alarm.ring();
+        self.receive_on_new()?;
         if let Some(Event::Call(conversation, incoming)) = event {
             self.clone().receive_call(conversation, incoming)?;
+        } else if let Some(Event::CallElsewhere(conversation, record)) = event {
+            self.call_taken(conversation, record);
         } else if let Some(Event::GroupCall(group, call)) = event {
             // It may ask the relay, and the queue of the group must not wait.
             let shared = self.clone();
@@ -815,14 +857,6 @@ impl Shared {
                 shared.report_if_failed(received);
             });
         } else if let Some(event) = event {
-            if matches!(
-                event,
-                Event::Connected(_) | Event::Group(_) | Event::Message(..)
-            ) {
-                // Perhaps a name was waiting to be sent, a change to be made, a file to be
-                // fetched or the message to be confirmed.
-                self.alarm.ring();
-            }
             self.received(event);
         }
         Ok(true)

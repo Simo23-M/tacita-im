@@ -791,7 +791,7 @@ fn handle_unless_wrong(
                 event => Ok(Some(event)),
             };
         }
-        Content::Call(secret) => calls::arrived(db, relay, &conversation, secret, id)?,
+        Content::Call(secret) => calls::arrived(db, relay, &conversation, (origin, secret), id)?,
         Content::GroupCall(_)
         | Content::Note(_)
         | Content::CallRecord(_)
@@ -1173,10 +1173,10 @@ fn keep(
 ) -> Result<()> {
     let message = record(db, conversation, author, content)?;
     set_id(db, message, id)?;
-    match content.media() {
-        Some(media) => files::arrived(db, message, media),
-        None => Ok(()),
+    if let Some(media) = content.media() {
+        files::arrived(db, message, media)?;
     }
+    devices::catch_up(db, conversation, id).map(drop)
 }
 
 /// Seconds since 1970.

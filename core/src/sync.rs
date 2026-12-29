@@ -146,6 +146,8 @@ pub(crate) enum Sync {
     Answered(ConversationId, MessageId),
     /// How a call went.
     Called(ConversationId, MessageId, CallOutcome),
+    /// A call that crossed another one, which has taken its place.
+    Dropped(ConversationId, MessageId),
 }
 
 impl Sync {
@@ -237,6 +239,7 @@ impl Sync {
                 out.message(15, id, *message);
                 out.bytes(&Content::CallRecord(*outcome).encode());
             }
+            Self::Dropped(id, message) => out.message(16, id, *message),
         }
         out.0
     }
@@ -301,6 +304,7 @@ impl Sync {
                     _ => return Err(Error::Malformed),
                 }
             }
+            16 => Self::Dropped(data.id()?, data.message()?),
             _ => return Err(Error::Unsupported),
         };
         data.end()?;

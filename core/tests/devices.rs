@@ -26,6 +26,8 @@ struct World {
     slots: HashMap<QueueAddress, Vec<u8>>,
     parts: HashMap<PartId, Vec<u8>>,
     off: HashSet<usize>,
+    /// Nothing is received here for now.
+    late: HashSet<QueueId>,
     events: Vec<(usize, Event)>,
 }
 
@@ -113,6 +115,9 @@ impl World {
         }
         for mailbox in client.mailboxes().unwrap() {
             let queue = mailbox.address().queue();
+            if self.late.contains(&queue) {
+                continue;
+            }
             while let Some(envelope) = self.queues.entry(queue).or_default().pop_front() {
                 let event = client.receive(queue, envelope.id, &envelope.payload);
                 if let Some(event) = event.unwrap() {
@@ -158,6 +163,10 @@ impl World {
         });
         assert_eq!(chats.len(), 1, "chats of device {device}");
         chats.remove(0)
+    }
+
+    fn chat_of_pc(&mut self) -> Chat {
+        self.chat(PC, BRUNO)
     }
 
     fn group(&mut self, device: usize) -> Chat {
@@ -595,6 +604,60 @@ fn a_call_rings_everywhere_and_is_answered_once() {
     let last = world.history(ANNA, &chat).pop().unwrap();
     assert!(last.content == Content::CallRecord(outcome));
     assert_eq!(chat.unread, 0);
+}
+
+#[test]
+fn the_news_can_arrive_before_what_they_are_about() {
+    let mut world = anna_has_two();
+    let id = world.chat(BRUNO, ANNA).conversation.unwrap();
+    let before = {
+        let pc = world.chat_of_pc();
+        world.history(PC, &pc).len()
+    };
+    let queue = world.chat_of_pc().queue;
+    world.late.insert(queue);
+    let call = |world: &mut World| {
+        let secret = CallSecret::new().unwrap();
+        world.clients[BRUNO].start_call(&id, &secret).unwrap();
+        world.run();
+        let phone = world.chat(ANNA, BRUNO);
+        world.history(ANNA, &phone).pop().unwrap().number
+    };
+    let declined = call(&mut world);
+    let outcome = CallOutcome::Declined;
+    world.clients[ANNA].call_ended(declined, outcome).unwrap();
+    let crossed = call(&mut world);
+    world.clients[ANNA].forget_call(crossed).unwrap();
+    let manner = Manner {
+        once: Some(Viewing::from_seconds(3)),
+        ..Manner::default()
+    };
+    world.clients[BRUNO]
+        .send_file(&id, photo(""), &[1, 2, 3], manner)
+        .unwrap();
+    world.run();
+    let phone = world.chat(ANNA, BRUNO);
+    let once = world.history(ANNA, &phone).pop().unwrap().number;
+    assert_eq!(world.clients[ANNA].open_once(once).unwrap(), [1, 2, 3]);
+    world.clients[ANNA].mark_read(phone.queue).unwrap();
+    world.run();
+    let pc = world.chat_of_pc();
+    assert_eq!(world.history(PC, &pc).len(), before);
+
+    world.late.clear();
+    world.run();
+    let rings =
+        |(device, event): &(usize, Event)| *device == PC && matches!(event, Event::Call(..));
+    assert!(!world.events.iter().any(rings));
+    let pc = world.chat_of_pc();
+    assert_eq!(pc.unread, 0);
+    let new = world.history(PC, &pc).split_off(before);
+    assert_eq!(new.len(), 2);
+    assert!(new[0].content == Content::CallRecord(outcome));
+    assert_eq!(
+        world.clients[PC].open_once(new[1].number),
+        Err(Error::NoFile)
+    );
 }
 
 #[test]

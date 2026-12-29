@@ -8,6 +8,7 @@ pub mod dns;
 #[path = "../tests/common/dns.rs"]
 #[allow(dead_code, reason = "shared with other tests")]
 mod fake_dns;
+mod fork;
 pub mod group_call;
 mod line;
 mod link;
