@@ -6,8 +6,10 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../avatar.dart';
 import '../badge.dart';
 import '../calls.dart';
+import '../delivery.dart';
 import '../describe.dart';
 import '../file_view.dart';
 import '../layout.dart';
@@ -18,6 +20,7 @@ import '../player.dart';
 import '../readable_text.dart';
 import '../problem.dart';
 import '../qr_view.dart';
+import '../quote.dart';
 import '../recorder.dart';
 import '../rust/api.dart';
 import '../system.dart';
@@ -25,6 +28,7 @@ import '../theme.dart';
 import 'chats.dart';
 import 'details.dart';
 import 'group.dart';
+import 'once.dart';
 import 'send_file.dart';
 import 'stickers.dart';
 import 'video_note.dart';
@@ -142,7 +146,7 @@ class _Title extends StatelessWidget {
     final title = chatName(chat, Strings.of(context));
     final company = chat?.company;
     final domain = company == null ? title : shortDomain(company.domain);
-    return Column(
+    final names = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
@@ -161,6 +165,15 @@ class _Title extends StatelessWidget {
               fontWeight: FontWeight.w400,
             ),
           ),
+      ],
+    );
+    // Only if there is something to see: here there is little space.
+    if (chat?.picture == null) return names;
+    return Row(
+      spacing: 12,
+      children: [
+        Avatar.of(chat!, ModelScope.read(context).tacita, size: 32),
+        Expanded(child: names),
       ],
     );
   }
@@ -294,6 +307,10 @@ class _ConversationState extends State<_Conversation> {
   bool _visible = false;
   Object? _problem;
 
+  /// The message that the next one will answer.
+  Quote? _answering;
+  final _writing = FocusNode();
+
   System? _system;
 
   /// Only the latest reading counts, if two overlap.
@@ -320,6 +337,7 @@ class _ConversationState extends State<_Conversation> {
   void dispose() {
     _text.dispose();
     _scroll.dispose();
+    _writing.dispose();
     // Here there are no more buttons to stop them. Not now, while the screens cannot
     // change.
     final system = _system;
@@ -378,15 +396,25 @@ class _ConversationState extends State<_Conversation> {
       _problem = null;
     });
     try {
-      await model.tacita.send(chat: widget.id, text: text);
+      await model.tacita.send(
+        chat: widget.id,
+        text: text,
+        answers: _answering?.number,
+      );
       // Only now: if it fails the text must not disappear.
       _text.clear();
+      _answering = null;
       await model.reload();
     } catch (error) {
       _problem = error;
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  void _answer(ChatMessage message) {
+    setState(() => _answering = quoteOf(message));
+    _writing.requestFocus();
   }
 
   /// Makes a picture or a video ready, then shows it before sending. `choose` gives null
@@ -408,11 +436,13 @@ class _ConversationState extends State<_Conversation> {
       final draft = await _prepare(model, data, note: note);
       if (!mounted) return;
       unawaited(
-        navigator.push(
-          MaterialPageRoute<void>(
+        _review(
+          navigator,
+          MaterialPageRoute<bool>(
             builder: (_) => SendFileScreen(
               chat: widget.id,
               draft: draft,
+              answers: _answering?.number,
               whole: () =>
                   prepare(model.tacita, data, purpose: PictureUse.fullPhoto),
             ),
@@ -424,6 +454,12 @@ class _ConversationState extends State<_Conversation> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  /// Opens the screen that sends, which says whether it did.
+  Future<void> _review(NavigatorState navigator, Route<bool> route) async {
+    final sent = await navigator.push(route) ?? false;
+    if (sent && mounted) setState(() => _answering = null);
   }
 
   Future<Draft> _prepare(
@@ -468,7 +504,13 @@ class _ConversationState extends State<_Conversation> {
         levels: recording.levels,
         duration: recording.duration.inMilliseconds,
       );
-      await model.tacita.sendFile(chat: widget.id, draft: draft, caption: '');
+      await model.tacita.sendFile(
+        chat: widget.id,
+        draft: draft,
+        caption: '',
+        answers: _answering?.number,
+      );
+      if (mounted) setState(() => _answering = null);
       await model.reload();
     } catch (error) {
       if (mounted) setState(() => _problem = error);
@@ -479,10 +521,15 @@ class _ConversationState extends State<_Conversation> {
     final model = ModelScope.read(context);
     final sticker = await chooseSticker(context);
     if (sticker == null || !mounted) return;
-    await attempt(
+    final sent = await attempt(
       context,
-      () => model.tacita.sendSticker(chat: widget.id, id: sticker),
+      () => model.tacita.sendSticker(
+        chat: widget.id,
+        id: sticker,
+        answers: _answering?.number,
+      ),
     );
+    if (sent && mounted) setState(() => _answering = null);
     await model.reload();
   }
 
@@ -510,6 +557,7 @@ class _ConversationState extends State<_Conversation> {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final messages = _messages;
+    final other = chatName(ModelScope.of(context).chat(widget.id), strings);
     return Column(
       children: [
         Expanded(
@@ -559,6 +607,11 @@ class _ConversationState extends State<_Conversation> {
                     else
                       _Bubble(
                         message,
+                        other: other,
+                        onAnswer:
+                            message.number == null || widget.closed != null
+                            ? null
+                            : () => _answer(message),
                         // Not on every message in a row from the same person.
                         author: newDay || !_sameAuthor(messages, index)
                             ? message.author
@@ -594,6 +647,20 @@ class _ConversationState extends State<_Conversation> {
             ),
           ),
         if (_sending) const LinearProgressIndicator(minHeight: 2),
+        if (_answering case final quote? when widget.closed == null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 0),
+            child: Row(
+              children: [
+                Expanded(child: QuoteView(quote, other: other)),
+                IconButton(
+                  tooltip: strings.replyCancel,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() => _answering = null),
+                ),
+              ],
+            ),
+          ),
         if (widget.closed == null)
           Padding(
             padding: const EdgeInsets.all(8),
@@ -625,6 +692,7 @@ class _ConversationState extends State<_Conversation> {
                       onKeyEvent: _onKey,
                       child: TextField(
                         controller: _text,
+                        focusNode: _writing,
                         // On a phone this would open the keyboard over the messages.
                         autofocus: isDesktop,
                         // Keeps what is written here out of the keyboard's memory.
@@ -1153,9 +1221,20 @@ class _GroupInvite extends StatelessWidget {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble(this.message, {this.author});
+  const _Bubble(
+    this.message, {
+    required this.other,
+    required this.onAnswer,
+    this.author,
+  });
 
   final ChatMessage message;
+
+  /// The name of the chat.
+  final String other;
+
+  /// Missing if it cannot be answered.
+  final VoidCallback? onAnswer;
 
   /// Shown above the text, if any.
   final String? author;
@@ -1166,11 +1245,13 @@ class _Bubble extends StatelessWidget {
     final strings = Strings.of(context);
     final locale = Localizations.localeOf(context).toString();
     final time = DateFormat.Hm(locale).format(_time(message));
-    final file = message.file;
+    // One that can be opened once does not show itself.
+    final once = message.spent || message.file?.once != null;
+    final file = once ? null : message.file;
     // These have their own shape.
     final bare =
         file?.kind == FileKind.sticker || file?.kind == FileKind.videoNote;
-    return Align(
+    final bubble = Align(
       alignment: message.outgoing
           ? AlignmentDirectional.centerEnd
           : AlignmentDirectional.centerStart,
@@ -1218,6 +1299,23 @@ class _Bubble extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (message.quote case final quote?)
+                  Padding(
+                    padding: file == null
+                        ? const EdgeInsets.only(top: 2, bottom: 6)
+                        : const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                    child: QuoteView(quote, other: other),
+                  ),
+                if (once) OnceView(message),
+                if (message.later)
+                  Text(
+                    strings.laterMessage,
+                    style: TextStyle(
+                      color: palette.muted,
+                      fontSize: 16,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
                 if (file != null)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(bare ? 0 : 12),
@@ -1230,6 +1328,7 @@ class _Bubble extends StatelessWidget {
                         : const EdgeInsets.fromLTRB(10, 6, 10, 0),
                     child: ReadableText(
                       message.text,
+                      onAnswer: onAnswer,
                       style: const TextStyle(fontSize: 16, height: 1.35),
                     ),
                   ),
@@ -1247,14 +1346,9 @@ class _Bubble extends StatelessWidget {
                     time,
                     style: TextStyle(color: palette.muted, fontSize: 12),
                   ),
-                  if (message.waiting) ...[
+                  if (DeliveryMark.isShownFor(message)) ...[
                     const SizedBox(width: 4),
-                    Icon(
-                      Icons.schedule,
-                      size: 13,
-                      color: palette.muted,
-                      semanticLabel: strings.waiting,
-                    ),
+                    DeliveryMark(message),
                   ],
                 ],
               ),
@@ -1263,5 +1357,6 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
+    return Answerable(onAnswer: onAnswer, child: bubble);
   }
 }

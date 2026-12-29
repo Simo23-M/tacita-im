@@ -11,6 +11,7 @@ import 'problem.dart';
 import 'rust/api.dart';
 import 'screens/call.dart';
 import 'screens/chats.dart';
+import 'screens/notifications.dart';
 import 'screens/report.dart';
 import 'screens/requests.dart';
 import 'system.dart';
@@ -30,6 +31,7 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   AppModel? _model;
   StreamSubscription<SystemEvent>? _events;
   Object? _error;
+  bool _asking = false;
   final _navigator = GlobalKey<NavigatorState>();
   final _opened = OpenedChat();
 
@@ -56,6 +58,7 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
       final tacita = await widget.open();
       if (!mounted) return;
       final model = AppModel(tacita, widget.system);
+      model.addListener(_askBackground);
       setState(() => _model = model);
       _events = widget.system?.events.listen((event) {
         if (event == SystemEvent.opened) unawaited(_openChat(model));
@@ -68,6 +71,27 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
       final known = error is PlatformException ? Problem.locked : error;
       if (mounted) setState(() => _error = known);
     }
+  }
+
+  /// Asks once whether to receive messages while the app is closed: without it nothing
+  /// arrives, and nobody would know why.
+  void _askBackground() {
+    if (_asking || !_model!.shouldAskBackground) return;
+    _asking = true;
+    // The screens may be changing now.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final context = _navigator.currentContext;
+      final model = _model!;
+      if (context != null && model.shouldAskBackground) {
+        final wanted = await showDialog<bool>(
+          context: context,
+          builder: (_) => const BackgroundDialog(),
+        );
+        if (mounted) await model.answerBackground(wanted: wanted ?? false);
+      }
+      _asking = false;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Shows the chat whose notification was tapped, if any.

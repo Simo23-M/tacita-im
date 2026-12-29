@@ -571,5 +571,82 @@
   "pageEnded": "Disconnected",
   "pageEndedBody": "Nothing is left in this browser.",
   "pageAgain": "Show a new code",
-  "pageOtherVersion": "The app and this page are of different versions. Update the app, or ask whoever runs the relay to update it."
+  "pageOtherVersion": "The app and this page are of different versions. Update the app, or ask whoever runs the relay to update it.",
+  "relay": "Relay",
+  "add": "Add",
+  "remove": "Remove",
+  "reply": "Reply",
+  "replyCancel": "Do not reply",
+  "quoteMissing": "Message no longer on this device",
+  "problemCannotAnswer": "This message cannot be quoted.",
+  "deliverySent": "Sent, not yet confirmed",
+  "deliveryArrived": "On their device",
+  "laterMessage": "This message needs a newer version of Tacita.",
+  "oncePhoto": "Photo to open once",
+  "onceOpen": "Open the photo",
+  "onceOpened": "Photo opened",
+  "onceUntilClosed": "until you close it",
+  "onceSeconds": "{seconds} s",
+  "@onceSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "onceNo": "Can always be opened",
+  "onceYes": "Once: {time}",
+  "@onceYes": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "onceHelp": "After that it is deleted from both devices, and this one keeps no copy. Tacita blocks screenshots on Android, but nobody can stop another camera or a modified app.",
+  "profile": "Profile",
+  "profileName": "Your name",
+  "profileNameHelp": "Proposed in every new chat. If you change it, it also changes where you used it.",
+  "profileNameNeeded": "Your picture is shown together with your name: write one.",
+  "pictureAdd": "Add a picture",
+  "pictureChange": "Change picture",
+  "pictureRemove": "Remove",
+  "shareContact": "Share my contact",
+  "receipts": "Confirm what arrives",
+  "receiptsHelp": "The others see when a message reaches this device, never when you read it. Not in groups and not to companies.",
+  "relays": "Relays",
+  "relaysBody": "Relays carry the messages without being able to read them. New chats use the one you choose here. The chats you have stay where they are.",
+  "relayPreferred": "Used for new chats",
+  "relayBuiltIn": "Included in Tacita",
+  "relayChats": "{count, plural, =0{no chats} =1{1 chat} other{{count} chats}}",
+  "@relayChats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relayAdd": "Add a relay",
+  "relayOther": "Another relay",
+  "relayRemove": "Remove {host}",
+  "@relayRemove": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "relayRemoveTitle": "Remove {host}?",
+  "@relayRemoveTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "relayRemoveBody": "It is no longer proposed for new chats. Those already there keep working.",
+  "askBackground": "Receive messages when Tacita is closed?",
+  "askBackgroundBody": "Otherwise they arrive only when you open the app. Tacita stays connected to your relay, without going through Google: Android will ask for two permissions, for notifications and for working in the background.\n\nNotifications say who wrote, never what. You can change your mind in the profile.",
+  "notNow": "Not now",
+  "turnOn": "Turn on"
 }

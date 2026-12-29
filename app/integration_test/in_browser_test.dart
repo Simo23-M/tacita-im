@@ -90,8 +90,14 @@ void main() {
       ),
       caption: 'the film',
     );
+    await bob.sendFile(
+      chat: chat,
+      draft: await bob.prepare(data: photo, purpose: PictureUse.photo),
+      caption: '',
+      once: 0,
+    );
     await until('the messages', () async {
-      return (await alice.messages(chat: invited, limit: 9)).length == 4;
+      return (await alice.messages(chat: invited, limit: 9)).length == 5;
     });
 
     await tester.pumpWidget(TacitaApp(open: () async => alice, system: null));

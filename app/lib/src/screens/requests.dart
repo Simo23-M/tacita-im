@@ -179,7 +179,7 @@ class _AcceptDialogState extends State<_AcceptDialog> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(propose(ModelScope.of(context).tacita.lastName, _yourName));
+    unawaited(proposeName(ModelScope.of(context).tacita, _yourName));
   }
 
   @override

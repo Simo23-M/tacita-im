@@ -22,6 +22,7 @@ class BackgroundStatus {
     required this.on,
     required this.allowed,
     required this.battery,
+    this.asked = true,
   });
 
   final bool on;
@@ -31,6 +32,10 @@ class BackgroundStatus {
 
   /// Whether the system lets the app work while the phone sleeps.
   final bool battery;
+
+  /// Whether the person has already been asked if they want it. Always, where notifications
+  /// arrive in any case.
+  final bool asked;
 }
 
 /// What only the system can do. The other side is `Bridge.kt` on Android, `system.cc` on
@@ -132,6 +137,13 @@ class System {
 
   Future<BackgroundStatus> turnOff() => _status('turnOff');
 
+  /// Remembers that the person has been asked if they want it.
+  Future<BackgroundStatus> asked() => _status('asked');
+
+  /// Keeps what is on the screen out of screenshots and recordings, where the system can.
+  Future<void> hideFromCapture(bool on) =>
+      _channel.invokeMethod('hideFromCapture', on);
+
   Future<void> allowBattery() => _channel.invokeMethod('allowBattery');
 
   Future<void> openSettings() => _channel.invokeMethod('notificationSettings');
@@ -177,6 +189,7 @@ class System {
       on: status['on']!,
       allowed: status['allowed']!,
       battery: status['battery']!,
+      asked: status['asked'] ?? true,
     );
   }
 }

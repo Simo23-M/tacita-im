@@ -158,6 +158,8 @@ FlMethodResponse* System::Handle(const std::string& method,
     result = fl_value_new_string(Describe().c_str());
   } else if (method == "notify") {
     Notify(arguments);
+  } else if (method == "hideFromCapture") {
+    // Neither X11 nor Wayland let a window ask for it.
   } else if (method == "cancel") {
     g_application_withdraw_notification(application_,
                                         fl_value_get_string(arguments));

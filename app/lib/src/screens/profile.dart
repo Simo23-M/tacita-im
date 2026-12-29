@@ -1,0 +1,170 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/strings.dart';
+import '../avatar.dart';
+import '../file_view.dart';
+import '../layout.dart';
+import '../media_image.dart';
+import '../model.dart';
+import '../rust/api.dart';
+import '../system.dart';
+import '../theme.dart';
+import 'company.dart';
+import 'name_editor.dart';
+import 'notifications.dart';
+import 'public_id.dart';
+import 'relays.dart';
+
+/// Who this device's owner is for the others, and what concerns every chat.
+class ProfileScreen extends StatefulWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  Profile? _profile;
+
+  /// The one on the screen, so that it is read again only when it changes.
+  MediaImage? _picture;
+  bool _working = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Again at every change: it could come from a browser.
+    unawaited(_load(ModelScope.of(context).tacita));
+  }
+
+  Future<void> _load(Tacita tacita) async {
+    try {
+      final profile = await tacita.profile();
+      if (!mounted) return;
+      setState(() {
+        _profile = profile;
+        _picture = profile.picture.isEmpty
+            ? null
+            : MediaImage.data(tacita, profile.picture, side: Avatar.side);
+      });
+    } on Problem {
+      // The banner of the chats says that they cannot be read.
+    }
+  }
+
+  Future<void> _change(Future<void> Function(Tacita) change) async {
+    if (_working) return;
+    final tacita = ModelScope.read(context).tacita;
+    setState(() => _working = true);
+    await attempt(context, () => change(tacita));
+    if (!mounted) return;
+    setState(() => _working = false);
+    await _load(tacita);
+  }
+
+  Future<void> _choosePicture(System system) => _change((tacita) async {
+    final data = await system.pick();
+    if (data == null) return;
+    final made = await prepare(tacita, data, purpose: PictureUse.profile);
+    await tacita.setProfilePicture(picture: made.data);
+  });
+
+  Future<void> _removePicture() =>
+      _change((tacita) => tacita.setProfilePicture(picture: Uint8List(0)));
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final model = ModelScope.of(context);
+    final system = model.system;
+    final profile = _profile;
+    final muted = TextStyle(color: Palette.of(context).muted);
+    void open(Widget screen) => unawaited(
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => screen)),
+    );
+    return Scaffold(
+      appBar: AppBar(title: Text(strings.profile)),
+      body: SafeArea(
+        child: profile == null
+            ? const SizedBox.shrink()
+            : PageList(
+                children: [
+                  Center(
+                    child: Avatar(
+                      name: profile.name,
+                      picture: _picture,
+                      size: 112,
+                    ),
+                  ),
+                  if (system != null) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      children: [
+                        TextButton(
+                          onPressed: _working
+                              ? null
+                              : () => unawaited(_choosePicture(system)),
+                          child: Text(
+                            _picture == null
+                                ? strings.pictureAdd
+                                : strings.pictureChange,
+                          ),
+                        ),
+                        if (_picture != null)
+                          TextButton(
+                            onPressed: _working
+                                ? null
+                                : () => unawaited(_removePicture()),
+                            child: Text(strings.pictureRemove),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  NameEditor(
+                    label: strings.profileName,
+                    help: profile.name.isEmpty && _picture != null
+                        ? strings.profileNameNeeded
+                        : strings.profileNameHelp,
+                    initial: profile.name,
+                    save: (name) => model.tacita.setProfileName(name: name),
+                  ),
+                  const SizedBox(height: 32),
+                  FilledButton.icon(
+                    onPressed: () => open(const PublicIdScreen()),
+                    icon: const Icon(Icons.qr_code),
+                    label: Text(strings.shareContact),
+                  ),
+                  const SizedBox(height: 24),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.receipts),
+                    subtitle: Text(strings.receiptsHelp, style: muted),
+                    value: profile.receipts,
+                    onChanged: (on) => unawaited(
+                      _change((tacita) => tacita.setReceipts(wanted: on)),
+                    ),
+                  ),
+                  for (final (label, screen) in [
+                    if (system?.canNotify ?? false)
+                      (strings.notifications, const NotificationsScreen()),
+                    (strings.relays, const RelaysScreen()),
+                    (strings.companyMode, const CompanyScreen()),
+                  ])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(label),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => open(screen),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+}

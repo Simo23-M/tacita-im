@@ -79,6 +79,12 @@ class MainActivity : FlutterActivity() {
         if (code == PERMISSION) onAnswer?.invoke()
     }
 
+    /** Keeps the window out of screenshots and recordings, or no longer. */
+    fun hideFromCapture(on: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        if (on) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
     /** Keeps the screen on, or lets it turn off as usual. */
     fun stayOn(on: Boolean) {
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON

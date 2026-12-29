@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../confirm.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../qr_view.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'new_chat.dart';
+import 'relays.dart';
 
 /// Lets anyone write to this device without an invite, if its owner wants.
 class PublicIdScreen extends StatefulWidget {
@@ -35,7 +37,6 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
     if (_loading) return;
     _loading = true;
     unawaited(submit(_load));
-    unawaited(propose(ModelScope.of(context).tacita.lastRelay, _relay));
   }
 
   @override
@@ -69,29 +70,9 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
     });
   }
 
-  Future<bool> _confirm(String action, String body) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(action),
-        content: Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(Strings.of(context).cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-    return mounted && confirmed == true;
-  }
+  Future<bool> _confirm(String action, String body) async =>
+      await confirm(context, title: action, body: body, action: action) &&
+      mounted;
 
   Future<void> _copy(String id) async {
     await Clipboard.setData(ClipboardData(text: id));

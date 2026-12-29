@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../browser/link.dart';
+import '../confirm.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
@@ -71,24 +72,14 @@ class _BrowserScreenState extends State<BrowserScreen> with Submitting {
   /// Someone could show their own page and ask to scan it.
   Future<bool> _confirm(String host) async {
     final strings = Strings.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(strings.browserConfirm),
-        content: Text(strings.browserConfirmBody(host)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(strings.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(strings.browserLink),
-          ),
-        ],
-      ),
+    final confirmed = await confirm(
+      context,
+      title: strings.browserConfirm,
+      body: strings.browserConfirmBody(host),
+      action: strings.browserLink,
+      grave: false,
     );
-    return mounted && confirmed == true;
+    return mounted && confirmed;
   }
 
   @override

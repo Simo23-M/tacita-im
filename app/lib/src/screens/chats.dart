@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../avatar.dart';
 import '../badge.dart';
 import '../browser/remote.dart';
 import '../describe.dart';
@@ -10,10 +13,13 @@ import '../model.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'browser.dart';
-import 'company.dart';
+import 'details.dart';
+import 'group.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
+import 'profile.dart';
 import 'public_id.dart';
+import 'relays.dart';
 import 'report.dart';
 import 'requests.dart';
 
@@ -71,12 +77,15 @@ class ChatList extends StatelessWidget {
               ),
               onPressed: () => navigate().open(const BrowserScreen()),
             ),
-          if (model.system?.canNotify ?? false)
+          // Only if there is something to know: the rest of the time it is in the profile.
+          if (model.background case final status?
+              when (model.system?.canNotify ?? false) &&
+                  !(status.on && status.allowed && status.battery))
             IconButton(
               tooltip: strings.notifications,
               icon: Icon(
-                model.background?.on ?? true
-                    ? Icons.notifications_none
+                status.on && status.allowed
+                    ? Icons.notification_important_outlined
                     : Icons.notifications_off_outlined,
               ),
               onPressed: () => navigate().open(const NotificationsScreen()),
@@ -87,13 +96,18 @@ class ChatList extends StatelessWidget {
               icon: const Icon(Icons.add),
               onPressed: () => navigate().open(const NewChatScreen()),
             ),
+          IconButton(
+            tooltip: strings.profile,
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: () => navigate().open(const ProfileScreen()),
+          ),
           // Not a `PopupMenuButton`, which needs a navigator above it: with enough space
           // this list is beside the navigator.
           MenuAnchor(
             menuChildren: [
               for (final (label, screen) in [
-                (strings.publicId, const PublicIdScreen()),
-                (strings.companyMode, const CompanyScreen()),
+                (strings.shareContact, const PublicIdScreen()),
+                (strings.relays, const RelaysScreen()),
                 if (page == null) (strings.browser, const BrowserScreen()),
                 (strings.report, ReportScreen(system: model.system)),
               ])
@@ -136,6 +150,8 @@ class ChatList extends StatelessWidget {
                         chat,
                         selected: chat.id == selected,
                         onTap: () => navigate().openChat(chat.id),
+                        onMenu: (at) =>
+                            unawaited(_showMenu(navigate(), chat, at)),
                       ),
                     Padding(
                       padding: const EdgeInsets.all(24),
@@ -150,6 +166,35 @@ class ChatList extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What can be done with a chat without opening it. In the navigator, because this list can
+/// be beside it.
+Future<void> _showMenu(
+  NavigatorState navigator,
+  ChatSummary chat,
+  Offset at,
+) async {
+  final context = navigator.context;
+  final strings = Strings.of(context);
+  final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
+  final place = overlay.globalToLocal(at) & Size.zero;
+  final delete = await showMenu<bool>(
+    context: context,
+    position: RelativeRect.fromRect(place, Offset.zero & overlay.size),
+    items: [
+      PopupMenuItem(value: false, child: Text(strings.details)),
+      PopupMenuItem(value: true, child: Text(deleteLabel(chat, strings))),
+    ],
+  );
+  if (delete == null || !context.mounted) return;
+  if (!delete) {
+    return navigator.open(
+      chat.group ? GroupScreen(id: chat.id) : DetailsScreen(id: chat.id),
+    );
+  }
+  // Its own screens may be the ones beside the list.
+  await deleteChat(context, chat);
 }
 
 class _Empty extends StatelessWidget {
@@ -241,11 +286,19 @@ class _RequestsRow extends StatelessWidget {
 }
 
 class _ChatRow extends StatelessWidget {
-  const _ChatRow(this.chat, {required this.selected, required this.onTap});
+  const _ChatRow(
+    this.chat, {
+    required this.selected,
+    required this.onTap,
+    required this.onMenu,
+  });
 
   final ChatSummary chat;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Asks for a menu at this place of the screen.
+  final void Function(Offset) onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -267,17 +320,14 @@ class _ChatRow extends StatelessWidget {
       ChatState.ready when last == null => strings.stateReady,
       ChatState.ready => describePreview(last!, strings),
     };
-    return ListTile(
+    final tile = ListTile(
+      leading: Avatar.of(chat, ModelScope.read(context).tacita),
       selected: selected,
       selectedTileColor: Palette.of(context).received,
       selectedColor: Theme.of(context).colorScheme.onSurface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
       title: Row(
         children: [
-          if (chat.group) ...[
-            Icon(Icons.group_outlined, size: 18, color: muted),
-            const SizedBox(width: 8),
-          ],
           Flexible(
             child: ChatTitleText(
               chat,
@@ -311,6 +361,11 @@ class _ChatRow extends StatelessWidget {
               ],
             ),
       onTap: onTap,
+    );
+    return GestureDetector(
+      onLongPressStart: (press) => onMenu(press.globalPosition),
+      onSecondaryTapUp: (tap) => onMenu(tap.globalPosition),
+      child: tile,
     );
   }
 }

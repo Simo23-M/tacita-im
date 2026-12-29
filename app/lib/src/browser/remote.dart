@@ -141,10 +141,42 @@ class RemoteTacita implements Tacita {
   Future<CodeInfo> readCode({required String text}) => _ask('readCode', [text]);
 
   @override
-  Future<String?> lastName() => _ask('lastName');
+  Future<Profile> profile() => _ask('profile');
 
   @override
-  Future<String?> lastRelay() => _ask('lastRelay');
+  Future<void> setProfileName({required String name}) =>
+      _ask('setProfileName', [name]);
+
+  @override
+  Future<void> setProfilePicture({required List<int> picture}) =>
+      _ask('setProfilePicture', [_bytes(picture)]);
+
+  @override
+  Future<void> setReceipts({required bool wanted}) =>
+      _ask('setReceipts', [wanted]);
+
+  @override
+  Future<Picture?> chatPicture({
+    required String chat,
+    required int side,
+  }) async {
+    final file = await _ask<Uint8List?>('chatPicture', [chat, side]);
+    return file == null ? null : preview(data: file, side: side);
+  }
+
+  @override
+  Future<List<KnownRelay>> relays() => _askList('relays');
+
+  @override
+  Future<void> addRelay({required String relay}) => _ask('addRelay', [relay]);
+
+  @override
+  Future<void> removeRelay({required String relay}) =>
+      _ask('removeRelay', [relay]);
+
+  @override
+  Future<void> preferRelay({required String relay}) =>
+      _ask('preferRelay', [relay]);
 
   @override
   Future<String?> company() => _ask('company');
@@ -159,6 +191,10 @@ class RemoteTacita implements Tacita {
   @override
   Future<Picture> picture({required int message, required int side}) async =>
       _read(await _ask('picture', [message, side]), side);
+
+  @override
+  Future<Picture> openOnce({required int message, required int side}) async =>
+      _read(await _ask('openOnce', [message, side]), side);
 
   @override
   Future<Animation?> animation({
@@ -233,19 +269,27 @@ class RemoteTacita implements Tacita {
       _ask('checkGroupCalls', [chat]);
 
   @override
-  Future<void> send({required String chat, required String text}) =>
-      _ask('send', [chat, text]);
+  Future<void> send({
+    required String chat,
+    required String text,
+    int? answers,
+  }) => _ask('send', [chat, text, answers]);
 
   @override
   Future<void> sendFile({
     required String chat,
     required Draft draft,
     required String caption,
-  }) => _ask('sendFile', [chat, draft, caption]);
+    int? answers,
+    int? once,
+  }) => _ask('sendFile', [chat, draft, caption, answers, once]);
 
   @override
-  Future<void> sendSticker({required String chat, required int id}) =>
-      _ask('sendSticker', [chat, id]);
+  Future<void> sendSticker({
+    required String chat,
+    required int id,
+    int? answers,
+  }) => _ask('sendSticker', [chat, id, answers]);
 
   @override
   Future<void> fetchFile({required int message}) =>

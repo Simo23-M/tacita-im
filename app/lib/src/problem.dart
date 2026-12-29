@@ -33,6 +33,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.noCompanies => strings.problemNoCompanies,
   Problem.noCalls => strings.problemNoCalls,
   Problem.inCall => strings.problemInCall,
+  Problem.cannotAnswer => strings.problemCannotAnswer,
   Problem.chatClosed => strings.closedNotice,
   Problem.locked when isDesktop => strings.problemLockedDesktop,
   Problem.locked => strings.problemLocked,

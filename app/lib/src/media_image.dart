@@ -61,6 +61,24 @@ class MediaImage extends ImageProvider<MediaImage> {
         null,
       );
 
+  /// The other person in a chat.
+  MediaImage.face(Tacita tacita, ChatSummary chat, {required int side})
+    : this._(
+        (tacita, 'face', chat.id, chat.picture),
+        (() async =>
+            await tacita.chatPicture(chat: chat.id, side: side) ??
+            (throw Problem.noFile)),
+        null,
+      );
+
+  /// A picture that is already in memory.
+  MediaImage.data(Tacita tacita, Uint8List data, {required int side})
+    : this._(
+        (tacita, 'data', data, side),
+        (() => tacita.preview(data: data, side: side)),
+        null,
+      );
+
   static const _previewSide = 160;
 
   /// Two with the same key are the same picture.
@@ -139,14 +157,18 @@ class _Frame implements ui.FrameInfo {
   final Duration duration;
 }
 
-Future<ui.FrameInfo> _draw(Picture picture, Duration duration) {
-  final done = Completer<ui.FrameInfo>();
+Future<ui.FrameInfo> _draw(Picture picture, Duration duration) async =>
+    _Frame(await draw(picture), duration);
+
+/// Whoever asks for it must dispose of it.
+Future<ui.Image> draw(Picture picture) {
+  final done = Completer<ui.Image>();
   ui.decodeImageFromPixels(
     picture.pixels,
     picture.width,
     picture.height,
     ui.PixelFormat.rgba8888,
-    (image) => done.complete(_Frame(image, duration)),
+    done.complete,
   );
   return done.future;
 }

@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 2;
+const wireVersion = 3;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -55,10 +55,16 @@ class Fields {
 
   /// JavaScript has one kind of number only.
   int integer() => next<num>().toInt();
+  int? maybeInteger() => next<num?>()?.toInt();
 
   List<T> list<T>() => [for (final item in next<List<Object?>>()) item as T];
 
   T choice<T extends Enum>(List<T> values) => values.byName(next());
+
+  T? maybeChoice<T extends Enum>(List<T> values) => switch (next<String?>()) {
+    final name? => values.byName(name),
+    null => null,
+  };
 
   Fields fields() => Fields._(next());
 }
@@ -122,6 +128,7 @@ final _shapes = <_Shape<Object>>[
       it.state,
       it.blocked,
       it.mustWait,
+      it.picture,
       it.unread,
       it.last,
     ],
@@ -136,33 +143,44 @@ final _shapes = <_Shape<Object>>[
       state: from.choice(ChatState.values),
       blocked: from.next(),
       mustWait: from.next(),
+      picture: from.next(),
       unread: from.integer(),
       last: from.next(),
     ),
   ),
   _Shape<ChatMessage>(
     (it) => [
+      it.number,
+      it.quote,
       it.text,
       it.author,
       it.event,
       it.invite,
       it.file,
+      it.spent,
+      it.later,
       it.call,
       it.groupCall,
       it.outgoing,
       it.waiting,
+      it.arrived,
       it.time,
     ],
     (from) => ChatMessage(
+      number: from.maybeInteger(),
+      quote: from.next(),
       text: from.next(),
       author: from.next(),
       event: from.next(),
       invite: from.next(),
       file: from.next(),
+      spent: from.next(),
+      later: from.next(),
       call: from.next(),
       groupCall: from.next(),
       outgoing: from.next(),
       waiting: from.next(),
+      arrived: from.next(),
       time: from.integer(),
     ),
   ),
@@ -192,6 +210,7 @@ final _shapes = <_Shape<Object>>[
       it.duration,
       it.size,
       it.preview,
+      it.once,
     ],
     (from) => ChatFile(
       message: from.integer(),
@@ -204,6 +223,7 @@ final _shapes = <_Shape<Object>>[
       duration: from.integer(),
       size: from.integer(),
       preview: from.next(),
+      once: from.maybeInteger(),
     ),
   ),
   _Shape<PastCall>(
@@ -323,6 +343,31 @@ final _shapes = <_Shape<Object>>[
       id: from.integer(),
       width: from.integer(),
       height: from.integer(),
+    ),
+  ),
+  _Shape<Quote>(
+    (it) => [it.number, it.author, it.outgoing, it.text, it.file, it.once],
+    (from) => Quote(
+      number: from.maybeInteger(),
+      author: from.next(),
+      outgoing: from.next(),
+      text: from.next(),
+      file: from.maybeChoice(FileKind.values),
+      once: from.next(),
+    ),
+  ),
+  _Shape<Profile>(
+    (it) => [it.name, it.picture, it.receipts],
+    (from) =>
+        Profile(name: from.next(), picture: from.next(), receipts: from.next()),
+  ),
+  _Shape<KnownRelay>(
+    (it) => [it.address, it.host, it.chats, it.builtIn],
+    (from) => KnownRelay(
+      address: from.next(),
+      host: from.next(),
+      chats: from.integer(),
+      builtIn: from.next(),
     ),
   ),
 ];

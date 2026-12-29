@@ -178,6 +178,7 @@ class FakeTacita implements Tacita {
         company: companies[chat.id],
         blocked: blocked.contains(chat.id),
         mustWait: waiting.contains(chat.id),
+        picture: faces.contains(chat.id) ? 'tag' : null,
         state: blocked.contains(chat.id) ? ChatState.closed : chat.state,
         last: messageLists[chat.id]?.firstOrNull,
         unread: unread[chat.id] ?? 0,
@@ -200,9 +201,14 @@ class FakeTacita implements Tacita {
   }) async => _answer(messageLists[chat]!.take(limit).toList());
 
   @override
-  Future<void> send({required String chat, required String text}) async {
+  Future<void> send({
+    required String chat,
+    required String text,
+    int? answers,
+  }) async {
     _answer(null);
     sent.add(text);
+    answered.add(answers);
     messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
   }
 
@@ -381,14 +387,19 @@ class FakeTacita implements Tacita {
     required String chat,
     required Draft draft,
     required String caption,
+    int? answers,
+    int? once,
   }) async {
     _answer(null);
     sentFiles.add((draft, caption));
+    answered.add(answers);
+    sentOnce.add(once);
     final message = fileMessage(
       draft.kind,
       state: FileState.sending,
       caption: caption,
       outgoing: true,
+      once: once,
     );
     messageLists[chat]!.insert(0, message);
   }
@@ -443,22 +454,111 @@ class FakeTacita implements Tacita {
   );
 
   @override
-  Future<void> sendSticker({required String chat, required int id}) async =>
-      sendFile(
-        chat: chat,
-        draft: await prepare(data: [id], purpose: PictureUse.sticker),
-        caption: '',
-      );
+  Future<void> sendSticker({
+    required String chat,
+    required int id,
+    int? answers,
+  }) async => sendFile(
+    chat: chat,
+    draft: await prepare(data: [id], purpose: PictureUse.sticker),
+    caption: '',
+    answers: answers,
+  );
 
   @override
   Future<void> forgetSticker({required int id}) async =>
       stickerList.removeWhere((sticker) => sticker.id == id);
 
-  @override
-  Future<String?> lastRelay() async => goodRelay;
+  /// The message that each of those sent answers, and how it can be opened.
+  final answered = <int?>[];
+  final sentOnce = <int?>[];
+
+  /// The photos opened, which cannot be again.
+  final openedOnce = <int>[];
 
   @override
-  Future<String?> lastName() async => yourNames.values.lastOrNull;
+  Future<Picture> openOnce({required int message, required int side}) async {
+    _answer(null);
+    if (openedOnce.contains(message)) throw Problem.noFile;
+    openedOnce.add(message);
+    for (final list in messageLists.values) {
+      final at = list.indexWhere((it) => it.file?.message == message);
+      if (at >= 0) list[at] = spentPhoto(outgoing: false);
+    }
+    return _picture;
+  }
+
+  String profileName = '';
+  Uint8List profilePicture = Uint8List(0);
+  bool receipts = true;
+
+  @override
+  Future<Profile> profile() async => _answer(
+    Profile(
+      name: profileName.isEmpty
+          ? yourNames.values.lastOrNull ?? ''
+          : profileName,
+      picture: profilePicture,
+      receipts: receipts,
+    ),
+  );
+
+  @override
+  Future<void> setProfileName({required String name}) async {
+    _answer(null);
+    profileName = name;
+  }
+
+  @override
+  Future<void> setProfilePicture({required List<int> picture}) async {
+    _answer(null);
+    profilePicture = Uint8List.fromList(picture);
+  }
+
+  @override
+  Future<void> setReceipts({required bool wanted}) async {
+    _answer(null);
+    receipts = wanted;
+  }
+
+  /// The chats where the other person has a picture.
+  final faces = <String>{};
+
+  @override
+  Future<Picture?> chatPicture({
+    required String chat,
+    required int side,
+  }) async => faces.contains(chat) ? _picture : null;
+
+  /// The first is the one to propose.
+  final relayList = [goodRelay];
+
+  @override
+  Future<List<KnownRelay>> relays() async => _answer([
+    for (final address in relayList)
+      KnownRelay(
+        address: address,
+        host: address.split('@').last,
+        chats: address == goodRelay ? chatList.length : 0,
+        builtIn: false,
+      ),
+  ]);
+
+  @override
+  Future<void> addRelay({required String relay}) async {
+    _answer(null);
+    if (!relay.contains('@')) throw Problem.invalidRelay;
+    relayList.add(relay);
+  }
+
+  @override
+  Future<void> removeRelay({required String relay}) async =>
+      relayList.remove(relay);
+
+  @override
+  Future<void> preferRelay({required String relay}) async => relayList
+    ..remove(relay)
+    ..insert(0, relay);
 
   /// The id of a new chat is `new`.
   @override
@@ -771,6 +871,14 @@ class _Page extends RemoteTacita {
       _fake.picture(message: message, side: side);
 
   @override
+  Future<Picture> openOnce({required int message, required int side}) =>
+      _fake.openOnce(message: message, side: side);
+
+  @override
+  Future<Picture?> chatPicture({required String chat, required int side}) =>
+      _fake.chatPicture(chat: chat, side: side);
+
+  @override
   Future<Animation?> animation({required int message, required int side}) =>
       _fake.animation(message: message, side: side);
 }
@@ -781,7 +889,15 @@ extension Texts on String {
     bool waiting = false,
     int time = 1767000000,
     String? author,
+    int? number,
+    bool? arrived,
+    Quote? quote,
   }) => ChatMessage(
+    number: number,
+    arrived: arrived,
+    quote: quote,
+    spent: false,
+    later: false,
     text: this,
     author: author,
     outgoing: outgoing,
@@ -814,7 +930,11 @@ ChatMessage fileMessage(
   int size = 3 * 1024 * 1024,
   int width = 200,
   int height = 100,
+  int? once,
 }) => ChatMessage(
+  number: message,
+  spent: false,
+  later: false,
   text: caption,
   file: ChatFile(
     message: message,
@@ -826,10 +946,22 @@ ChatMessage fileMessage(
     height: height,
     duration: 0,
     size: size,
-    preview: Uint8List(1),
+    preview: once == null ? Uint8List(1) : Uint8List(0),
+    once: once,
   ),
   outgoing: outgoing,
   waiting: state == FileState.sending,
+  time: 1767000000,
+);
+
+/// A photo to open once of which nothing is left.
+ChatMessage spentPhoto({required bool outgoing}) => ChatMessage(
+  number: 7,
+  text: '',
+  spent: true,
+  later: false,
+  outgoing: outgoing,
+  waiting: false,
   time: 1767000000,
 );
 
@@ -875,6 +1007,8 @@ ChatMessage event(
   bool aboutYou = false,
   String name = '',
 }) => ChatMessage(
+  spent: false,
+  later: false,
   text: '',
   author: author,
   event: GroupEvent(kind: kind, person: person, aboutYou: aboutYou, name: name),
@@ -885,6 +1019,8 @@ ChatMessage event(
 
 ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
     ChatMessage(
+      spent: false,
+      later: false,
       text: '',
       invite: GroupInvite(group: name, name: name, open: open),
       outgoing: sent,
@@ -897,6 +1033,8 @@ ChatMessage pastCall(
   bool outgoing = true,
   int talked = 0,
 }) => ChatMessage(
+  spent: false,
+  later: false,
   text: '',
   call: PastCall(outcome: outcome, talked: talked),
   outgoing: outgoing,
@@ -909,6 +1047,8 @@ ChatMessage pastGroupCall({
   bool outgoing = false,
   int talked = 0,
 }) => ChatMessage(
+  spent: false,
+  later: false,
   text: '',
   groupCall: PastGroupCall(over: over, talked: talked),
   outgoing: outgoing,

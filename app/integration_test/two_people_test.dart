@@ -9,11 +9,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/avatar.dart';
+import 'package:tacita/src/delivery.dart';
 import 'package:tacita/src/file_view.dart';
 import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
+import 'package:tacita/src/quote.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/screens/group.dart';
+import 'package:tacita/src/screens/once.dart';
 import 'package:tacita/src/screens/viewer.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
 import 'package:tacita/src/system.dart';
@@ -158,6 +162,64 @@ void main() {
     expect(messages.first.text, 'ciao da Alice');
     expect(messages.first.outgoing, isFalse);
     expect((await bob.chats()).single.theirName, 'Alice');
+
+    // Alice sees that it has reached Bob, who answers it.
+    await waitFor(
+      find.byWidgetPredicate(
+        (it) => it is DeliveryMark && (it.message.arrived ?? false),
+      ),
+    );
+    await bob.send(
+      chat: chat,
+      text: 'rispondo',
+      answers: messages.first.number,
+    );
+    await waitFor(find.byType(QuoteView));
+    expect(
+      tester.widget<QuoteView>(find.byType(QuoteView)).quote.text,
+      'ciao da Alice',
+    );
+
+    // A photo that can be opened once, and then exists nowhere.
+    final secret = File('../media/tests/samples/halves.heic');
+    await bob.sendFile(
+      chat: chat,
+      draft: await bob.prepare(
+        data: secret.readAsBytesSync(),
+        purpose: PictureUse.photo,
+      ),
+      caption: '',
+      once: 0,
+    );
+    await waitForIcon(Icons.timer_outlined);
+    Future<bool> openPhoto() async {
+      await tester.tap(find.byType(OnceView));
+      await tester.pumpAndSettle();
+      return find.byType(OnceScreen).evaluate().isNotEmpty;
+    }
+
+    // A small one is fetched by itself, but not at once.
+    final fetched = DateTime.now().add(const Duration(seconds: 20));
+    while (!await openPhoto()) {
+      if (DateTime.now().isAfter(fetched)) fail('the photo never arrived');
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await waitFor(find.byType(InteractiveViewer));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await waitForIcon(Icons.hide_image_outlined);
+    expect(await openPhoto(), isFalse);
+
+    // The face of Bob, who has a name.
+    await bob.setProfilePicture(
+      picture: (await bob.prepare(
+        data: secret.readAsBytesSync(),
+        purpose: PictureUse.profile,
+      )).data,
+    );
+    await waitFor(
+      find.byWidgetPredicate((it) => it is Avatar && it.picture != null),
+    );
 
     // A photo goes from one to the other, and the relay keeps nothing of it.
     final draft = await bob.prepare(
@@ -406,8 +468,8 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(MenuItemButton).first);
-    await waitFor(find.byType(TextField));
-    await tester.enterText(find.byType(TextField), relay);
+    // The relay in use is proposed by itself.
+    await waitFor(find.text(relay.split('@').last));
     await tester.tap(find.byType(FilledButton));
     await waitFor(find.byType(QrView));
     final publicCode = tester.widget<QrView>(find.byType(QrView)).code;

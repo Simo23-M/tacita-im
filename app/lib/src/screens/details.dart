@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../badge.dart';
+import '../confirm.dart';
+import '../file_view.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../readable_text.dart';
@@ -27,7 +29,7 @@ class DetailsScreen extends StatefulWidget {
 class _DetailsScreenState extends State<DetailsScreen> {
   Future<SafetyCodes?>? _codes;
 
-  /// Why the chat could not be deleted.
+  /// Why it could not be saved.
   Object? _problem;
 
   @override
@@ -45,44 +47,6 @@ class _DetailsScreenState extends State<DetailsScreen> {
     try {
       await model.tacita.setVerified(chat: widget.id, verified: verified);
       await model.reload();
-    } catch (error) {
-      if (mounted) setState(() => _problem = error);
-    }
-  }
-
-  Future<void> _delete(ChatState? state) async {
-    final model = ModelScope.of(context);
-    final strings = Strings.of(context);
-    final navigator = Navigator.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_deleteLabel(state, strings)),
-        content: Text(switch (state) {
-          ChatState.invited => strings.deleteInviteBody,
-          ChatState.asked => strings.deleteRequestBody,
-          ChatState.closed => strings.deleteClosedBody,
-          _ => strings.deleteChatBody,
-        }),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(strings.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(strings.delete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      await model.delete(widget.id);
-      navigator.popUntil((route) => route.isFirst);
     } catch (error) {
       if (mounted) setState(() => _problem = error);
     }
@@ -205,9 +169,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
               const SizedBox(height: 12),
             ],
             OutlinedButton(
-              onPressed: () => unawaited(_delete(state)),
+              onPressed: chat == null
+                  ? null
+                  : () => unawaited(deleteChat(context, chat)),
               style: OutlinedButton.styleFrom(foregroundColor: error),
-              child: Text(_deleteLabel(state, strings)),
+              child: Text(
+                chat == null ? strings.deleteChat : deleteLabel(chat, strings),
+              ),
             ),
             if (_problem case final problem?)
               Padding(
@@ -232,27 +200,13 @@ Future<void> blockChat(BuildContext context, ChatSummary chat) async {
   final model = ModelScope.read(context);
   final strings = Strings.of(context);
   final messenger = ScaffoldMessenger.of(context);
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(strings.blockTitle(chatName(chat, strings))),
-      content: Text(strings.blockBody),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(strings.cancel),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          style: TextButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
-          ),
-          child: Text(strings.block),
-        ),
-      ],
-    ),
+  final confirmed = await confirm(
+    context,
+    title: strings.blockTitle(chatName(chat, strings)),
+    body: strings.blockBody,
+    action: strings.block,
   );
-  if (confirmed != true) return;
+  if (!confirmed) return;
   try {
     await model.tacita.block(chat: chat.id);
     await model.reload();
@@ -261,7 +215,37 @@ Future<void> blockChat(BuildContext context, ChatSummary chat) async {
   }
 }
 
-String _deleteLabel(ChatState? state, Strings strings) => switch (state) {
+/// Asks for confirmation first, then closes the screens of the chat. [behind] is false if
+/// they are not there.
+Future<void> deleteChat(
+  BuildContext context,
+  ChatSummary chat, {
+  bool behind = true,
+}) async {
+  final model = ModelScope.read(context);
+  final strings = Strings.of(context);
+  final navigator = Navigator.of(context);
+  final closed = chat.state == ChatState.closed;
+  final confirmed = await confirm(
+    context,
+    title: deleteLabel(chat, strings),
+    body: switch (chat.state) {
+      ChatState.closed => strings.deleteClosedBody,
+      _ when chat.group => strings.leaveGroupBody,
+      ChatState.invited => strings.deleteInviteBody,
+      ChatState.asked => strings.deleteRequestBody,
+      _ => strings.deleteChatBody,
+    },
+    action: chat.group && !closed ? strings.leave : strings.delete,
+  );
+  if (!confirmed || !context.mounted) return;
+  final deleted = await attempt(context, () => model.delete(chat.id));
+  if (deleted && behind) navigator.popUntil((route) => route.isFirst);
+}
+
+String deleteLabel(ChatSummary chat, Strings strings) => switch (chat.state) {
+  ChatState.closed when chat.group => strings.deleteGroup,
+  _ when chat.group => strings.leaveGroup,
   ChatState.invited => strings.deleteInvite,
   ChatState.asked => strings.deleteRequest,
   _ => strings.deleteChat,

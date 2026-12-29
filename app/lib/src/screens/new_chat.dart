@@ -10,6 +10,7 @@ import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
 import 'group.dart';
+import 'relays.dart';
 import 'scan.dart';
 
 class NewChatScreen extends StatelessWidget {
@@ -80,14 +81,11 @@ mixin Submitting<T extends StatefulWidget> on State<T> {
     }
   }
 
-  /// Fills a field with what was used last.
-  Future<void> propose(
-    Future<String?> Function() read,
-    TextEditingController field,
-  ) async {
+  /// Fills a field with the name of the profile.
+  Future<void> proposeName(Tacita tacita, TextEditingController field) async {
     try {
-      final last = await read();
-      if (mounted && last != null && field.text.isEmpty) field.text = last;
+      final name = (await tacita.profile()).name;
+      if (mounted && field.text.isEmpty) field.text = name;
     } catch (_) {
       // Only a convenience: the field stays empty.
     }
@@ -130,9 +128,7 @@ class _InviteScreenState extends State<InviteScreen> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    final model = ModelScope.of(context);
-    unawaited(propose(model.tacita.lastName, _name));
-    unawaited(propose(model.tacita.lastRelay, _relay));
+    unawaited(proposeName(ModelScope.of(context).tacita, _name));
   }
 
   @override
@@ -220,7 +216,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(propose(ModelScope.of(context).tacita.lastName, _name));
+    unawaited(proposeName(ModelScope.of(context).tacita, _name));
   }
 
   @override
@@ -424,34 +420,6 @@ class NameField extends StatelessWidget {
             suffixIcon: button,
             counterText: '',
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class RelayField extends StatelessWidget {
-  const RelayField(this.controller, {super.key});
-
-  final TextEditingController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = Strings.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Label(strings.relayLabel),
-        TextField(
-          controller: controller,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          keyboardType: TextInputType.multiline,
-          minLines: 2,
-          maxLines: 4,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
-          decoration: InputDecoration(helperText: strings.relayHelp),
         ),
       ],
     );

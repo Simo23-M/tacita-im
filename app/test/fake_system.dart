@@ -11,6 +11,13 @@ class FakeSystem {
   bool on = false;
   bool allowed = true;
   bool battery = true;
+
+  /// Whether the person was asked if they want notifications. Null is a system that does not
+  /// say, as Linux.
+  bool? asked;
+
+  /// Whether the screen is out of screenshots.
+  bool hidden = false;
   String? opened;
 
   /// The contact that will be chosen.
@@ -97,6 +104,11 @@ class FakeSystem {
         return chat;
       case 'turnOn':
         on = allowed;
+      case 'asked':
+        asked = true;
+      case 'hideFromCapture':
+        hidden = call.arguments as bool;
+        return null;
       case 'turnOff':
         on = false;
       case 'allowBattery':
@@ -127,7 +139,7 @@ class FakeSystem {
       default:
         return null;
     }
-    return {'on': on, 'allowed': allowed, 'battery': battery};
+    return {'on': on, 'allowed': allowed, 'battery': battery, 'asked': ?asked};
   }
 }
 

@@ -103,14 +103,33 @@ final _methods = <String, _Method>{
   'publicId': _reads((tacita, _) => tacita.publicId()),
   'publicIdQr': _reads((tacita, _) => tacita.publicIdQr()),
   'readCode': _reads((tacita, from) => tacita.readCode(text: from.next())),
-  'lastName': _reads((tacita, _) => tacita.lastName()),
-  'lastRelay': _reads((tacita, _) => tacita.lastRelay()),
+  'profile': _reads((tacita, _) => tacita.profile()),
+  'setProfileName': _changes(
+    (tacita, from) => tacita.setProfileName(name: from.next()),
+  ),
+  'setProfilePicture': _changes(
+    (tacita, from) => tacita.setProfilePicture(picture: from.next<Uint8List>()),
+  ),
+  'setReceipts': _changes(
+    (tacita, from) => tacita.setReceipts(wanted: from.next()),
+  ),
+  'chatPicture': _reads(_chatPicture),
+  'relays': _reads((tacita, _) => tacita.relays()),
+  'addRelay': _changes((tacita, from) => tacita.addRelay(relay: from.next())),
+  'removeRelay': _changes(
+    (tacita, from) => tacita.removeRelay(relay: from.next()),
+  ),
+  'preferRelay': _changes(
+    (tacita, from) => tacita.preferRelay(relay: from.next()),
+  ),
   'company': _reads((tacita, _) => tacita.company()),
   'companyRecord': _reads(
     (tacita, from) => tacita.companyRecord(domain: from.next()),
   ),
   'file': _reads((tacita, from) => tacita.file(message: from.integer())),
   'picture': _reads(_picture),
+  // Asked again it gives the same answer, until the page says that it has it.
+  'openOnce': _changes(_openOnce),
   'animation': _reads(_animation),
   'stickers': _reads((tacita, _) => tacita.stickers()),
   'sticker': _reads((tacita, from) => tacita.sticker(id: from.integer())),
@@ -133,17 +152,27 @@ final _methods = <String, _Method>{
     (tacita, from) => tacita.checkGroupCalls(chat: from.next()),
   ),
   'send': _changes(
-    (tacita, from) => tacita.send(chat: from.next(), text: from.next()),
+    (tacita, from) => tacita.send(
+      chat: from.next(),
+      text: from.next(),
+      answers: from.maybeInteger(),
+    ),
   ),
   'sendFile': _changes(
     (tacita, from) => tacita.sendFile(
       chat: from.next(),
       draft: from.next(),
       caption: from.next(),
+      answers: from.maybeInteger(),
+      once: from.maybeInteger(),
     ),
   ),
   'sendSticker': _changes(
-    (tacita, from) => tacita.sendSticker(chat: from.next(), id: from.integer()),
+    (tacita, from) => tacita.sendSticker(
+      chat: from.next(),
+      id: from.integer(),
+      answers: from.maybeInteger(),
+    ),
   ),
   'fetchFile': _changes(
     (tacita, from) => tacita.fetchFile(message: from.integer()),
@@ -251,11 +280,25 @@ final _methods = <String, _Method>{
 
 /// As a file, which is much smaller than its pixels. It has already been read here, so what
 /// the page gets is not what a stranger has sent.
-Future<Uint8List> _picture(Tacita tacita, Fields from) async {
-  final picture = await tacita.picture(
-    message: from.integer(),
+Future<Uint8List> _picture(Tacita tacita, Fields from) async => _write(
+  tacita,
+  await tacita.picture(message: from.integer(), side: from.integer()),
+);
+
+Future<Uint8List> _openOnce(Tacita tacita, Fields from) async => _write(
+  tacita,
+  await tacita.openOnce(message: from.integer(), side: from.integer()),
+);
+
+Future<Uint8List?> _chatPicture(Tacita tacita, Fields from) async {
+  final picture = await tacita.chatPicture(
+    chat: from.next(),
     side: from.integer(),
   );
+  return picture == null ? null : _write(tacita, picture);
+}
+
+Future<Uint8List> _write(Tacita tacita, Picture picture) async {
   final transparent = _unmultiply(picture.pixels);
   final draft = await tacita.preparePixels(
     width: picture.width,

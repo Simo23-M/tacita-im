@@ -229,7 +229,7 @@ void main() {
       expect(tacita.requestList.single.seen, isTrue);
       expect(find.text('1 new request'), findsNothing);
       await tap(tester, find.byIcon(Icons.more_vert));
-      await tap(tester, find.text('My public ID'));
+      await tap(tester, find.text('Share my contact'));
       expect(find.text('Create ID'), findsOneWidget);
     });
 
@@ -284,7 +284,7 @@ void main() {
     Future<FakeTacita> open(WidgetTester tester, {FakeSystem? system}) async {
       final tacita = await start(tester, system: system, size: tall);
       await tap(tester, find.byIcon(Icons.more_vert));
-      await tap(tester, find.text('My public ID'));
+      await tap(tester, find.text('Share my contact'));
       return tacita;
     }
 
@@ -325,6 +325,7 @@ void main() {
 
     testWidgets('a wrong relay is explained', (tester) async {
       final tacita = await open(tester);
+      await tap(tester, find.text('Another relay'));
       await tester.enterText(find.byType(TextField), 'relay.example');
       await tap(tester, find.text('Create ID'));
       expect(find.textContaining('not a relay address'), findsOneWidget);

@@ -41,7 +41,7 @@ Future<Object?> _answer(MethodCall call) async {
       _save(arguments['name'] as String, arguments['data'] as Uint8List);
       return true;
     // Whoever looks at the page sees the news, and the device rings by itself.
-    case 'status' || 'turnOn' || 'turnOff':
+    case 'status' || 'turnOn' || 'turnOff' || 'asked':
       return {'on': false, 'allowed': false, 'battery': true};
     default:
       return null;

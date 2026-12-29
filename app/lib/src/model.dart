@@ -178,6 +178,20 @@ class AppModel extends ChangeNotifier {
     await reload();
   }
 
+  /// Whether to ask if they want to receive messages while the app is closed. Once, and not
+  /// before someone could write.
+  bool get shouldAskBackground {
+    final status = background;
+    if (status == null || status.asked || status.on || !attended) return false;
+    return (chats?.isNotEmpty ?? false) || requests.isNotEmpty;
+  }
+
+  Future<void> answerBackground({required bool wanted}) async {
+    background = await system!.asked();
+    if (!_disposed) notifyListeners();
+    if (wanted) await setBackground(true);
+  }
+
   Future<void> setBackground(bool on) async {
     final system = this.system!;
     background = on ? await system.turnOn() : await system.turnOff();

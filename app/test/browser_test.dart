@@ -36,8 +36,21 @@ void main() {
       duration: 3,
       size: 4,
       preview: Uint8List.fromList([1, 2, 3]),
+      once: 10,
     );
     final message = ChatMessage(
+      number: 5000000001,
+      quote: const Quote(
+        number: 9,
+        author: 'Dan',
+        outgoing: true,
+        text: 'q',
+        file: FileKind.video,
+        once: true,
+      ),
+      spent: true,
+      later: true,
+      arrived: true,
       text: 'è 🙂',
       author: 'Bob',
       event: const GroupEvent(
@@ -68,12 +81,15 @@ void main() {
         state: ChatState.closed,
         blocked: true,
         mustWait: true,
+        picture: 'tag',
         unread: 9,
         last: message,
       ),
       const CodeInfo(host: 'h', public: true),
       const ContactRequest(id: 1, name: 'n', text: 't', time: 2, seen: true),
       const DnsRecord(name: 'n', value: 'v'),
+      const KnownRelay(address: 'k@h', host: 'h', chats: 2, builtIn: true),
+      Profile(name: 'n', picture: Uint8List.fromList([4]), receipts: true),
       Draft(
         kind: FileKind.sticker,
         format: FileFormat.webp,
@@ -112,8 +128,10 @@ void main() {
     expect((read.text, read.time, read.call), ('è 🙂', -8, message.call));
     expect(read.file!.message, 5000000000);
     expect(read.file!.preview, [1, 2, 3]);
+    expect((read.number, read.quote), (message.number, message.quote));
+    expect((read.spent, read.later, read.arrived), (true, true, true));
     expect((again[2]! as ChatSummary).company, company);
-    expect((again[7]! as GroupInfo).members.single.theirName, 'a');
+    expect(again.whereType<GroupInfo>().single.members.single.theirName, 'a');
   });
 
   test('what is not a message is refused', () {
@@ -198,11 +216,11 @@ void main() {
         0,
         0,
         'send',
-        ['Bob', 'two'],
+        ['Bob', 'two', null],
       ]);
       await host.receive(again);
       expect(tacita.sent, ['one']);
-      final last = remote.lastName();
+      final last = remote.profile();
       await answer();
       deliver();
       await last;
@@ -364,7 +382,7 @@ void main() {
             0,
             0,
             'send',
-            ['Bob', 'from the page'],
+            ['Bob', 'from the page', null],
           ]),
         );
       await tester.pumpAndSettle();

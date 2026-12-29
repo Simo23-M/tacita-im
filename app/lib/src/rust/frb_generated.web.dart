@@ -115,6 +115,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Draft dco_decode_box_autoadd_draft(dynamic raw);
 
   @protected
+  FileKind dco_decode_box_autoadd_file_kind(dynamic raw);
+
+  @protected
   GroupEvent dco_decode_box_autoadd_group_event(dynamic raw);
 
   @protected
@@ -139,7 +142,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QrCode dco_decode_box_autoadd_qr_code(dynamic raw);
 
   @protected
+  Quote dco_decode_box_autoadd_quote(dynamic raw);
+
+  @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_8(dynamic raw);
 
   @protected
   BrowserEvent dco_decode_browser_event(dynamic raw);
@@ -226,6 +235,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  KnownRelay dco_decode_known_relay(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -247,6 +259,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GroupMember> dco_decode_list_group_member(dynamic raw);
 
   @protected
+  List<KnownRelay> dco_decode_list_known_relay(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -257,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoCamera dco_decode_no_camera(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_CastedPrimitive_i_64(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -283,6 +301,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Company? dco_decode_opt_box_autoadd_company(dynamic raw);
 
   @protected
+  FileKind? dco_decode_opt_box_autoadd_file_kind(dynamic raw);
+
+  @protected
   GroupEvent? dco_decode_opt_box_autoadd_group_event(dynamic raw);
 
   @protected
@@ -298,13 +319,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PastGroupCall? dco_decode_opt_box_autoadd_past_group_call(dynamic raw);
 
   @protected
+  Picture? dco_decode_opt_box_autoadd_picture(dynamic raw);
+
+  @protected
   Problem? dco_decode_opt_box_autoadd_problem(dynamic raw);
 
   @protected
   QrCode? dco_decode_opt_box_autoadd_qr_code(dynamic raw);
 
   @protected
+  Quote? dco_decode_opt_box_autoadd_quote(dynamic raw);
+
+  @protected
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
 
   @protected
   List<CallPerson>? dco_decode_opt_list_call_person(dynamic raw);
@@ -325,7 +355,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Problem dco_decode_problem(dynamic raw);
 
   @protected
+  Profile dco_decode_profile(dynamic raw);
+
+  @protected
   QrCode dco_decode_qr_code(dynamic raw);
+
+  @protected
+  Quote dco_decode_quote(dynamic raw);
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
@@ -431,6 +467,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Draft sse_decode_box_autoadd_draft(SseDeserializer deserializer);
 
   @protected
+  FileKind sse_decode_box_autoadd_file_kind(SseDeserializer deserializer);
+
+  @protected
   GroupEvent sse_decode_box_autoadd_group_event(SseDeserializer deserializer);
 
   @protected
@@ -457,7 +496,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QrCode sse_decode_box_autoadd_qr_code(SseDeserializer deserializer);
 
   @protected
+  Quote sse_decode_box_autoadd_quote(SseDeserializer deserializer);
+
+  @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
 
   @protected
   BrowserEvent sse_decode_browser_event(SseDeserializer deserializer);
@@ -544,6 +589,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  KnownRelay sse_decode_known_relay(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -567,6 +615,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GroupMember> sse_decode_list_group_member(SseDeserializer deserializer);
 
   @protected
+  List<KnownRelay> sse_decode_list_known_relay(SseDeserializer deserializer);
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -577,6 +628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoCamera sse_decode_no_camera(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_CastedPrimitive_i_64(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -605,6 +659,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Company? sse_decode_opt_box_autoadd_company(SseDeserializer deserializer);
 
   @protected
+  FileKind? sse_decode_opt_box_autoadd_file_kind(SseDeserializer deserializer);
+
+  @protected
   GroupEvent? sse_decode_opt_box_autoadd_group_event(
     SseDeserializer deserializer,
   );
@@ -626,15 +683,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Picture? sse_decode_opt_box_autoadd_picture(SseDeserializer deserializer);
+
+  @protected
   Problem? sse_decode_opt_box_autoadd_problem(SseDeserializer deserializer);
 
   @protected
   QrCode? sse_decode_opt_box_autoadd_qr_code(SseDeserializer deserializer);
 
   @protected
+  Quote? sse_decode_opt_box_autoadd_quote(SseDeserializer deserializer);
+
+  @protected
   SafetyCodes? sse_decode_opt_box_autoadd_safety_codes(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
 
   @protected
   List<CallPerson>? sse_decode_opt_list_call_person(
@@ -657,7 +723,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Problem sse_decode_problem(SseDeserializer deserializer);
 
   @protected
+  Profile sse_decode_profile(SseDeserializer deserializer);
+
+  @protected
   QrCode sse_decode_qr_code(SseDeserializer deserializer);
+
+  @protected
+  Quote sse_decode_quote(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
@@ -784,6 +856,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_draft(Draft self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_file_kind(
+    FileKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_group_event(
     GroupEvent self,
     SseSerializer serializer,
@@ -823,10 +901,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_qr_code(QrCode self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_quote(Quote self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_safety_codes(
     SafetyCodes self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_browser_event(BrowserEvent self, SseSerializer serializer);
@@ -919,6 +1003,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_known_relay(KnownRelay self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -958,6 +1045,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_known_relay(
+    List<KnownRelay> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -971,6 +1064,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_no_camera(NoCamera self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_CastedPrimitive_i_64(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
@@ -1010,6 +1106,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_file_kind(
+    FileKind? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_group_event(
     GroupEvent? self,
     SseSerializer serializer,
@@ -1040,6 +1142,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_picture(
+    Picture? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_problem(
     Problem? self,
     SseSerializer serializer,
@@ -1052,10 +1160,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_quote(Quote? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_safety_codes(
     SafetyCodes? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_list_call_person(
@@ -1079,7 +1193,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_problem(Problem self, SseSerializer serializer);
 
   @protected
+  void sse_encode_profile(Profile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_qr_code(QrCode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_quote(Quote self, SseSerializer serializer);
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);

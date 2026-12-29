@@ -70,7 +70,7 @@ void main() {
     expect(find.text('No chats yet'), findsOneWidget);
     await tester.tap(find.text('Create an invite'));
     await tester.pumpAndSettle();
-    expect(find.text(goodRelay), findsOneWidget, reason: 'proposed again');
+    expect(find.text('relay.example'), findsOneWidget, reason: 'the first');
     await tester.enterText(find.byType(TextField).at(1), 'Alice');
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
@@ -123,11 +123,13 @@ void main() {
     await start(tester);
     await tester.tap(find.text('Create an invite'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Another relay'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'relay.example');
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     expect(find.textContaining('not a relay address'), findsOneWidget);
-    expect(find.text('relay.example'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'relay.example'), findsOneWidget);
   });
 
   testWidgets('the relay is shown before an invite is accepted', (
@@ -662,6 +664,8 @@ void main() {
       tester.platformDispatcher.localesTestValue = [locale];
       await tester.pumpWidget(const SizedBox());
       await start(tester, null, const Size(320, 568));
+      await tester.ensureVisible(find.byType(FilledButton));
+      await tester.pump();
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
     }

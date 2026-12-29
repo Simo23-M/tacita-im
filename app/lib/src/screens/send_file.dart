@@ -10,6 +10,7 @@ import '../playback.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import 'once.dart';
 
 /// The last look at a picture or a video before sending it, with something to say about it.
 class SendFileScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class SendFileScreen extends StatefulWidget {
     required this.chat,
     required this.draft,
     required this.whole,
+    this.answers,
     super.key,
   });
 
@@ -25,6 +27,9 @@ class SendFileScreen extends StatefulWidget {
 
   /// Makes the same photo with all its pixels, if [draft] has fewer.
   final Future<Draft> Function() whole;
+
+  /// The message that it answers.
+  final int? answers;
 
   @override
   State<SendFileScreen> createState() => _SendFileScreenState();
@@ -36,6 +41,10 @@ class _SendFileScreenState extends State<SendFileScreen> {
 
   /// Made only if somebody asks for it: it takes time and memory.
   Draft? _whole;
+
+  /// For how many seconds it can be opened, only once. Zero is until it is closed, and null
+  /// is always.
+  int? _once;
   bool _enlarging = false;
   bool _sending = false;
   Object? _problem;
@@ -76,9 +85,11 @@ class _SendFileScreenState extends State<SendFileScreen> {
       await model.tacita.sendFile(
         chat: widget.chat,
         draft: _draft,
-        caption: _caption.text,
+        caption: _once == null ? _caption.text : '',
+        answers: widget.answers,
+        once: _once,
       );
-      if (mounted) Navigator.pop(context);
+      if (mounted) Navigator.pop(context, true);
       await model.reload();
     } catch (error) {
       if (mounted) {
@@ -126,45 +137,70 @@ class _SendFileScreenState extends State<SendFileScreen> {
                 },
               ),
             ),
-            if (widget.draft.reduced)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                      value: false,
-                      label: Text(strings.photoSmaller),
-                    ),
-                    ButtonSegment(value: true, label: Text(strings.photoWhole)),
-                  ],
-                  selected: {_enlarging || !identical(draft, widget.draft)},
-                  onSelectionChanged: _sending || _enlarging
-                      ? null
-                      : (chosen) => unawaited(_resize(chosen.single)),
-                ),
+            // On a small screen with large text this alone would fill it.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.heightOf(context) * 0.45,
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Semantics(
-                liveRegion: _problem != null,
-                child: Text(
-                  switch (_problem) {
-                    final problem? => explain(problem, strings),
-                    null when _enlarging => strings.photoEnlarging,
-                    null => [
-                      if (photo) '${draft.width} × ${draft.height}',
-                      fileSize(draft.data.length, strings),
-                      strings.cleaned,
-                    ].join(' · '),
-                  },
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: _problem == null
-                        ? muted
-                        : Theme.of(context).colorScheme.error,
-                    fontSize: 13,
-                  ),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    if (widget.draft.reduced)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          segments: [
+                            ButtonSegment(
+                              value: false,
+                              label: Text(strings.photoSmaller),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              label: Text(strings.photoWhole),
+                            ),
+                          ],
+                          selected: {
+                            _enlarging || !identical(draft, widget.draft),
+                          },
+                          onSelectionChanged: _sending || _enlarging
+                              ? null
+                              : (chosen) => unawaited(_resize(chosen.single)),
+                        ),
+                      ),
+                    if (photo)
+                      _OnceMenu(
+                        once: _once,
+                        onChanged: _sending
+                            ? null
+                            : (once) => setState(() => _once = once),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Semantics(
+                        liveRegion: _problem != null,
+                        child: Text(
+                          switch (_problem) {
+                            final problem? => explain(problem, strings),
+                            null when _enlarging => strings.photoEnlarging,
+                            null when _once != null => strings.onceHelp,
+                            null => [
+                              if (photo) '${draft.width} × ${draft.height}',
+                              fileSize(draft.data.length, strings),
+                              strings.cleaned,
+                            ].join(' · '),
+                          },
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: _problem == null
+                                ? muted
+                                : Theme.of(context).colorScheme.error,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -173,8 +209,8 @@ class _SendFileScreenState extends State<SendFileScreen> {
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
               child: Row(
                 children: [
-                  // A note says everything by itself.
-                  if (note)
+                  // A note says everything by itself, and a caption would remain.
+                  if (note || _once != null)
                     const Spacer()
                   else
                     Expanded(
@@ -210,6 +246,46 @@ class _SendFileScreenState extends State<SendFileScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// How many times the photo can be opened.
+class _OnceMenu extends StatelessWidget {
+  const _OnceMenu({required this.once, required this.onChanged});
+
+  final int? once;
+  final void Function(int?)? onChanged;
+
+  static String _describe(int? once, Strings strings) => once == null
+      ? strings.onceNo
+      : strings.onceYes(describeOnce(once, strings));
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return MenuAnchor(
+      menuChildren: [
+        for (final choice in const [null, 3, 10, 0])
+          MenuItemButton(
+            leadingIcon: Icon(choice == once ? Icons.check : null),
+            onPressed: () => onChanged?.call(choice),
+            // With large text it needs two lines: a menu can be wider than the screen.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.widthOf(context) - 120,
+              ),
+              child: Text(_describe(choice, strings)),
+            ),
+          ),
+      ],
+      builder: (context, menu, _) => TextButton.icon(
+        icon: Icon(once == null ? Icons.timer_off_outlined : Icons.timer),
+        onPressed: onChanged == null
+            ? null
+            : () => menu.isOpen ? menu.close() : menu.open(),
+        label: Text(_describe(once, strings)),
       ),
     );
   }

@@ -99,6 +99,13 @@ async function main() {
     await look('film');
     await press('Back');
 
+    // A photo that can be opened once.
+    await press('Open the photo');
+    await page.waitForTimeout(1500);
+    await look('once');
+    await press('Back');
+    await text('Photo opened');
+
     await write('written in the page');
     await text('I read you');
 

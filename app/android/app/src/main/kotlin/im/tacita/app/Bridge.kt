@@ -66,6 +66,14 @@ class Bridge(private val app: App) {
             }
             "status" -> result.success(status())
             "turnOn" -> turnOn(result)
+            "asked" -> {
+                BackgroundService.setAsked(app)
+                result.success(status())
+            }
+            "hideFromCapture" -> {
+                app.activity?.hideFromCapture(call.arguments<Boolean>()!!)
+                result.success(null)
+            }
             "turnOff" -> {
                 BackgroundService.turnOff(app)
                 notices.cancelAll()
@@ -115,6 +123,7 @@ class Bridge(private val app: App) {
 
     private fun status() = mapOf(
         "on" to BackgroundService.isOn(app),
+        "asked" to BackgroundService.wasAsked(app),
         "allowed" to notices.allowed,
         "battery" to app.getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(app.packageName),

@@ -18,6 +18,9 @@ String describePreview(ChatMessage message, Strings strings) {
     return describeGroupCall(call, strings, outgoing: message.outgoing);
   }
   final text = switch (message) {
+    ChatMessage(later: true) => strings.laterMessage,
+    ChatMessage(spent: true) ||
+    ChatMessage(file: ChatFile(once: _?)) => strings.oncePhoto,
     ChatMessage(:final file?, text: '') => describeFile(file.kind, strings),
     _ => message.text,
   };
