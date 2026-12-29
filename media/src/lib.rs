@@ -20,7 +20,7 @@ mod webp;
 
 pub use animation::Frames;
 pub use recording::{BARS, is_video, video, voice};
-pub use still::{prepare, prepare_pixels, sticker, sticker_pixels, view};
+pub use still::{avatar, avatar_pixels, prepare, prepare_pixels, sticker, sticker_pixels, view};
 
 /// Longest side of a photo that is sent with [`Size::Usual`], in pixels.
 pub const PHOTO_SIDE: u32 = 2048;
@@ -30,6 +30,11 @@ pub const STICKER_SIDE: u32 = 512;
 pub const PREVIEW_SIDE: u32 = 160;
 /// Largest preview, in bytes: the same as in `tacita_core::media`.
 pub const MAX_PREVIEW: usize = 16 * 1024;
+
+/// Both sides of the picture of a person, in pixels.
+pub const AVATAR_SIDE: u32 = 256;
+/// The largest, in bytes: the same as `MAX_PICTURE` in `tacita_core::content`.
+pub const MAX_AVATAR: usize = 24 * 1024;
 
 /// Most pixels in a photo of this device's owner. It has to fit in memory.
 const MAX_OWN: u64 = 64_000_000;

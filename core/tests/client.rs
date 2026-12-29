@@ -6,7 +6,7 @@ use common::relay;
 use tacita_core::Error;
 use tacita_core::address::QueueId;
 use tacita_core::client::{Client, Event};
-use tacita_core::content::Content;
+use tacita_core::content::{Content, MAX_PICTURE};
 use tacita_core::delivery::{Envelope, EnvelopeId, Outbox};
 use tacita_core::device::{ConversationId, Device};
 use tacita_core::mailbox::{Destination, Mailbox};
@@ -435,4 +435,61 @@ fn deleting_one_chat_leaves_the_others_alone() {
     let envelope = sent_by(&mut alice).remove(0);
     assert_eq!(alice.undeliverable(envelope.id), Ok(false));
     assert!(is_text(receive(&mut bob, &envelope), "waiting"));
+}
+
+#[test]
+fn a_message_from_a_later_version_is_not_lost_in_silence() {
+    let mut peer = Modified::joined();
+    peer.send(&reply_address(RELAY));
+    // One with a kind that is not known yet, and a file of a kind that is not either.
+    let photo = [&[65, 0][..], &[99, 0], &[0; 100]].concat();
+    for message in [
+        &[100, 1, 2][..],
+        &photo,
+        &[&[64][..], &[7; 16], &[100]].concat(),
+    ] {
+        let event = peer.send(message);
+        assert!(matches!(event, Some(Event::Message(_, Content::Later))));
+    }
+    assert_eq!(peer.victim.chats().unwrap()[0].unread, 3);
+    let conversation = peer.conversation.clone();
+    let history = peer.victim.history(&conversation, 9).unwrap();
+    assert!(
+        history
+            .iter()
+            .all(|it| it.content == Content::Later && !it.outgoing)
+    );
+}
+
+#[test]
+fn a_peer_cannot_send_what_each_device_writes_for_itself() {
+    let mut peer = Modified::joined();
+    let spent = [132, 0];
+    let answer = |body: &[u8]| [&[64][..], &[7; 16], body].concat();
+    assert!(peer.send(&spent) == Some(Event::Refused(Error::Rejected)));
+    assert!(peer.send(&answer(&spent)) == Some(Event::Refused(Error::Rejected)));
+    // An answer is a message, and not anything else.
+    let malformed = Some(Event::Refused(Error::Malformed));
+    assert!(peer.send(&answer(&answer(&[0, b'x']))) == malformed);
+    assert!(peer.send(&answer(&[2])) == malformed);
+    assert!(peer.send(&[9, 1, 2, 3]) == malformed);
+    let large = [&[10][..], &vec![1; MAX_PICTURE + 1]].concat();
+    assert!(peer.send(&large) == Some(Event::Refused(Error::Rejected)));
+    assert!(peer.victim.chats().unwrap()[0].picture.is_none());
+}
+
+#[test]
+fn a_peer_can_confirm_only_what_it_was_sent() {
+    let (mut alice, mut bob, conversation) = connected();
+    alice.send(&conversation, "from alice").unwrap();
+    let text = sent_by(&mut alice).remove(0);
+    receive(&mut bob, &text);
+    // Bob names everything that he can, his own messages too.
+    bob.send(&conversation, "from bob").unwrap();
+    for envelope in sent_by(&mut bob) {
+        receive(&mut alice, &envelope);
+    }
+    let history = alice.history(&conversation, 9).unwrap();
+    let states: Vec<_> = history.iter().map(|it| (it.outgoing, it.arrived)).collect();
+    assert_eq!(states, [(true, Some(true)), (false, None)]);
 }

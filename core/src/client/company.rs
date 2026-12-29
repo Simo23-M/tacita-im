@@ -198,7 +198,7 @@ mod tests {
     use super::*;
     use crate::address::RelayAddress;
     use crate::call::CallSecret;
-    use crate::client::files::{Direction, Outcome};
+    use crate::client::files::{Direction, Manner, Outcome};
     use crate::domain::{Answer, record_value};
     use crate::store::Store;
 
@@ -232,6 +232,8 @@ mod tests {
             let queue = envelope.to.queue();
             events.extend(to.receive(queue, envelope.id, &envelope.payload).unwrap());
         }
+        // They follow every message.
+        events.retain(|event| !matches!(event, Event::Arrived(_)));
         events
     }
 
@@ -262,7 +264,8 @@ mod tests {
         assert!(events.len() == 1 && refused(&events[0]));
         // A picture is a message like the others.
         let photo = crate::media::photo();
-        shop.send_file(&conversation, photo, b"Sale!").unwrap();
+        shop.send_file(&conversation, photo, b"Sale!", Manner::default())
+            .unwrap();
         let sending = shop.next_transfer(Direction::Up, &[]).unwrap().unwrap();
         shop.transferred(&sending, Outcome::Done).unwrap();
         let events = deliver(&mut shop, &mut ann);

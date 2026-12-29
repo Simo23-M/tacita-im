@@ -268,7 +268,7 @@ fn announce(messenger: &Messenger, conversation: &ConversationId) -> Result<()> 
 }
 
 fn show(message: &Message) {
-    match &message.content {
+    match message.content.body() {
         Content::Text(text) if message.outgoing => println!("  {}", printable(text)),
         _ if message.outgoing => {}
         content => show_received(content),
@@ -280,7 +280,7 @@ fn show_call() {
 }
 
 fn show_received(content: &Content) {
-    match content {
+    match content.body() {
         Content::Text(text) => println!("> {}", printable(text)),
         Content::Media(media) => {
             println!("* Sent you a file, which only the app can show");
@@ -288,6 +288,10 @@ fn show_received(content: &Content) {
                 println!("> {}", printable(&media.about.caption));
             }
         }
+        Content::Once(..) | Content::Spent(_) => {
+            println!("* Sent you a photo to open once, which only the app can show");
+        }
+        Content::Later => println!("* Sent you something that only a later version can show"),
         Content::CallRecord(_) | Content::GroupCallRecord(_) => show_call(),
         _ => {}
     }

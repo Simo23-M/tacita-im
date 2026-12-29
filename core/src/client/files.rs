@@ -1,17 +1,19 @@
 //! Files in messages: keeping them, sending them and fetching them. See ADR 0024.
 //!
 //! A file is sent before the message that tells of it, so that whoever reads the message
-//! finds the file. Files are kept in the database, encrypted like everything else.
+//! finds the file. Files are kept in the database, encrypted like everything else, except
+//! those that can be opened once: they disappear when that happens, and from the device of
+//! whoever sends them as soon as they have left. See ADR 0038.
 
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::groups::Membership;
-use super::{Author, Client, Event, company, destination, enqueue, record};
+use super::{Author, Client, Event, answering, company, destination, enqueue, record, set_id};
 use crate::address::{QueueId, RelayAddress};
 use crate::content::Content;
 use crate::device::{ConversationId, Device};
 use crate::mailbox::Mailbox;
-use crate::media::{self, About, EraseKey, FileKey, Media, PART, PartId};
+use crate::media::{self, About, EraseKey, FileKey, Media, PART, PartId, Viewing};
 use crate::store::Transaction;
 use crate::{Error, Result};
 
@@ -37,6 +39,8 @@ const OFFERED: u8 = 1;
 const FETCHING: u8 = 2;
 const HERE: u8 = 3;
 const GONE: u8 = 4;
+/// It could be opened once, and was. The row stays only until the relay has erased its parts.
+const SPENT: u8 = 5;
 
 impl FileState {
     pub(super) fn read(state: u8, done: u32, size: u64) -> Result<Self> {
@@ -124,6 +128,15 @@ impl File {
     }
 }
 
+/// How to send a file, besides what it is.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Manner {
+    /// The number of the message that it answers.
+    pub answers: Option<i64>,
+    /// If set, it can be opened only once. Only a photo, without preview and caption.
+    pub once: Option<Viewing>,
+}
+
 impl Client {
     /// Saves a file in the history of a chat and starts sending it.
     pub fn send_file(
@@ -131,7 +144,11 @@ impl Client {
         conversation: &ConversationId,
         about: About,
         data: &[u8],
+        manner: Manner,
     ) -> Result<()> {
+        if manner.once.is_some() {
+            about.check_once()?;
+        }
         self.store.transaction(|db| {
             let group = Membership::find(db, conversation)?;
             // Now, and not when the file is already on the relay.
@@ -146,7 +163,14 @@ impl Client {
             }
             let (media, erase) = Media::new(about, data.len() as u64, group.is_some())?;
             let (size, key) = (media.size(), media.key);
-            let message = record(db, conversation, Author::Me, &Content::Media(media))?;
+            let mut content = match manner.once {
+                Some(viewing) => Content::Once(media, viewing),
+                None => Content::Media(media),
+            };
+            if let Some(number) = manner.answers {
+                content = answering(db, conversation, number, content)?;
+            }
+            let message = record(db, conversation, Author::Me, &content)?;
             let sql = "INSERT INTO files (message, size, key, erase, state)
                        VALUES (?1, ?2, ?3, ?4, ?5)";
             db.sql
@@ -172,7 +196,8 @@ impl Client {
                 Direction::Up => "state = 0 AND NOT closed ORDER BY files.message",
                 // What someone waits for comes before what only frees the relay.
                 Direction::Down => {
-                    "state = 2 OR (state = 3 AND erase IS NOT NULL) ORDER BY state, files.message"
+                    "state = 2 OR (state IN (3, 5) AND erase IS NOT NULL)
+                     ORDER BY state, files.message"
                 }
             };
             let sql = format!(
@@ -203,23 +228,27 @@ impl Client {
                 file => file?,
             };
             let conversation = conversation_of(db, file.message)?;
-            let doing = match transfer.work {
-                Work::Send(..) => SENDING,
-                Work::Fetch => FETCHING,
-                Work::Erase(_) => HERE,
+            let expected = match transfer.work {
+                Work::Send(..) => file.state == SENDING,
+                Work::Fetch => file.state == FETCHING,
+                // It may have been opened while a part was being erased.
+                Work::Erase(_) => matches!(file.state, HERE | SPENT),
             };
-            if file.state != doing || file.done != transfer.number {
+            if !expected || file.done != transfer.number {
                 return Ok(None);
             }
             let done = file.done + 1;
             let last = done == media::parts(file.size);
-            match (doing, outcome) {
+            match (file.state, outcome) {
                 (SENDING, Outcome::Done) if last => {
                     // The parts on the relay are now for the others to erase.
                     let sql = "UPDATE files SET erase = NULL WHERE message = ?1";
                     db.sql.execute(sql, [file.message])?;
                     file.set(db, HERE, done)?;
                     announce(db, &conversation, file.message)?;
+                    if let Content::Once(..) = content_of(db, file.message)?.body() {
+                        spend(db, file.message)?;
+                    }
                 }
                 (FETCHING, Outcome::Fetched(sealed)) => {
                     let len = media::part_len(file.size, file.done);
@@ -235,8 +264,13 @@ impl Client {
                     }
                 }
                 (FETCHING, Outcome::Missing) => give_up(db, &file)?,
-                (HERE, _) => {
-                    file.set(db, HERE, done)?;
+                (SPENT, _) if last => {
+                    let sql = "DELETE FROM files WHERE message = ?1";
+                    db.sql.execute(sql, [file.message])?;
+                    return Ok(None);
+                }
+                (HERE | SPENT, _) => {
+                    file.set(db, file.state, done)?;
                     if last {
                         let sql = "UPDATE files SET erase = NULL WHERE message = ?1";
                         db.sql.execute(sql, [file.message])?;
@@ -261,28 +295,67 @@ impl Client {
         })
     }
 
-    /// The file of a message. Fails with [`Error::NoFile`] if it is not here.
+    /// The file of a message. Fails with [`Error::NoFile`] if it is not here, or if it can
+    /// be opened only once: see [`Client::open_once`].
     pub fn file(&mut self, message: i64) -> Result<Vec<u8>> {
         self.store.transaction(|db| {
             let file = File::load(db, message)?;
-            if !matches!(file.state, HERE | SENDING) {
+            let here = matches!(file.state, HERE | SENDING);
+            if !here || !matches!(content_of(db, message)?.body(), Content::Media(_)) {
                 return Err(Error::NoFile);
             }
-            let size = usize::try_from(file.size).map_err(|_| Error::Damaged)?;
-            let mut data = Vec::with_capacity(size);
-            let mut statement = db
-                .sql
-                .prepare("SELECT data FROM parts WHERE message = ?1 ORDER BY number")?;
-            let mut rows = statement.query([message])?;
-            while let Some(row) = rows.next()? {
-                data.extend_from_slice(row.get_ref(0)?.as_blob().map_err(|_| Error::Damaged)?);
+            read(db, &file)
+        })
+    }
+
+    /// Opens a file that can be opened once: from here on it exists only in what this
+    /// returns, whatever happens to the app.
+    pub fn open_once(&mut self, message: i64) -> Result<Vec<u8>> {
+        self.store.transaction(|db| {
+            let file = File::load(db, message)?;
+            let once = matches!(content_of(db, message)?.body(), Content::Once(..));
+            // Whoever sends it has no reason to look at it again.
+            if file.state != HERE || !once {
+                return Err(Error::NoFile);
             }
-            if data.len() != size {
-                return Err(Error::Damaged);
-            }
+            let data = read(db, &file)?;
+            spend(db, message)?;
             Ok(data)
         })
     }
+}
+
+fn read(db: &Transaction, file: &File) -> Result<Vec<u8>> {
+    let size = usize::try_from(file.size).map_err(|_| Error::Damaged)?;
+    let mut data = Vec::with_capacity(size);
+    let mut statement = db
+        .sql
+        .prepare("SELECT data FROM parts WHERE message = ?1 ORDER BY number")?;
+    let mut rows = statement.query([file.message])?;
+    while let Some(row) = rows.next()? {
+        data.extend_from_slice(row.get_ref(0)?.as_blob().map_err(|_| Error::Damaged)?);
+    }
+    if data.len() != size {
+        return Err(Error::Damaged);
+    }
+    Ok(data)
+}
+
+/// Forgets a file for good, with its key, its parts and its size.
+fn spend(db: &Transaction, message: i64) -> Result<()> {
+    let content = content_of(db, message)?;
+    let kind = content.media().ok_or(Error::Damaged)?.about.kind;
+    let content = content.with_body(Content::Spent(kind));
+    let sql = "UPDATE messages SET content = ?2 WHERE number = ?1";
+    db.sql.execute(sql, params![message, content.encode()])?;
+    db.sql
+        .execute("DELETE FROM parts WHERE message = ?1", [message])?;
+    // What is still on the relay must first be erased there.
+    let sql = "DELETE FROM files WHERE message = ?1 AND erase IS NULL";
+    db.sql.execute(sql, [message])?;
+    let sql = "UPDATE files SET state = ?2 WHERE message = ?1";
+    db.sql.execute(sql, params![message, SPENT])?;
+    Ok(())
 }
 
 fn transfer(db: &Transaction, file: &File, relay: &RelayAddress) -> Result<Transfer> {
@@ -295,7 +368,7 @@ fn transfer(db: &Transaction, file: &File, relay: &RelayAddress) -> Result<Trans
             let (part, sealed) = file.key.seal(number, &data)?;
             (part, Work::Send(sealed, erase))
         }
-        (HERE, Some(erase)) => (file.key.part_id(number)?, Work::Erase(erase)),
+        (HERE | SPENT, Some(erase)) => (file.key.part_id(number)?, Work::Erase(erase)),
         (FETCHING, _) => (file.key.part_id(number)?, Work::Fetch),
         _ => return Err(Error::Damaged),
     };
@@ -310,10 +383,7 @@ fn transfer(db: &Transaction, file: &File, relay: &RelayAddress) -> Result<Trans
 
 /// The file is on the relay: queues the message that tells of it.
 fn announce(db: &Transaction, conversation: &ConversationId, message: i64) -> Result<()> {
-    let sql = "SELECT content FROM messages WHERE number = ?1";
-    let content: Vec<u8> = db.sql.query_row(sql, [message], |row| row.get(0))?;
-    let content = Content::decode(&content).map_err(|_| Error::Damaged)?;
-    let sent = send(db, conversation, message, &content);
+    let sent = send(db, conversation, message, &content_of(db, message)?);
     match sent {
         // It happened while the file was leaving. The message stays as not sent.
         Err(Error::Closed) => Ok(()),
@@ -329,15 +399,16 @@ pub(super) fn send(
     content: &Content,
 ) -> Result<()> {
     let group = Membership::find(db, conversation)?;
-    let envelopes = match &group {
+    let queued = match &group {
         Some(group) => group.broadcast(db, &Device::open(db)?, content)?,
         None => {
             company::prove(db, conversation)?;
-            vec![enqueue(db, conversation, content)?]
+            enqueue(db, conversation, content)?
         }
     };
+    set_id(db, message, queued.id)?;
     let sql = "UPDATE outbox SET message = ?2 WHERE id = ?1";
-    for envelope in envelopes {
+    for envelope in queued.envelopes {
         db.sql.execute(sql, params![envelope.to_bytes(), message])?;
     }
     group.map_or(Ok(()), |group| group.renew_if_due(db, &Device::open(db)?))
@@ -378,6 +449,12 @@ fn add_part(db: &Transaction, message: i64, number: u32, data: &[u8]) -> Result<
     let sql = "INSERT INTO parts (message, number, data) VALUES (?1, ?2, ?3)";
     db.sql.execute(sql, params![message, number, data])?;
     Ok(())
+}
+
+fn content_of(db: &Transaction, message: i64) -> Result<Content> {
+    let sql = "SELECT content FROM messages WHERE number = ?1";
+    let content: Vec<u8> = db.sql.query_row(sql, [message], |row| row.get(0))?;
+    Content::decode(&content).map_err(|_| Error::Damaged)
 }
 
 fn conversation_of(db: &Transaction, message: i64) -> Result<ConversationId> {

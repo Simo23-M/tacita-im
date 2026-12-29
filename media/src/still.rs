@@ -16,8 +16,8 @@ use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 use crate::{
-    Error, Format, MAX_PREVIEW, MAX_THEIRS, PHOTO_SIDE, PREVIEW_SIDE, Picture, Prepared, Result,
-    STICKER_SIDE, Size, animation, chosen, fit, webp,
+    AVATAR_SIDE, Error, Format, MAX_AVATAR, MAX_PREVIEW, MAX_THEIRS, PHOTO_SIDE, PREVIEW_SIDE,
+    Picture, Prepared, Result, STICKER_SIDE, Size, animation, chosen, fit, webp,
 };
 
 /// Makes a picture chosen by this device's owner ready to be sent. One that moves stays
@@ -46,6 +46,33 @@ pub fn sticker(data: &[u8]) -> Result<Prepared> {
 /// The same as [`prepare_pixels`] for a sticker.
 pub fn sticker_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepared> {
     still_sticker(from_samples(width, height, 4, pixels)?)
+}
+
+/// Makes the picture of a person: the middle of what was chosen, as a small square JPEG. Of
+/// one that moves, the first moment.
+pub fn avatar(data: &[u8]) -> Result<Prepared> {
+    square(chosen::read(data)?)
+}
+
+/// The same as [`prepare_pixels`] for the picture of a person.
+pub fn avatar_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepared> {
+    square(from_samples(width, height, 4, pixels)?)
+}
+
+fn square(image: DynamicImage) -> Result<Prepared> {
+    let (width, height) = (image.width(), image.height());
+    let side = width.min(height);
+    let image = image.crop_imm((width - side) / 2, (height - side) / 2, side, side);
+    let image = on_white(shrink(image, AVATAR_SIDE));
+    Ok(Prepared {
+        format: Format::Jpeg,
+        animated: false,
+        width: image.width(),
+        height: image.height(),
+        reduced: false,
+        data: jpeg_within(&image, &[85, 70, 50, 30, 10], MAX_AVATAR)?.ok_or(Error::TooLarge)?,
+        preview: Vec::new(),
+    })
 }
 
 fn still_sticker(image: DynamicImage) -> Result<Prepared> {
@@ -137,14 +164,18 @@ fn longest_readable((width, height): (u32, u32)) -> u32 {
 pub(crate) fn preview(image: &DynamicImage) -> Result<Vec<u8>> {
     let (width, height) = fit(image.width(), image.height(), PREVIEW_SIDE);
     let small = on_white(image.thumbnail_exact(width, height));
-    // Almost always the first is enough.
-    for quality in [50, 25, 10] {
-        let data = jpeg(&small, quality)?;
-        if data.len() <= MAX_PREVIEW {
-            return Ok(data);
+    Ok(jpeg_within(&small, &[50, 25, 10], MAX_PREVIEW)?.unwrap_or_default())
+}
+
+/// The first quality that takes no more than `max` bytes. Almost always it is the first.
+fn jpeg_within(image: &RgbImage, qualities: &[u8], max: usize) -> Result<Option<Vec<u8>>> {
+    for &quality in qualities {
+        let data = jpeg(image, quality)?;
+        if data.len() <= max {
+            return Ok(Some(data));
         }
     }
-    Ok(Vec::new())
+    Ok(None)
 }
 
 fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>> {

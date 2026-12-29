@@ -8,10 +8,10 @@ use rusqlite::params;
 
 use super::{
     Author, Client, MAX_TEXT, Message, company, conversation_on, destination, files, now,
-    record_at, requests,
+    record_at, requests, set_id,
 };
 use crate::address::QueueId;
-use crate::content::Content;
+use crate::content::{Content, MessageId};
 use crate::delivery::EnvelopeId;
 use crate::device::ConversationId;
 use crate::mailbox::Mailbox;
@@ -53,16 +53,21 @@ impl Client {
     }
 }
 
-/// Keeps a text. `envelope` is what carries it, if it has already left.
+/// Keeps a text. `sent` says what carries it, if it has already left.
 pub(super) fn add(
     db: &Transaction,
     queue: QueueId,
     content: &Content,
-    envelope: Option<EnvelopeId>,
+    sent: Option<(EnvelopeId, MessageId)>,
 ) -> Result<()> {
-    let sql = "INSERT INTO drafts (mailbox, time, content, envelope) VALUES (?1, ?2, ?3, ?4)";
-    let envelope = envelope.map(EnvelopeId::to_bytes);
-    let params = params![queue.to_bytes(), now(), content.encode(), envelope];
+    let sql = "INSERT INTO drafts (mailbox, time, content, envelope, id)
+               VALUES (?1, ?2, ?3, ?4, ?5)";
+    let (envelope, id) = sent.unzip();
+    let (envelope, id) = (
+        envelope.map(EnvelopeId::to_bytes),
+        id.map(MessageId::to_bytes),
+    );
+    let params = params![queue.to_bytes(), now(), content.encode(), envelope, id];
     db.sql.execute(sql, params)?;
     Ok(())
 }
@@ -77,11 +82,13 @@ pub(super) fn read(db: &Transaction, queue: QueueId) -> Result<Vec<Message>> {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .map(|row| {
-            let (number, seconds, content, waiting): (i64, _, Vec<u8>, _) = row?;
+            let (number, seconds, content, waiting): (i64, _, Vec<u8>, bool) = row?;
             Ok(Message {
                 number: -number,
                 outgoing: true,
                 sender: None,
+                id: None,
+                arrived: (!waiting).then_some(false),
                 waiting,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content: Content::decode(&content).map_err(|_| Error::Damaged)?,
@@ -94,17 +101,18 @@ pub(super) fn read(db: &Transaction, queue: QueueId) -> Result<Vec<Message>> {
 /// The other side can be written to: moves what was waiting to the history, and sends it. A
 /// company sends what it may, and the rest after they have written.
 pub(super) fn leave(db: &Transaction, conversation: &ConversationId) -> Result<()> {
-    let sql = "SELECT number, drafts.time, content, envelope IS NOT NULL
+    let sql = "SELECT number, drafts.time, content, envelope IS NOT NULL, drafts.id
                FROM drafts JOIN conversations USING (mailbox)
                WHERE conversations.id = ?1 ORDER BY number";
     let drafts = db
         .sql
         .prepare(sql)?
         .query_map([conversation.as_bytes()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            let id = row.get::<_, Option<_>>(4)?.map(MessageId::from_bytes);
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, id))
         })?
-        .collect::<rusqlite::Result<Vec<(i64, u64, Vec<u8>, bool)>>>()?;
-    for (number, time, content, sent) in drafts {
+        .collect::<rusqlite::Result<Vec<(i64, u64, Vec<u8>, bool, _)>>>()?;
+    for (number, time, content, sent, id) in drafts {
         if !sent && company::left_to_us(db, conversation)? == Some(0) {
             break;
         }
@@ -112,6 +120,8 @@ pub(super) fn leave(db: &Transaction, conversation: &ConversationId) -> Result<(
         let message = record_at(db, conversation, Author::Me, &content, time)?;
         if !sent {
             files::send(db, conversation, message, &content)?;
+        } else if let Some(id) = id {
+            set_id(db, message, id)?;
         }
         db.sql
             .execute("DELETE FROM drafts WHERE number = ?1", [number])?;

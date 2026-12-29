@@ -4,6 +4,8 @@
 //! derived from one random key, and left on the relay. That key travels in the chat
 //! together with what the file is, so only those in the chat can find or read the parts.
 
+use std::num::NonZeroU8;
+
 use openmls::prelude::OpenMlsCrypto as _;
 use openmls_rust_crypto::RustCrypto;
 use openmls_traits::types::{AeadType, HashType};
@@ -55,6 +57,27 @@ pub enum Format {
     Ogg,
 }
 
+/// For how long a photo that can be opened only once stays on the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Viewing {
+    UntilClosed,
+    Seconds(NonZeroU8),
+}
+
+impl Viewing {
+    /// Zero stands for no limit.
+    pub fn from_seconds(seconds: u8) -> Self {
+        NonZeroU8::new(seconds).map_or(Self::UntilClosed, Self::Seconds)
+    }
+
+    pub fn seconds(self) -> u8 {
+        match self {
+            Self::UntilClosed => 0,
+            Self::Seconds(seconds) => seconds.get(),
+        }
+    }
+}
+
 /// Their positions are their numbers: only ever add to the end.
 const KINDS: [Kind; 6] = [
     Kind::Photo,
@@ -87,6 +110,15 @@ impl Format {
 }
 
 impl Kind {
+    pub(crate) fn number(self) -> u8 {
+        let position = KINDS.iter().position(|&kind| kind == self);
+        position.expect("the list is complete") as u8
+    }
+
+    pub(crate) fn from_number(number: u8) -> Option<Self> {
+        KINDS.get(usize::from(number)).copied()
+    }
+
     fn allows(self, format: Format) -> bool {
         use Format::{Gif, Jpeg, M4a, Mp4, Ogg, Png, Webp};
         match self {
@@ -132,6 +164,20 @@ impl About {
         }
         Ok(())
     }
+
+    /// Whether it can be sent to be opened once: a photo, and nothing that would remain
+    /// after it or tell what it is before.
+    pub(crate) fn check_once(&self) -> Result<()> {
+        match self {
+            Self {
+                kind: Kind::Photo,
+                preview,
+                caption,
+                ..
+            } if preview.is_empty() && caption.is_empty() => Ok(()),
+            _ => Err(Error::Malformed),
+        }
+    }
 }
 
 /// A file in a message: what it is, and how to get it.
@@ -173,11 +219,9 @@ impl Media {
     /// Kind, format, sides, duration, size, key, erase key or zeros, length of the preview,
     /// preview, caption.
     pub(crate) fn encode(&self) -> Vec<u8> {
-        let kind = KINDS.iter().position(|&it| it == self.about.kind);
-        let kind = kind.expect("the list is complete") as u8;
         let preview = u16::try_from(self.about.preview.len()).expect("checked");
         [
-            &[kind, self.about.format.number()][..],
+            &[self.about.kind.number(), self.about.format.number()][..],
             &self.about.width.to_be_bytes(),
             &self.about.height.to_be_bytes(),
             &self.about.duration.to_be_bytes(),
@@ -196,7 +240,7 @@ impl Media {
         let [kind, format] = take(&mut rest)?;
         let mut about = About {
             // Perhaps added by a later version.
-            kind: *KINDS.get(usize::from(kind)).ok_or(Error::Unsupported)?,
+            kind: Kind::from_number(kind).ok_or(Error::Unsupported)?,
             format: Format::from_number(format).ok_or(Error::Unsupported)?,
             width: u16::from_be_bytes(take(&mut rest)?),
             height: u16::from_be_bytes(take(&mut rest)?),

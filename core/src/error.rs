@@ -61,6 +61,10 @@ pub enum Error {
     #[error("the file is not on this device")]
     NoFile,
 
+    /// It is from before messages had an id, or has not left yet.
+    #[error("this message cannot be answered")]
+    CannotAnswer,
+
     #[error("the domain is not valid")]
     InvalidDomain,
 

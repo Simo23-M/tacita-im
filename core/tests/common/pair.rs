@@ -31,6 +31,8 @@ pub fn deliver(from: &mut Client, to: &mut Client) -> Vec<Event> {
         let queue = envelope.to.queue();
         events.extend(to.receive(queue, envelope.id, &envelope.payload).unwrap());
     }
+    // They follow every message.
+    events.retain(|event| !matches!(event, Event::Arrived(_)));
     events
 }
 

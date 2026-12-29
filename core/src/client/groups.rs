@@ -10,12 +10,12 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::{
-    Author, Client, Event, calls, company, destination, enqueue, ensure_same_relay, keep, now,
-    record,
+    Author, Client, Event, Queued, calls, company, destination, enqueue, ensure_same_relay, keep,
+    now, record, relays, set_id,
 };
 use crate::address::{QueueAddress, QueueId, RelayAddress};
-use crate::content::{Content, Note, clean_name};
-use crate::delivery::{EnvelopeId, Outbox};
+use crate::content::{Content, MessageId, Note, clean_name};
+use crate::delivery::Outbox;
 use crate::device::groups::{Card, Change, Incoming, MAX_MEMBERS, Roster};
 use crate::device::{ConversationId, Device, Identity};
 use crate::mailbox::{Destination, Mailbox};
@@ -152,8 +152,8 @@ impl Client {
                 return Err(Error::GroupFull);
             }
             let invite = Content::GroupInvite(group.id.clone(), roster.rules.name);
-            enqueue(db, contact, &invite)?;
-            record(db, contact, Author::Me, &invite)?;
+            let id = enqueue(db, contact, &invite)?.id;
+            set_id(db, record(db, contact, Author::Me, &invite)?, id)?;
             Ok(())
         })
     }
@@ -395,11 +395,15 @@ impl Membership {
         db: &Transaction,
         device: &Device,
         content: &Content,
-    ) -> Result<Vec<EnvelopeId>> {
+    ) -> Result<Queued> {
         let others = others(self.active_roster(db, device)?, &device.identity());
         let message = device.encrypt_to_group(&self.id, &content.encode())?;
         let outbox = Outbox::new(db);
-        others.iter().map(|to| outbox.push(to, &message)).collect()
+        let envelopes = others.iter().map(|to| outbox.push(to, &message));
+        Ok(Queued {
+            id: MessageId::of(&message)?,
+            envelopes: envelopes.collect::<Result<_>>()?,
+        })
     }
 
     /// Fails if this device can no longer write here.
@@ -553,8 +557,16 @@ impl Membership {
             Err(error) => return Ok(Some(Event::Refused(error))),
         };
         Ok(Some(match content {
-            Content::Text(_) | Content::Media(_) => {
-                keep(db, &self.id, Author::Member(&author), &content)?;
+            Content::Reply(_, body) if matches!(*body, Content::Spent(_)) => {
+                Event::Refused(Error::Rejected)
+            }
+            Content::Text(_)
+            | Content::Media(_)
+            | Content::Reply(..)
+            | Content::Once(..)
+            | Content::Later => {
+                let id = MessageId::of(message)?;
+                keep(db, &self.id, Author::Member(&author), &content, id)?;
                 Event::Message(self.id.clone(), content)
             }
             Content::GroupCall(room) => {
@@ -573,6 +585,9 @@ impl Membership {
             | Content::Call(_)
             | Content::CallRecord(_)
             | Content::GroupCallRecord(_)
+            | Content::Arrived(_)
+            | Content::Picture(_)
+            | Content::Spent(_)
             | Content::Note(_) => Event::Refused(Error::Rejected),
         }))
     }
@@ -870,6 +885,7 @@ impl Claim {
 fn new_mailbox(db: &Transaction, relay: &RelayAddress, name: &str) -> Result<(Mailbox, Card)> {
     let mailbox = Mailbox::new(relay)?;
     mailbox.save(db)?;
+    relays::used(db, relay)?;
     let card = Card {
         name: clean_name(name),
         destination: mailbox.destination()?,

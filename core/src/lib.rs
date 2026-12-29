@@ -25,6 +25,7 @@ pub mod device;
 pub mod domain;
 mod error;
 pub mod group_call;
+mod hash;
 mod hex;
 pub mod invite;
 pub mod mailbox;

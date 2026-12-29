@@ -8,9 +8,12 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{OptionalExtension as _, params};
 
-use super::{Author, Client, Event, accept, company, create_invite, drafts, now, record_at};
+use super::{
+    Author, Client, Event, accept, company, create_invite, drafts, now, receipts, record_at,
+    relays, set_id,
+};
 use crate::address::{QueueId, RelayAddress};
-use crate::content::{Content, clean_name};
+use crate::content::{Content, MessageId, clean_name};
 use crate::delivery::{EnvelopeId, Inbox, Outbox};
 use crate::device::{Device, Identity};
 use crate::invite::{Invite, PublicId};
@@ -60,6 +63,7 @@ impl Client {
             unpublish(db)?;
             let mailbox = Mailbox::new(relay)?;
             mailbox.save(db)?;
+            relays::used(db, relay)?;
             let sql = "INSERT INTO public_id (mailbox) VALUES (?1)";
             db.sql
                 .execute(sql, [mailbox.address().queue().to_bytes()])?;
@@ -115,7 +119,12 @@ impl Client {
             let sealed = request.encode(&device, &id.destination)?;
             let envelope = Outbox::new(db).push(&id.destination, &sealed)?;
             let content = Content::Text(request.text);
-            drafts::add(db, queue, &content, Some(envelope))?;
+            drafts::add(
+                db,
+                queue,
+                &content,
+                Some((envelope, MessageId::of(&sealed)?)),
+            )?;
             Ok(queue)
         })
     }
@@ -161,7 +170,12 @@ impl Client {
             db.sql
                 .execute(sql, params![conversation.as_bytes(), stranger.name])?;
             let content = Content::Text(stranger.text);
-            record_at(db, &conversation, Author::Peer, &content, stranger.time)?;
+            let message = record_at(db, &conversation, Author::Peer, &content, stranger.time)?;
+            // Only now they learn that it has arrived.
+            if let Some(id) = stranger.id {
+                set_id(db, message, id)?;
+                receipts::owe(db, &conversation, id)?;
+            }
             forget(db, number)?;
             Ok(queue)
         })
@@ -207,10 +221,15 @@ pub(super) fn receive(
         return Ok(Some(None));
     }
     inbox.mark_processed(mark)?;
-    save(db, device, &request).map(Some)
+    save(db, device, &request, MessageId::of(message)?).map(Some)
 }
 
-fn save(db: &Transaction, device: &Device, request: &Request) -> Result<Option<Event>> {
+fn save(
+    db: &Transaction,
+    device: &Device,
+    request: &Request,
+    id: MessageId,
+) -> Result<Option<Event>> {
     let identity = &request.invite.identity;
     if *identity == device.identity() {
         return Err(Error::Rejected);
@@ -232,10 +251,11 @@ fn save(db: &Transaction, device: &Device, request: &Request) -> Result<Option<E
         return Ok(Some(Event::Refused(Error::TooMany)));
     }
     // Only the last one from each, in the same place: insisting gains no attention.
-    let sql = "INSERT INTO requests (identity, name, text, invite, time)
-               VALUES (?1, ?2, ?3, ?4, ?5)
+    let sql = "INSERT INTO requests (identity, name, text, invite, time, id)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                ON CONFLICT (identity) DO UPDATE SET
-               name = excluded.name, text = excluded.text, invite = excluded.invite";
+               name = excluded.name, text = excluded.text, invite = excluded.invite,
+               id = excluded.id";
     db.sql.execute(
         sql,
         params![
@@ -244,6 +264,7 @@ fn save(db: &Transaction, device: &Device, request: &Request) -> Result<Option<E
             request.text,
             request.invite.to_bytes(),
             now(),
+            id.to_bytes(),
         ],
     )?;
     Ok(Some(Event::Request))
@@ -254,16 +275,19 @@ struct Saved {
     name: String,
     text: String,
     time: u64,
+    /// Missing if it arrived before messages had one.
+    id: Option<MessageId>,
 }
 
 fn load(db: &Transaction, number: i64) -> Result<(Saved, Invite)> {
-    let sql = "SELECT identity, name, text, time, invite FROM requests WHERE number = ?1";
+    let sql = "SELECT identity, name, text, time, invite, id FROM requests WHERE number = ?1";
     let row = db.sql.query_row(sql, [number], |row| {
         let saved = Saved {
             identity: Identity::from_bytes(&row.get::<_, Vec<u8>>(0)?),
             name: row.get(1)?,
             text: row.get(2)?,
             time: row.get(3)?,
+            id: row.get::<_, Option<_>>(5)?.map(MessageId::from_bytes),
         };
         Ok((saved, row.get::<_, Vec<u8>>(4)?))
     });

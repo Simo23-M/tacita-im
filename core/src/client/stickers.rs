@@ -1,12 +1,10 @@
 //! The stickers that this device's owner has kept. They never leave the device by
 //! themselves: sending one is sending a file.
 
-use openmls::prelude::OpenMlsCrypto as _;
-use openmls_rust_crypto::RustCrypto;
-use openmls_traits::types::HashType;
 use rusqlite::{OptionalExtension as _, params};
 
 use super::Client;
+use crate::hash::sha256;
 use crate::media::Format;
 use crate::{Error, Result};
 
@@ -54,9 +52,7 @@ impl Client {
         if data.is_empty() || data.len() > MAX_STICKER {
             return Err(Error::TooLong);
         }
-        let hash = RustCrypto::default()
-            .hash(HashType::Sha2_256, data)
-            .map_err(|_| Error::Crypto("hash a sticker"))?;
+        let hash = sha256(data)?;
         self.store.transaction(|db| {
             let sql = "INSERT INTO stickers (hash, format, width, height, data, used)
                        VALUES (?1, ?2, ?3, ?4, ?5,

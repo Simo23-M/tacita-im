@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::call::{CallSecret, RoomId, Side};
 use tacita_core::client::calls::IncomingCall;
-use tacita_core::client::files::{Direction, Outcome, Work};
+use tacita_core::client::files::{Direction, Manner, Outcome, Work};
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
-use tacita_core::content::{CallOutcome, Content};
+use tacita_core::content::CallOutcome;
 use tacita_core::device::ConversationId;
 use tacita_core::domain::Domain;
 use tacita_core::invite::{Invite, PublicId};
@@ -253,6 +253,27 @@ impl Messenger {
         Ok(())
     }
 
+    /// See [`Client::set_profile_name`].
+    pub fn set_profile_name(&self, name: &str) -> Result<()> {
+        self.with_client(|client| client.set_profile_name(name))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::set_profile_picture`].
+    pub fn set_profile_picture(&self, picture: &[u8]) -> Result<()> {
+        self.with_client(|client| client.set_profile_picture(picture))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Adds a relay to those to propose. Saves nothing if it does not answer, so that nobody
+    /// finds out only when they need it. See [`Client::add_relay`].
+    pub fn add_relay(&self, relay: &RelayAddress) -> Result<()> {
+        Connection::new(relay).check()?;
+        self.with_client(|client| client.add_relay(relay))
+    }
+
     /// Creates a group with only this device in it. Saves nothing if the relay does not
     /// answer. Returns the queue that identifies it.
     pub fn create_group(
@@ -320,6 +341,13 @@ impl Messenger {
         Ok(())
     }
 
+    /// Answers a message. See [`Client::reply`].
+    pub fn reply(&self, conversation: &ConversationId, to: i64, text: &str) -> Result<()> {
+        self.with_client(|client| client.reply(conversation, to, text))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Saves a file, which leaves as soon as the relay can be reached, followed by the
     /// message that tells of it. See [`Client::send_file`].
     pub fn send_file(
@@ -327,11 +355,20 @@ impl Messenger {
         conversation: &ConversationId,
         about: About,
         data: &[u8],
+        manner: Manner,
     ) -> Result<()> {
         self.0.check_files(conversation)?;
-        self.with_client(|client| client.send_file(conversation, about, data))?;
+        self.with_client(|client| client.send_file(conversation, about, data, manner))?;
         self.0.alarm.ring();
         Ok(())
+    }
+
+    /// See [`Client::open_once`].
+    pub fn open_once(&self, message: i64) -> Result<Vec<u8>> {
+        let data = self.with_client(|client| client.open_once(message))?;
+        // Perhaps the relay still has it.
+        self.0.alarm.ring();
+        Ok(data)
     }
 
     /// See [`Client::fetch_file`].
@@ -780,10 +817,10 @@ impl Shared {
         } else if let Some(event) = event {
             if matches!(
                 event,
-                Event::Connected(_) | Event::Group(_) | Event::Message(_, Content::Media(_))
+                Event::Connected(_) | Event::Group(_) | Event::Message(..)
             ) {
-                // Perhaps a name was waiting to be sent, a change to be made or a file to
-                // be fetched.
+                // Perhaps a name was waiting to be sent, a change to be made, a file to be
+                // fetched or the message to be confirmed.
                 self.alarm.ring();
             }
             self.received(event);

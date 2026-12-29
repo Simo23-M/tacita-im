@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_8.sql"),
     include_str!("schema_9.sql"),
     include_str!("schema_10.sql"),
+    include_str!("schema_11.sql"),
 ];
 
 /// What unlocks the database. Deliberately without `Debug`.
@@ -217,6 +218,35 @@ mod tests {
         let sql = "SELECT seen FROM mailboxes";
         let seen = store.connection.query_row(sql, [], |row| row.get(0));
         assert_eq!(seen, Ok(7));
+    }
+
+    #[test]
+    fn the_profile_and_the_relays_begin_with_what_was_used_last() {
+        let connection = connect(Path::new(IN_MEMORY)).unwrap();
+        unlock(&connection, &Secret::Key([0; 32])).unwrap();
+        let mut store = Store { connection };
+        store.upgrade(&MIGRATIONS[..10]).unwrap();
+        for (queue, relay, name) in [
+            (1, "a@one", "Ann"),
+            (2, "a@two", "Anna"),
+            (3, "a@one", ""),
+            (4, "without-key", ""),
+        ] {
+            let sql = "INSERT INTO mailboxes
+                       (queue, relay, read_key, private_key, public_key, own_name)
+                       VALUES (?1, ?2, x'02', x'03', x'04', ?3)";
+            let queue = vec![queue as u8];
+            let row = rusqlite::params![queue, relay, name];
+            store.connection.execute(sql, row).unwrap();
+        }
+        store.upgrade(MIGRATIONS).unwrap();
+        let sql = "SELECT name, picture, receipts, (SELECT group_concat(address) FROM relays)
+                   FROM profile";
+        let row = store.connection.query_row(sql, [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        });
+        let expected = ("Anna".into(), Vec::new(), true, "a@one,a@two".into());
+        assert_eq!(row, Ok::<(String, Vec<u8>, bool, String), _>(expected));
     }
 
     #[test]

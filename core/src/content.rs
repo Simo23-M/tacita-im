@@ -3,12 +3,16 @@
 //! To add a kind, add a variant to [`Content`] and a number below. The compiler
 //! then points out `encode` and `client.rs`; `decode` needs a new arm too. Never
 //! reuse a number.
+//!
+//! What number to choose says what older versions do with it. They ignore those up to 63,
+//! and show those from 64 to 127 as a message that they cannot read.
 
 use crate::call::{CallSecret, RoomId};
 use crate::device::{ConversationId, Identity};
 use crate::domain::Domain;
+use crate::hash::sha256;
 use crate::mailbox::Destination;
-use crate::media::Media;
+use crate::media::{Kind, Media, Viewing};
 use crate::{Error, Result};
 
 const TEXT: u8 = 0;
@@ -20,6 +24,13 @@ const GROUP_JOIN: u8 = 5;
 const COMPANY: u8 = 6;
 const MEDIA: u8 = 7;
 const CALL: u8 = 8;
+const ARRIVED: u8 = 9;
+const PICTURE: u8 = 10;
+const REPLY: u8 = 64;
+const ONCE: u8 = 65;
+/// Those still free for messages of later versions.
+const FIRST_LATER: u8 = 66;
+const LAST_LATER: u8 = 127;
 /// Kept in the history of this device. Refused if it arrives from outside.
 const NOTE: u8 = 128;
 /// The same.
@@ -27,12 +38,40 @@ const CALL_RECORD: u8 = 129;
 /// The same.
 pub(crate) const GROUP_CALL_RECORD: u8 = 130;
 
+/// The same.
+const LATER: u8 = 131;
+/// The same.
+const SPENT: u8 = 132;
+
 /// The first byte of a call: between two people, or in a group.
 const PAIR: u8 = 0;
 const GROUP: u8 = 1;
 
 /// Longest name, in characters.
 const MAX_NAME: usize = 60;
+/// Largest picture of a person, in bytes: it travels in the envelope.
+pub const MAX_PICTURE: usize = 24 * 1024;
+
+/// What both sides call a message. It comes from the message as it travels, encrypted, so
+/// that also those of older versions have one, and nothing has to be added to them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct MessageId([u8; 16]);
+
+impl MessageId {
+    /// `sealed` as it comes from MLS, which never encrypts twice in the same way.
+    pub(crate) fn of(sealed: &[u8]) -> Result<Self> {
+        let hash = sha256(sealed)?;
+        Ok(Self(*hash.first_chunk().expect("a hash is longer")))
+    }
+
+    pub(crate) fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -59,6 +98,21 @@ pub enum Content {
     /// The sender has started a call in this group, and whoever wants can enter its room.
     /// See ADR 0031.
     GroupCall(RoomId),
+    /// These messages from the recipient have arrived on the device of the sender. See
+    /// ADR 0035.
+    Arrived(Vec<MessageId>),
+    /// What the sender looks like, a JPEG, or nothing. See ADR 0036.
+    Picture(Vec<u8>),
+    /// A text or a file that answers another message of the same chat. Only its id: each
+    /// device shows what it has itself, so nobody can put words in the mouth of others.
+    Reply(MessageId, Box<Content>),
+    /// A photo that can be opened once, and for how long. See ADR 0038.
+    Once(Media, Viewing),
+    /// A message from a later version, which this one cannot read. Never sent.
+    Later,
+    /// What remains of a file that could be opened once. Never sent: each device writes its
+    /// own.
+    Spent(Kind),
     /// How a call went. Never sent: each device writes its own.
     CallRecord(CallOutcome),
     /// The same for a call in a group.
@@ -123,6 +177,38 @@ impl PastGroupCall {
 }
 
 impl Content {
+    /// What there is to read or see, whether it answers something or not.
+    pub fn body(&self) -> &Self {
+        match self {
+            Self::Reply(_, body) => body,
+            content => content,
+        }
+    }
+
+    /// The message that this one answers.
+    pub fn answers(&self) -> Option<MessageId> {
+        match self {
+            Self::Reply(id, _) => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// The file of this message, if it has one.
+    pub fn media(&self) -> Option<&Media> {
+        match self.body() {
+            Self::Media(media) | Self::Once(media, _) => Some(media),
+            _ => None,
+        }
+    }
+
+    /// The same with another body.
+    pub(crate) fn with_body(self, body: Self) -> Self {
+        match self {
+            Self::Reply(id, _) => Self::Reply(id, Box::new(body)),
+            _ => body,
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let (kind, data) = match self {
             Self::Text(text) => (TEXT, text.clone().into_bytes()),
@@ -137,6 +223,15 @@ impl Content {
             Self::Media(media) => (MEDIA, media.encode()),
             Self::Call(secret) => (CALL, [&[PAIR], secret.encode().as_slice()].concat()),
             Self::GroupCall(room) => (CALL, [&[GROUP][..], &room.to_bytes()].concat()),
+            Self::Arrived(ids) => (ARRIVED, ids.iter().flat_map(|id| id.0).collect()),
+            Self::Picture(picture) => (PICTURE, picture.clone()),
+            Self::Reply(id, body) => (REPLY, [&id.0[..], &body.encode()].concat()),
+            Self::Once(media, viewing) => (
+                ONCE,
+                [&[viewing.seconds()], media.encode().as_slice()].concat(),
+            ),
+            Self::Later => (LATER, Vec::new()),
+            Self::Spent(kind) => (SPENT, vec![kind.number()]),
             Self::CallRecord(outcome) => (CALL_RECORD, outcome.encode()),
             Self::GroupCallRecord(call) => (GROUP_CALL_RECORD, call.encode()),
             Self::Note(note) => (NOTE, note.encode()),
@@ -144,7 +239,8 @@ impl Content {
         [&[kind], data.as_slice()].concat()
     }
 
-    /// Fails with [`Error::Unsupported`] for a kind added by a later version.
+    /// Fails with [`Error::Unsupported`] for a kind added by a later version, unless it is a
+    /// message: that is [`Content::Later`].
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let (kind, data) = bytes.split_first().ok_or(Error::Malformed)?;
         match *kind {
@@ -165,7 +261,10 @@ impl Content {
                 let (domain, proof) = read_prefixed(data)?;
                 Ok(Self::Company(read_text(domain)?.parse()?, proof.to_vec()))
             }
-            MEDIA => Media::decode(data).map(Self::Media),
+            MEDIA => match Media::decode(data) {
+                Err(Error::Unsupported) => Ok(Self::Later),
+                media => media.map(Self::Media),
+            },
             CALL => match data.split_first() {
                 Some((&PAIR, secret)) => CallSecret::decode(secret).map(Self::Call),
                 Some((&GROUP, room)) => {
@@ -174,6 +273,45 @@ impl Content {
                 }
                 Some(_) => Err(Error::Unsupported),
                 None => Err(Error::Malformed),
+            },
+            ARRIVED => {
+                let (ids, []) = data.as_chunks() else {
+                    return Err(Error::Malformed);
+                };
+                Ok(Self::Arrived(ids.iter().copied().map(MessageId).collect()))
+            }
+            PICTURE => Ok(Self::Picture(data.to_vec())),
+            REPLY => {
+                let (id, body) = data.split_first_chunk().ok_or(Error::Malformed)?;
+                match Self::decode(body)? {
+                    // Without its body there is nothing to answer with.
+                    Self::Later => Ok(Self::Later),
+                    body @ (Self::Text(_) | Self::Media(_) | Self::Once(..) | Self::Spent(_)) => {
+                        Ok(Self::Reply(MessageId(*id), Box::new(body)))
+                    }
+                    _ => Err(Error::Malformed),
+                }
+            }
+            ONCE => {
+                let (&seconds, media) = data.split_first().ok_or(Error::Malformed)?;
+                match Media::decode(media) {
+                    Err(Error::Unsupported) => Ok(Self::Later),
+                    media => {
+                        let media = media?;
+                        match media.about.check_once() {
+                            Ok(()) => Ok(Self::Once(media, Viewing::from_seconds(seconds))),
+                            // Perhaps a later version allows it.
+                            Err(_) => Ok(Self::Later),
+                        }
+                    }
+                }
+            }
+            LATER | FIRST_LATER..=LAST_LATER => Ok(Self::Later),
+            SPENT => match data {
+                &[kind] => Kind::from_number(kind)
+                    .map(Self::Spent)
+                    .ok_or(Error::Damaged),
+                _ => Err(Error::Malformed),
             },
             CALL_RECORD => CallOutcome::decode(data).map(Self::CallRecord),
             GROUP_CALL_RECORD => PastGroupCall::decode(data).map(Self::GroupCallRecord),
@@ -319,6 +457,25 @@ mod tests {
         let (media, _) = Media::new(crate::media::photo(), 5, false).unwrap();
         check(Content::Media(media));
         check(Content::Call(CallSecret::new().unwrap()));
+        let ids = [1, 2].map(|byte| MessageId([byte; 16]));
+        check(Content::Arrived(ids.to_vec()));
+        check(Content::Picture(vec![1, 2, 3]));
+        check(Content::Picture(Vec::new()));
+        let mut bare = crate::media::photo();
+        bare.preview.clear();
+        bare.caption.clear();
+        let (media, _) = Media::new(bare, 5, false).unwrap();
+        let bodies = [
+            Content::Text("sì".into()),
+            Content::Once(media.clone(), Viewing::UntilClosed),
+            Content::Once(media, Viewing::from_seconds(10)),
+            Content::Spent(Kind::Photo),
+        ];
+        for body in bodies {
+            check(body.clone());
+            check(Content::Reply(ids[0], Box::new(body)));
+        }
+        check(Content::Later);
         let room = RoomId::new().unwrap();
         check(Content::GroupCall(room));
         for (over, talked) in [(false, 0), (true, 70_000)] {
@@ -365,6 +522,20 @@ mod tests {
         assert_eq!(clean_name(&cut_at_a_space), "a".repeat(59));
     }
 
+    /// What a version from before them does not show, and what it says that it cannot show.
+    #[test]
+    fn numbers_say_what_older_versions_do() {
+        for kind in [ARRIVED, PICTURE] {
+            assert!(kind < 64);
+        }
+        for kind in [REPLY, ONCE, FIRST_LATER, LAST_LATER] {
+            assert!((64..128).contains(&kind));
+        }
+        assert!(Content::decode(&[63, 1]).err() == Some(Error::Unsupported));
+        assert!(Content::decode(&[FIRST_LATER, 1]) == Ok(Content::Later));
+        assert!(Content::decode(&[LAST_LATER]) == Ok(Content::Later));
+    }
+
     #[test]
     fn bad_content_is_reported() {
         let error = |bytes: &[u8]| Content::decode(bytes).err();
@@ -379,6 +550,10 @@ mod tests {
         assert_eq!(error(&[COMPANY, 9, b'a']), Some(Error::Malformed));
         assert_eq!(error(&[COMPANY, 1, b'a']), Some(Error::InvalidDomain));
         assert_eq!(error(&[MEDIA, 0]), Some(Error::Malformed));
+        assert_eq!(error(&[ONCE]), Some(Error::Malformed));
+        assert_eq!(error(&[REPLY, 1, 2]), Some(Error::Malformed));
+        assert_eq!(error(&[ARRIVED, 1, 2]), Some(Error::Malformed));
+        assert_eq!(error(&[SPENT]), Some(Error::Malformed));
         assert_eq!(error(&[CALL]), Some(Error::Malformed));
         assert_eq!(error(&[CALL, PAIR, 1]), Some(Error::Malformed));
         assert_eq!(error(&[CALL, GROUP, 1]), Some(Error::Malformed));
