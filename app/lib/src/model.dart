@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'badge.dart';
 import 'browser/link.dart';
+import 'browser/remote.dart';
 import 'calls.dart';
 import 'journal.dart';
 import 'rust/api.dart';
@@ -79,6 +80,21 @@ class AppModel extends ChangeNotifier {
   List<ContactRequest> requests = const [];
   ConnectionStatus connection = ConnectionStatus.online;
 
+  /// Whether this person exists for the others.
+  UserState user = UserState.unneeded;
+  bool _later = false;
+
+  /// Whether to show nothing but how to register. A page in a browser leaves it to the
+  /// device.
+  bool get mustRegister =>
+      user == UserState.missing && !_later && tacita is! RemoteTacita;
+
+  /// Until the app starts again.
+  void registerLater() {
+    _later = true;
+    notifyListeners();
+  }
+
   /// The device cannot save new messages, or read the ones it has.
   bool storageFailing = false;
 
@@ -148,8 +164,11 @@ class AppModel extends ChangeNotifier {
         if (_disposed) return;
         final requests = await tacita.requests();
         if (_disposed) return;
+        final user = await tacita.user();
+        if (_disposed) return;
         chats = read;
         this.requests = requests;
+        this.user = user;
         notifyListeners();
         browser.tell(AppUpdate.chats);
         await _updateNotifications(read, first: first);
@@ -190,7 +209,10 @@ class AppModel extends ChangeNotifier {
   bool get shouldAskBackground {
     final status = background;
     if (status == null || status.asked || status.on || !attended) return false;
-    return (chats?.isNotEmpty ?? false) || requests.isNotEmpty;
+    if (mustRegister) return false;
+    return user == UserState.registered ||
+        (chats?.isNotEmpty ?? false) ||
+        requests.isNotEmpty;
   }
 
   Future<void> answerBackground({required bool wanted}) async {

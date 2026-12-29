@@ -64,10 +64,14 @@ impl Messenger {
         self.change(Client::drop_nickname)
     }
 
-    /// Looks for a nickname on every relay that this device knows. Each of them learns that
-    /// it was looked for, but not which one it was, unless it can guess it.
+    /// Looks for a nickname on the global relay or, if there is none, on every relay that
+    /// this device knows. Each of them learns that it was looked for, but not which one it
+    /// was, unless it can guess it.
     pub fn find(&self, name: &Nickname) -> Result<Vec<Answer>> {
-        let relays = self.with_client(Client::relays)?;
+        let mut relays = self.with_client(Client::relays)?;
+        if relays.iter().any(|known| known.global) {
+            relays.retain(|known| known.global);
+        }
         let ask = |relay: &RelayAddress| -> Result<Option<Found>> {
             let connection = Connection::new(relay);
             let Some(record) = connection.find_name(nickname::id(relay, name)?)? else {

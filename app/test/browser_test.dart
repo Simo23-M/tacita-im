@@ -88,7 +88,7 @@ void main() {
       const CodeInfo(host: 'h', kind: CodeKind.publicId),
       const ContactRequest(id: 1, name: 'n', text: 't', time: 2, seen: true),
       const DnsRecord(name: 'n', value: 'v'),
-      const KnownRelay(address: 'k@h', host: 'h', chats: 2, builtIn: true),
+      const KnownRelay(address: 'k@h', host: 'h', chats: 2, global: true),
       Profile(name: 'n', picture: Uint8List.fromList([4]), receipts: true),
       Draft(
         kind: FileKind.sticker,

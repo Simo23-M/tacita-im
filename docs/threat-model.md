@@ -49,9 +49,9 @@ the app shows it in full.
 **A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
 scale, or write to people who never agreed to be contacted. Whoever creates a
 [public id](adr/0027-public-ids.md) agrees, until they remove it: strangers can then send
-one short request each, and at most 100 wait. The same goes for whoever takes a
-[nickname](adr/0040-nicknames.md). Only a whole one can be looked for, and each address can
-do it 100 times an hour.
+one short request each, and at most 100 wait. The same goes for whoever has a
+[nickname](adr/0040-nicknames.md), which is every [user](adr/0041-users.md). Only a whole one
+can be looked for, and each address can do it 100 times an hour.
 
 **A thief with a locked device.** Must not read local history without unlocking it.
 Where a passphrase protects it, a weak one can be guessed offline.
@@ -87,8 +87,9 @@ These limits must be stated plainly to users.
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. In a group, also which address watches which camera. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md), [ADR 0034](adr/0034-group-video.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
-| A relay where you have a nickname | That someone at your IP address holds it. It is not told the nickname, but can guess it by trying ([ADR 0040](adr/0040-nicknames.md)) |
-| Every relay you know, when you search | That your IP address is looking for a nickname, and which one if it can guess it |
+| The global relay | That a user exists, from the day they register until they delete themselves, how many there are, and the IP addresses each comes from. Not their name or picture ([ADR 0041](adr/0041-users.md)) |
+| The relay where you have a nickname, which is the global one if there is one | That someone at your IP address holds it. It is not told the nickname, but can guess it by trying ([ADR 0040](adr/0040-nicknames.md)) |
+| The global relay or, without one, every relay you know, when you search | That your IP address is looking for a nickname, and which one if it can guess it |
 | Your relay, if you have several devices | Their IP addresses, and likely that they are of one person: the same messages go to all. In a call, how many devices ring ([ADR 0039](adr/0039-devices.md)) |
 | The relay, when a browser is linked | That two IP addresses are the phone and the browser of one person, when, and how much passes between them |
 | Phone directory (opt-in, not built) | Which phone numbers are registered |

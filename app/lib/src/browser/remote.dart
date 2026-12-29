@@ -369,6 +369,9 @@ class RemoteTacita implements Tacita {
   Future<void> deletePublicId() => _ask('deletePublicId');
 
   @override
+  Future<UserState> user() async => UserState.values.byName(await _ask('user'));
+
+  @override
   Future<NicknameInfo> nickname() => _ask('nickname');
 
   @override

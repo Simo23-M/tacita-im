@@ -1,6 +1,6 @@
 # 0040: Nicknames
 
-Status: accepted for development
+Status: accepted for development. Changed by [0041](0041-users.md) for apps with a global relay
 
 ## Context
 

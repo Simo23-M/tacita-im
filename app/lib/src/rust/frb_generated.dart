@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 314976498;
+  int get rustContentHash => 1159309166;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -332,6 +332,7 @@ abstract class RustLibApi extends BaseApi {
   Future<Tacita> crateApiTacitaOpen({
     required String path,
     required List<int> key,
+    String? global,
   });
 
   Future<void> crateApiTacitaOpenGroup({
@@ -565,6 +566,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Stream<AppUpdate> crateApiTacitaUpdates({required Tacita that});
+
+  Future<UserState> crateApiTacitaUser({required Tacita that});
 
   List<String> crateApiCoreTroubles();
 
@@ -2658,6 +2661,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<Tacita> crateApiTacitaOpen({
     required String path,
     required List<int> key,
+    String? global,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2665,6 +2669,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(path, serializer);
           sse_encode_list_prim_u_8_loose(key, serializer);
+          sse_encode_opt_String(global, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2678,14 +2683,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_problem,
         ),
         constMeta: kCrateApiTacitaOpenConstMeta,
-        argValues: [path, key],
+        argValues: [path, key, global],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiTacitaOpenConstMeta =>
-      const TaskConstMeta(debugName: "Tacita_open", argNames: ["path", "key"]);
+  TaskConstMeta get kCrateApiTacitaOpenConstMeta => const TaskConstMeta(
+    debugName: "Tacita_open",
+    argNames: ["path", "key", "global"],
+  );
 
   @override
   Future<void> crateApiTacitaOpenGroup({
@@ -4380,6 +4387,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<UserState> crateApiTacitaUser({required Tacita that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 104,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_user_state,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaUserConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaUserConstMeta =>
+      const TaskConstMeta(debugName: "Tacita_user", argNames: ["that"]);
+
+  @override
   List<String> crateApiCoreTroubles() {
     return handler.executeSync(
       SyncTask(
@@ -4388,7 +4426,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 105,
           )!;
         },
         codec: SseCodec(
@@ -4414,7 +4452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 106,
             port: port_,
           );
         },
@@ -5046,7 +5084,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       address: dco_decode_String(arr[0]),
       host: dco_decode_String(arr[1]),
       chats: dco_decode_u_32(arr[2]),
-      builtIn: dco_decode_bool(arr[3]),
+      global: dco_decode_bool(arr[3]),
     );
   }
 
@@ -5479,6 +5517,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void dco_decode_unit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return;
+  }
+
+  @protected
+  UserState dco_decode_user_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return UserState.values[raw as int];
   }
 
   @protected
@@ -6150,12 +6194,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_address = sse_decode_String(deserializer);
     var var_host = sse_decode_String(deserializer);
     var var_chats = sse_decode_u_32(deserializer);
-    var var_builtIn = sse_decode_bool(deserializer);
+    var var_global = sse_decode_bool(deserializer);
     return KnownRelay(
       address: var_address,
       host: var_host,
       chats: var_chats,
-      builtIn: var_builtIn,
+      global: var_global,
     );
   }
 
@@ -6768,6 +6812,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UserState sse_decode_user_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return UserState.values[inner];
+  }
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
@@ -7355,7 +7406,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.address, serializer);
     sse_encode_String(self.host, serializer);
     sse_encode_u_32(self.chats, serializer);
-    sse_encode_bool(self.builtIn, serializer);
+    sse_encode_bool(self.global, serializer);
   }
 
   @protected
@@ -7941,6 +7992,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_user_state(UserState self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
@@ -8124,7 +8181,7 @@ class TacitaImpl extends RustOpaque implements Tacita {
   );
 
   /// Creates the public id. If there is one already, it stops working, and the new one is
-  /// on the same relay if `relay` is empty.
+  /// on the same relay if `relay` is empty. Of a user it is always on the global relay.
   Future<void> createPublicId({required String relay}) => RustLib.instance.api
       .crateApiTacitaCreatePublicId(that: this, relay: relay);
 
@@ -8151,7 +8208,8 @@ class TacitaImpl extends RustOpaque implements Tacita {
   Future<List<OwnDevice>> devices() =>
       RustLib.instance.api.crateApiTacitaDevices(that: this);
 
-  /// Anyone can take the nickname then. The public id remains.
+  /// Anyone can take the nickname then. The public id remains, except on the global relay:
+  /// there this deletes the user.
   Future<void> dropNickname() =>
       RustLib.instance.api.crateApiTacitaDropNickname(that: this);
 
@@ -8492,7 +8550,8 @@ class TacitaImpl extends RustOpaque implements Tacita {
     stride: stride,
   );
 
-  /// Looks for a nickname on all the relays that this device knows.
+  /// Looks for a nickname on the global relay or, if there is none, on all those that this
+  /// device knows.
   Future<SearchResult> search({required String name}) =>
       RustLib.instance.api.crateApiTacitaSearch(that: this, name: name);
 
@@ -8618,4 +8677,7 @@ class TacitaImpl extends RustOpaque implements Tacita {
   /// and no change is missed.
   Stream<AppUpdate> updates() =>
       RustLib.instance.api.crateApiTacitaUpdates(that: this);
+
+  Future<UserState> user() =>
+      RustLib.instance.api.crateApiTacitaUser(that: this);
 }

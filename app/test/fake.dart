@@ -535,6 +535,9 @@ class FakeTacita implements Tacita {
     required int side,
   }) async => faces.contains(chat) ? _picture : null;
 
+  /// Where people register, if there is such a relay.
+  String? globalRelay;
+
   /// The first is the one to propose.
   final relayList = [goodRelay];
 
@@ -545,7 +548,7 @@ class FakeTacita implements Tacita {
         address: address,
         host: address.split('@').last,
         chats: address == goodRelay ? chatList.length : 0,
-        builtIn: false,
+        global: address == globalRelay,
       ),
   ]);
 
@@ -789,6 +792,13 @@ class FakeTacita implements Tacita {
   final searches = <String>[];
 
   @override
+  Future<UserState> user() async => _answer(switch (ownNickname) {
+    _ when globalRelay == null => UserState.unneeded,
+    NicknameInfo(name: _?, lost: false) => UserState.registered,
+    _ => UserState.missing,
+  });
+
+  @override
   Future<NicknameInfo> nickname() async => _answer(ownNickname);
 
   @override
@@ -799,15 +809,16 @@ class FakeTacita implements Tacita {
     _answer(null);
     if (name.length < 3) throw Problem.invalidNickname;
     if (people.containsKey(name)) throw Problem.nicknameTaken;
-    if (ownNickname.host == null && relay != goodRelay) {
+    if (globalRelay == null && ownNickname.host == null && relay != goodRelay) {
       throw Problem.invalidRelay;
     }
     ownNickname = NicknameInfo(
       name: name,
-      host: 'relay.example',
+      host: globalRelay == null ? 'relay.example' : 'global',
       here: true,
       lost: false,
     );
+    if (globalRelay != null) ownId ??= 'TACITA:FIRST';
   }
 
   @override

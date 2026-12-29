@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 314976498;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1159309166;
 
 // Section: executor
 
@@ -2974,10 +2974,11 @@ fn wire__crate__api__Tacita_open_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_key = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_global = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::Problem>((move || {
-                    let output_ok = crate::api::Tacita::open(api_path, api_key)?;
+                    let output_ok = crate::api::Tacita::open(api_path, api_key, api_global)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -5336,6 +5337,55 @@ fn wire__crate__api__Tacita_updates_impl(
         },
     )
 }
+fn wire__crate__api__Tacita_user_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Tacita_user",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Tacita>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::Problem>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::Tacita::user(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__core_troubles_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6048,12 +6098,12 @@ impl SseDecode for crate::api::KnownRelay {
         let mut var_address = <String>::sse_decode(deserializer);
         let mut var_host = <String>::sse_decode(deserializer);
         let mut var_chats = <u32>::sse_decode(deserializer);
-        let mut var_builtIn = <bool>::sse_decode(deserializer);
+        let mut var_global = <bool>::sse_decode(deserializer);
         return crate::api::KnownRelay {
             address: var_address,
             host: var_host,
             chats: var_chats,
-            built_in: var_builtIn,
+            global: var_global,
         };
     }
 }
@@ -6735,6 +6785,19 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for crate::api::UserState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::UserState::Unneeded,
+            1 => crate::api::UserState::Missing,
+            2 => crate::api::UserState::Registered,
+            _ => unreachable!("Invalid variant for UserState: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for usize {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -6853,7 +6916,8 @@ fn pde_ffi_dispatcher_primary_impl(
         100 => wire__crate__api__Tacita_take_nickname_impl(port, ptr, rust_vec_len, data_len),
         102 => wire__crate__api__Tacita_unlink_device_impl(port, ptr, rust_vec_len, data_len),
         103 => wire__crate__api__Tacita_updates_impl(port, ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__prepare_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__Tacita_user_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__prepare_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6869,7 +6933,7 @@ fn pde_ffi_dispatcher_sync_impl(
         17 => wire__crate__api__Tacita_close_browser_impl(ptr, rust_vec_len, data_len),
         96 => wire__crate__api__Tacita_speaking_impl(ptr, rust_vec_len, data_len),
         101 => wire__crate__api__Tacita_tell_browser_impl(ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__core_troubles_impl(ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__core_troubles_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7491,7 +7555,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::KnownRelay {
             self.address.into_into_dart().into_dart(),
             self.host.into_into_dart().into_dart(),
             self.chats.into_into_dart().into_dart(),
-            self.built_in.into_into_dart().into_dart(),
+            self.global.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7806,6 +7870,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::Sticker {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Sticker {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::Sticker> for crate::api::Sticker {
     fn into_into_dart(self) -> crate::api::Sticker {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::UserState {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Unneeded => 0.into_dart(),
+            Self::Missing => 1.into_dart(),
+            Self::Registered => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::UserState {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::UserState> for crate::api::UserState {
+    fn into_into_dart(self) -> crate::api::UserState {
         self
     }
 }
@@ -8334,7 +8415,7 @@ impl SseEncode for crate::api::KnownRelay {
         <String>::sse_encode(self.address, serializer);
         <String>::sse_encode(self.host, serializer);
         <u32>::sse_encode(self.chats, serializer);
-        <bool>::sse_encode(self.built_in, serializer);
+        <bool>::sse_encode(self.global, serializer);
     }
 }
 
@@ -8908,6 +8989,23 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::UserState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::UserState::Unneeded => 0,
+                crate::api::UserState::Missing => 1,
+                crate::api::UserState::Registered => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
 }
 
 impl SseEncode for usize {

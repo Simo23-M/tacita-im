@@ -25,7 +25,8 @@ There are no dates. A phase ends when its exit criterion is met.
   [almost any format](adr/0030-formats.md).
 - **Phase 4, in advance:** [writing before the other person joins](adr/0026-first-messages.md)
   and [public ids](adr/0027-public-ids.md), and finding people by a
-  [nickname](adr/0040-nicknames.md).
+  [nickname](adr/0040-nicknames.md). Everyone [registers](adr/0041-users.md) on the global
+  relay, once it has an address.
 - **Phase 6, in advance:** [voice](adr/0028-calls.md) and [video calls](adr/0029-video-calls.md)
   between two people, and [calls in groups](adr/0031-group-calls.md), with
   [cameras](adr/0034-group-video.md) too.

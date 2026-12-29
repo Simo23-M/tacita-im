@@ -20,7 +20,7 @@ pub const ENVELOPE_DAYS: u32 = 30;
 /// A queue whose owner never returns is deleted after this many days.
 pub const QUEUE_DAYS: u32 = 90;
 /// A name that nobody renews is free again after this many days: as many as the queue it
-/// leads to lasts.
+/// leads to lasts. Not with [`Store::keep_names`].
 pub const NAME_DAYS: u32 = QUEUE_DAYS;
 /// Size limit of the whole database.
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -60,9 +60,18 @@ pub struct Store {
     connection: Connection,
     /// The last day on which expired data was deleted.
     cleaned: Option<u32>,
+    names_last: bool,
 }
 
 impl Store {
+    /// Names no longer expire: on this relay they are those of the users.
+    pub fn keep_names(self) -> Self {
+        Self {
+            names_last: true,
+            ..self
+        }
+    }
+
     /// Opens the database, creating it if missing. Only one relay can use it.
     pub fn open(path: &Path) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         create_file(path)?;
@@ -79,6 +88,7 @@ impl Store {
         Ok(Self {
             connection: prepare(connection, MIGRATIONS, MAX_BYTES)?,
             cleaned: None,
+            names_last: false,
         })
     }
 
@@ -303,10 +313,12 @@ impl Store {
             "DELETE FROM queues WHERE used < ?1",
             [today.saturating_sub(QUEUE_DAYS)],
         )?;
-        transaction.execute(
-            "DELETE FROM names WHERE renewed < ?1",
-            [today.saturating_sub(NAME_DAYS)],
-        )?;
+        if !self.names_last {
+            transaction.execute(
+                "DELETE FROM names WHERE renewed < ?1",
+                [today.saturating_sub(NAME_DAYS)],
+            )?;
+        }
         transaction.commit()?;
         // Deleted data also leaves the log that SQLite keeps next to the database.
         self.connection
@@ -488,6 +500,19 @@ mod tests {
         assert_eq!(take(&[9; 16], last), Err(Error::Taken));
         assert_eq!(take(&[9; 16], last + 1), Ok(true));
         assert_eq!(store.name(&name, last + 1), Ok(Some(b"x".to_vec())));
+    }
+
+    #[test]
+    fn the_names_of_users_last() {
+        let (mut store, name) = (Store::in_memory().keep_names(), [5; 16]);
+        let mut take = |key, day| store.take_name(&name, (key, key), b"x", day, always);
+        assert_eq!(take(&KEY, DAY), Ok(true));
+        let late = DAY + 100 * NAME_DAYS;
+        assert_eq!(take(&[9; 16], late), Err(Error::Taken));
+        assert_eq!(take(&KEY, late), Ok(false));
+        // Until they delete themselves.
+        store.leave_name(&name, &KEY, late).unwrap();
+        assert_eq!(store.name(&name, late), Ok(None));
     }
 
     #[test]

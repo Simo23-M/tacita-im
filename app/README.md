@@ -51,6 +51,13 @@ The phone needs a relay it can reach: start one as explained in the
 command-line client can talk to each other, and the app can scan the code that the
 other prints.
 
+To try registering ([ADR 0041](../docs/adr/0041-users.md)), start the relay with `--global`
+and build the app with its address:
+
+```bash
+flutter run --release --dart-define=GLOBAL=ADDRESS
+```
+
 ## Try it on Linux
 
 You need Flutter 3.50, Rust, JDK 21 (one of Flutter's packages asks for a JDK) and:
@@ -137,6 +144,7 @@ The whole app with the real core. Start a relay and use the address it prints:
 ```bash
 flutter test integration_test/two_people_test.dart -d linux --dart-define=RELAY=ADDRESS
 flutter test integration_test/two_devices_test.dart -d linux --dart-define=RELAY=ADDRESS
+flutter test integration_test/first_start_test.dart -d linux --dart-define=RELAY=ADDRESS
 ```
 
 The screens as they are in the page:

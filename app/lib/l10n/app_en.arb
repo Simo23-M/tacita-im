@@ -649,7 +649,7 @@
   "relays": "Relays",
   "relaysBody": "Relays carry the messages without being able to read them. New chats use the one you choose here. The chats you have stay where they are.",
   "relayPreferred": "Used for new chats",
-  "relayBuiltIn": "Included in Tacita",
+  "relayGlobal": "Where people are registered",
   "relayChats": "{count, plural, =0{no chats} =1{1 chat} other{{count} chats}}",
   "@relayChats": {
     "placeholders": {
@@ -793,7 +793,7 @@
       }
     }
   },
-  "searchTrust": "A nickname says who took it first on that relay, not who they are. Compare the codes in the details of the chat.",
+  "searchTrust": "A nickname says who took it first, not who they are. Compare the codes in the details of the chat.",
   "searchWrite": "Write",
   "searchOpen": "Open the chat",
   "searchYou": "This is you",
@@ -846,6 +846,17 @@
       }
     }
   },
-  "problemNicknameTaken": "Someone else already has this nickname on that relay.",
-  "problemInvalidNickname": "A nickname has 3 to 32 letters without accents, digits or _, and begins with a letter."
+  "problemNicknameTaken": "Someone else already has this nickname.",
+  "problemInvalidNickname": "A nickname has 3 to 32 letters without accents, digits or _, and begins with a letter.",
+  "userTitle": "Create your user",
+  "userBody": "Choose a nickname that nobody else has: whoever knows it can find you and send you a request. You decide whether to accept.",
+  "nicknameUser": "Anyone who knows it can find you and send you a request. You choose whether to accept.",
+  "userRisk": "The global relay remembers that you exist until you delete your user. It does not receive your nickname, your name or your picture, but whoever runs it can guess the nickname and connect it to your IP address.",
+  "userCreate": "Create user",
+  "userLater": "See the chats, and create it later",
+  "userDelete": "Delete my user",
+  "userDeleteBody": "Nobody will find you any more, anyone can take your nickname, and your public ID stops working. The chats stay on this device, but to use Tacita you must create another user.",
+  "searchEveryone": "Write the whole nickname.",
+  "searchNobodyThere": "Nobody is called @{name}.",
+  "@searchNobodyThere": {"placeholders": {"name": {"type": "String"}}}
 }

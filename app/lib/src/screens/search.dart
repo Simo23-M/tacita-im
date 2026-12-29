@@ -106,6 +106,9 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
     if (mounted) await _look(ModelScope.read(context).tacita);
   }
 
+  /// Whether all the nicknames are on the global relay.
+  bool get _everyone => ModelScope.of(context).user != UserState.unneeded;
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
@@ -125,7 +128,7 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
             ] else ...[
               NicknameField(
                 _name,
-                help: strings.searchBody,
+                help: _everyone ? strings.searchEveryone : strings.searchBody,
                 action: TextInputAction.search,
                 button: IconButton(
                   tooltip: strings.search,
@@ -162,7 +165,11 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
       if (result.found.isEmpty && result.silent.isEmpty)
         Semantics(
           liveRegion: true,
-          child: Text(strings.searchNobody(result.name)),
+          child: Text(
+            _everyone
+                ? strings.searchNobodyThere(result.name)
+                : strings.searchNobody(result.name),
+          ),
         ),
       if (result.found.any((person) => !person.own)) ...[
         const SizedBox(height: 8),
@@ -293,6 +300,7 @@ class NicknameField extends StatelessWidget {
     this.button,
     this.onSubmitted,
     this.onChanged,
+    this.autofocus = true,
     super.key,
   });
 
@@ -302,6 +310,7 @@ class NicknameField extends StatelessWidget {
   final Widget? button;
   final VoidCallback? onSubmitted;
   final VoidCallback? onChanged;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -310,7 +319,7 @@ class NicknameField extends StatelessWidget {
       Label(Strings.of(context).nickname),
       TextField(
         controller: controller,
-        autofocus: true,
+        autofocus: autofocus,
         autocorrect: false,
         enableSuggestions: false,
         enableIMEPersonalizedLearning: false,

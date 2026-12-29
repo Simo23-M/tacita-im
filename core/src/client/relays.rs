@@ -2,18 +2,21 @@
 //!
 //! Chats never move: each stays on the relay where it began, whatever happens here.
 
-use rusqlite::params;
-
 use super::Client;
-use crate::Result;
 use crate::address::RelayAddress;
 use crate::store::Transaction;
+use crate::{Error, Result};
 
-/// Those that everyone finds here from the beginning, the first to propose first. Their
-/// addresses are what a relay prints when it starts.
+/// The global relay: where every person who uses this app is registered, by nickname. It is
+/// what a relay prints when it starts with `--global`. Without it there are no users, and
+/// nicknames are only for those who want one on a relay that they know. See ADR 0041.
 ///
-/// Whoever removes one does not find it again.
-const BUILT_IN: &[&str] = &[];
+/// It must name a domain and not an IP address, because the nicknames depend on it.
+const GLOBAL: Option<&str> = None;
+
+pub(super) fn built_in() -> Option<RelayAddress> {
+    GLOBAL.and_then(|address| address.parse().ok())
+}
 
 /// A relay that can be proposed.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -21,8 +24,8 @@ pub struct KnownRelay {
     pub address: RelayAddress,
     /// How many chats of this device are there.
     pub chats: u32,
-    /// Whether it came with the app.
-    pub built_in: bool,
+    /// Whether it is the one where everyone is registered. It cannot be removed.
+    pub global: bool,
 }
 
 impl Client {
@@ -38,9 +41,10 @@ impl Client {
                 .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?
                 .map(|row| {
                     let (address, chats) = row?;
+                    let address = address.parse().map_err(|_| Error::Damaged)?;
                     Ok(KnownRelay {
-                        built_in: BUILT_IN.contains(&address.as_str()),
-                        address: address.parse().map_err(|_| crate::Error::Damaged)?,
+                        global: db.global == Some(&address),
+                        address,
                         chats,
                     })
                 })
@@ -50,17 +54,20 @@ impl Client {
 
     /// Adds a relay to those known, also if it had been removed.
     pub fn add_relay(&mut self, relay: &RelayAddress) -> Result<()> {
-        self.store.transaction(|db| {
-            let sql = "INSERT INTO relays (address) VALUES (?1)
-                       ON CONFLICT DO UPDATE SET hidden = 0";
-            db.sql.execute(sql, [relay.to_string()])?;
-            Ok(())
-        })
+        self.store.transaction(|db| show(db, relay))
+    }
+
+    /// The relay where everyone is registered, if there is one.
+    pub fn global(&self) -> Option<&RelayAddress> {
+        self.store.global.as_ref()
     }
 
     /// No longer proposes a relay. The chats that are there go on.
     pub fn remove_relay(&mut self, relay: &RelayAddress) -> Result<()> {
         self.store.transaction(|db| {
+            if db.global == Some(relay) {
+                return Err(Error::Rejected);
+            }
             let sql = "UPDATE relays SET hidden = 1, main = 0 WHERE address = ?1";
             db.sql.execute(sql, [relay.to_string()])?;
             Ok(())
@@ -78,30 +85,48 @@ impl Client {
     }
 }
 
-/// Adds those that come with the app, except the ones already seen.
-pub(super) fn add_built_in(db: &Transaction) -> Result<()> {
-    BUILT_IN.iter().try_for_each(|address| note(db, address))
+/// It is always in the list, also if it was there and had been removed.
+pub(super) fn add_global(db: &Transaction) -> Result<()> {
+    db.global.map_or(Ok(()), |relay| show(db, relay))
+}
+
+fn show(db: &Transaction, relay: &RelayAddress) -> Result<()> {
+    let sql = "INSERT INTO relays (address) VALUES (?1)
+               ON CONFLICT DO UPDATE SET hidden = 0";
+    db.sql.execute(sql, [relay.to_string()])?;
+    Ok(())
 }
 
 /// Remembers a relay that has just been used. If its owner had removed it, it stays so.
 pub(super) fn used(db: &Transaction, relay: &RelayAddress) -> Result<()> {
-    note(db, &relay.to_string())
-}
-
-fn note(db: &Transaction, address: &str) -> Result<()> {
     let sql = "INSERT OR IGNORE INTO relays (address) VALUES (?1)";
-    db.sql.execute(sql, params![address])?;
+    db.sql.execute(sql, [relay.to_string()])?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Store;
 
     #[test]
-    fn the_relays_that_come_with_the_app_are_valid() {
-        for address in BUILT_IN {
-            assert!(address.parse::<RelayAddress>().is_ok(), "{address}");
-        }
+    fn the_global_relay_is_valid() {
+        assert_eq!(GLOBAL.is_some(), built_in().is_some());
+    }
+
+    #[test]
+    fn the_global_relay_cannot_be_removed() {
+        let relay = |host| RelayAddress::new([1; 32], host).unwrap();
+        let (global, other) = (relay("global.example"), relay("other.example"));
+        let mut client = Client::open(Store::in_memory().unwrap()).unwrap();
+        // It was a relay like the others.
+        client.add_relay(&global).unwrap();
+        client.remove_relay(&global).unwrap();
+        let mut client = client.with_global(global.clone()).unwrap();
+        client.add_relay(&other).unwrap();
+        assert_eq!(client.remove_relay(&global), Err(Error::Rejected));
+        client.remove_relay(&other).unwrap();
+        let known = client.relays().unwrap();
+        assert!(known.len() == 1 && known[0].global && known[0].address == global);
     }
 }

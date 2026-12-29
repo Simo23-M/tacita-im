@@ -11,7 +11,7 @@ use tacita_browser as browser;
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
-use tacita_core::client::nickname::OwnNickname;
+use tacita_core::client::nickname::{OwnNickname, User};
 use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{self, Content, MessageId, Note, clean_name};
@@ -133,6 +133,16 @@ pub enum BrowserNews {
     Expired,
     /// The relay cannot be used, and the problem says why.
     Failed,
+}
+
+/// Whether this person exists for the others. See ADR 0041.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserState {
+    /// This app has no global relay, and nicknames are for those who want one.
+    Unneeded,
+    /// They must first take a nickname with [`Tacita::take_nickname`].
+    Missing,
+    Registered,
 }
 
 /// The nickname of this person. See ADR 0040.
@@ -405,8 +415,8 @@ pub struct KnownRelay {
     pub host: String,
     /// How many chats of this device are there.
     pub chats: u32,
-    /// Whether it came with the app.
-    pub built_in: bool,
+    /// Whether it is the one where people register. It cannot be removed.
+    pub global: bool,
 }
 
 /// The message that another one answers.
@@ -699,11 +709,17 @@ pub struct Tacita {
 
 impl Tacita {
     /// Opens the database at `path`, creating it if missing. `key` is 32 random
-    /// bytes kept by the system.
-    pub fn open(path: String, key: Vec<u8>) -> Result<Tacita, Problem> {
+    /// bytes kept by the system. `global` is where people register, if not on the relay that
+    /// comes with the app.
+    pub fn open(path: String, key: Vec<u8>, global: Option<String>) -> Result<Tacita, Problem> {
         let key = key.try_into().map_err(|_| Problem::Locked)?;
         let store = Store::open(Path::new(&path), &Secret::Key(key)).map_err(from_core)?;
-        let client = Client::open(store).map_err(from_core)?;
+        let mut client = Client::open(store).map_err(from_core)?;
+        if let Some(global) = global {
+            client = client
+                .with_global(parse_relay(&global)?)
+                .map_err(from_core)?;
+        }
         let updates = Arc::new(Mutex::new(Updates::default()));
         let call = Arc::new(Mutex::default());
         let (sender, last_call) = (updates.clone(), call.clone());
@@ -1161,10 +1177,10 @@ impl Tacita {
         let relays = self.with_client(Client::relays)?.into_iter();
         Ok(relays
             .map(|relay| KnownRelay {
-                host: relay.address.host().to_owned(),
+                host: relay_name(&relay.address, relay.global),
                 address: relay.address.to_string(),
                 chats: relay.chats,
-                built_in: relay.built_in,
+                global: relay.global,
             })
             .collect())
     }
@@ -1228,7 +1244,7 @@ impl Tacita {
     pub fn read_code(&self, text: String) -> Result<CodeInfo, Problem> {
         let code = Code::find(&text).map_err(|_| Problem::InvalidInvite)?;
         Ok(CodeInfo {
-            host: code.destination().address().relay().host().to_owned(),
+            host: self.host(code.destination().address().relay())?,
             kind: match code {
                 Code::Invite(_) => CodeKind::Invite,
                 Code::PublicId(_) => CodeKind::PublicId,
@@ -1304,11 +1320,12 @@ impl Tacita {
     }
 
     /// Creates the public id. If there is one already, it stops working, and the new one is
-    /// on the same relay if `relay` is empty.
+    /// on the same relay if `relay` is empty. Of a user it is always on the global relay.
     pub fn create_public_id(&self, relay: String) -> Result<(), Problem> {
         let before = self.with_client(Client::public_id)?;
-        let relay = match before {
-            Some(id) if relay.is_empty() => id.destination.address().relay().clone(),
+        let relay = match (self.global()?, before) {
+            (Some(global), _) => global,
+            (_, Some(id)) if relay.is_empty() => id.destination.address().relay().clone(),
             _ => parse_relay(&relay)?,
         };
         self.messenger
@@ -1325,9 +1342,9 @@ impl Tacita {
     /// The nickname of this person, and where a new one would be.
     pub fn nickname(&self) -> Result<NicknameInfo, Problem> {
         let (own, id) = self.with_client(|client| Ok((client.nickname()?, client.public_id()?)))?;
-        let relay = nickname_relay(own.as_ref(), id.as_ref());
+        let relay = self.nickname_relay(own.as_ref(), id.as_ref())?;
         Ok(NicknameInfo {
-            host: relay.map(|relay| relay.host().to_owned()),
+            host: relay.map(|relay| self.host(&relay)).transpose()?,
             here: own.as_ref().is_some_and(|own| own.here),
             lost: own.as_ref().is_some_and(|own| own.lost),
             name: own.map(|own| own.name.to_string()),
@@ -1339,8 +1356,8 @@ impl Tacita {
     pub fn take_nickname(&self, name: String, relay: String) -> Result<(), Problem> {
         let name: Nickname = name.parse().map_err(from_core)?;
         let (own, id) = self.with_client(|client| Ok((client.nickname()?, client.public_id()?)))?;
-        let relay = match nickname_relay(own.as_ref(), id.as_ref()) {
-            Some(relay) => relay.clone(),
+        let relay = match self.nickname_relay(own.as_ref(), id.as_ref())? {
+            Some(relay) => relay,
             None => parse_relay(&relay)?,
         };
         self.messenger
@@ -1359,12 +1376,26 @@ impl Tacita {
         }
     }
 
-    /// Anyone can take the nickname then. The public id remains.
+    /// Anyone can take the nickname then. The public id remains, except on the global relay:
+    /// there this deletes the user.
     pub fn drop_nickname(&self) -> Result<(), Problem> {
-        self.messenger.drop_nickname().map_err(from_messenger)
+        self.messenger.drop_nickname().map_err(from_messenger)?;
+        match self.global()? {
+            Some(_) => self.delete_public_id(),
+            None => Ok(()),
+        }
     }
 
-    /// Looks for a nickname on all the relays that this device knows.
+    pub fn user(&self) -> Result<UserState, Problem> {
+        Ok(match self.with_client(Client::user)? {
+            User::Unneeded => UserState::Unneeded,
+            User::Missing => UserState::Missing,
+            User::Registered => UserState::Registered,
+        })
+    }
+
+    /// Looks for a nickname on the global relay or, if there is none, on all those that this
+    /// device knows.
     pub fn search(&self, name: String) -> Result<SearchResult, Problem> {
         let name: Nickname = name.parse().map_err(from_core)?;
         let mut result = SearchResult {
@@ -1373,7 +1404,7 @@ impl Tacita {
             silent: Vec::new(),
         };
         for answer in self.messenger.find(&name).map_err(from_messenger)? {
-            let host = answer.relay.host().to_owned();
+            let host = self.host(&answer.relay)?;
             match answer.found {
                 Ok(Some(found)) => result.found.push(FoundPerson {
                     host,
@@ -1975,6 +2006,27 @@ impl Tacita {
         self.messenger.change(work).map_err(from_messenger)
     }
 
+    fn global(&self) -> Result<Option<RelayAddress>, Problem> {
+        self.with_client(|client| Ok(client.global().cloned()))
+    }
+
+    /// How to call a relay on the screen.
+    fn host(&self, relay: &RelayAddress) -> Result<String, Problem> {
+        Ok(relay_name(relay, self.global()?.as_ref() == Some(relay)))
+    }
+
+    /// Where the nickname is or has to be: on the global relay or, if there is none, where
+    /// the public id is, because it leads there.
+    fn nickname_relay(
+        &self,
+        own: Option<&OwnNickname>,
+        id: Option<&PublicId>,
+    ) -> Result<Option<RelayAddress>, Problem> {
+        let public = id.map(|id| id.destination.address().relay());
+        let chosen = public.or(own.map(|own| &own.relay));
+        Ok(self.global()?.or_else(|| chosen.cloned()))
+    }
+
     fn with_client<T>(
         &self,
         work: impl FnOnce(&mut Client) -> tacita_core::Result<T>,
@@ -2176,13 +2228,11 @@ fn parse_relay(text: &str) -> Result<RelayAddress, Problem> {
     text.trim().parse().map_err(|_| Problem::InvalidRelay)
 }
 
-/// A nickname leads to the public id, so it is on the same relay.
-fn nickname_relay<'a>(
-    own: Option<&'a OwnNickname>,
-    id: Option<&'a PublicId>,
-) -> Option<&'a RelayAddress> {
-    let public = id.map(|id| id.destination.address().relay());
-    public.or(own.map(|own| &own.relay))
+/// The global relay has a name that everyone knows it by. No host can be called so,
+/// because the others show at least a port or a domain.
+fn relay_name(relay: &RelayAddress, global: bool) -> String {
+    let host = if global { "global" } else { relay.host() };
+    host.to_owned()
 }
 
 /// People may copy it from the address bar.

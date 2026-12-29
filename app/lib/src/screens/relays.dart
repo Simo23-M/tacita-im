@@ -95,16 +95,21 @@ class _RelaysScreenState extends State<RelaysScreen> with Submitting {
                       subtitle: Text(
                         [
                           if (index == 0) strings.relayPreferred,
-                          if (relay.builtIn) strings.relayBuiltIn,
+                          if (relay.global) ...[
+                            relay.address.split('@').last,
+                            strings.relayGlobal,
+                          ],
                           strings.relayChats(relay.chats),
                         ].join(' · '),
                         style: muted,
                       ),
-                      secondary: IconButton(
-                        tooltip: strings.relayRemove(relay.host),
-                        icon: const Icon(Icons.close),
-                        onPressed: () => unawaited(_remove(relay)),
-                      ),
+                      secondary: relay.global
+                          ? null
+                          : IconButton(
+                              tooltip: strings.relayRemove(relay.host),
+                              icon: const Icon(Icons.close),
+                              onPressed: () => unawaited(_remove(relay)),
+                            ),
                     ),
                 ],
               ),

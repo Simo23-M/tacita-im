@@ -14,6 +14,7 @@ import 'screens/chats.dart';
 import 'screens/notifications.dart';
 import 'screens/report.dart';
 import 'screens/requests.dart';
+import 'screens/user.dart';
 import 'system.dart';
 import 'theme.dart';
 
@@ -155,7 +156,7 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   /// Shows the chat whose notification was tapped, if any.
   Future<void> _openChat(AppModel model) async {
     final id = await widget.system?.takeOpened();
-    if (!mounted || id == null) return;
+    if (!mounted || id == null || model.mustRegister) return;
     final requests = id == requestsNotification;
     if (!requests && model.chat(id) == null) return;
     // At the start the screens may not have been drawn yet.
@@ -200,8 +201,18 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
       ),
       null => _Opening(error: _error, system: widget.system, onRetry: _open),
     },
-    home: const ChatsScreen(),
+    home: const _Home(),
   );
+}
+
+/// The chats, once there is a user they belong to.
+class _Home extends StatelessWidget {
+  const _Home();
+
+  @override
+  Widget build(BuildContext context) => ModelScope.of(context).mustRegister
+      ? const CreateUserScreen()
+      : const ChatsScreen();
 }
 
 class _Opening extends StatefulWidget {

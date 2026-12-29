@@ -83,7 +83,10 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final muted = TextStyle(color: Palette.of(context).muted);
-    final system = ModelScope.of(context).system;
+    final model = ModelScope.of(context);
+    final system = model.system;
+    // A user always has one, on the global relay.
+    final global = model.user != UserState.unneeded;
     return Scaffold(
       appBar: AppBar(title: Text(strings.publicId)),
       body: SafeArea(
@@ -123,20 +126,21 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
                 onPressed: busy ? null : () => unawaited(_replace(strings)),
                 child: Text(strings.replaceId),
               ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: busy ? null : () => unawaited(_delete(strings)),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.error,
+              if (!global) ...[
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: busy ? null : () => unawaited(_delete(strings)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  child: Text(strings.deleteId),
                 ),
-                child: Text(strings.deleteId),
-              ),
+              ],
             ] else if (_loaded) ...[
               Text(strings.publicIdBody, style: muted),
               const SizedBox(height: 12),
               Text(strings.publicIdRisk, style: muted),
-              const SizedBox(height: 24),
-              RelayField(_relay),
+              if (!global) ...[const SizedBox(height: 24), RelayField(_relay)],
               const SizedBox(height: 32),
               FilledButton(
                 onPressed: busy ? null : _create,

@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -96,7 +96,7 @@ abstract class Tacita implements RustOpaqueInterface {
   });
 
   /// Creates the public id. If there is one already, it stops working, and the new one is
-  /// on the same relay if `relay` is empty.
+  /// on the same relay if `relay` is empty. Of a user it is always on the global relay.
   Future<void> createPublicId({required String relay});
 
   /// The call of this moment, or the last one if it has ended. `None` if there has been
@@ -117,7 +117,8 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The devices of this device's owner. Empty if there is only this one.
   Future<List<OwnDevice>> devices();
 
-  /// Anyone can take the nickname then. The public id remains.
+  /// Anyone can take the nickname then. The public id remains, except on the global relay:
+  /// there this deletes the user.
   Future<void> dropNickname();
 
   /// Asks for a file that was not fetched alone, or tries again.
@@ -210,9 +211,17 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<NicknameInfo> nickname();
 
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
-  /// bytes kept by the system.
-  static Future<Tacita> open({required String path, required List<int> key}) =>
-      RustLib.instance.api.crateApiTacitaOpen(path: path, key: key);
+  /// bytes kept by the system. `global` is where people register, if not on the relay that
+  /// comes with the app.
+  static Future<Tacita> open({
+    required String path,
+    required List<int> key,
+    String? global,
+  }) => RustLib.instance.api.crateApiTacitaOpen(
+    path: path,
+    key: key,
+    global: global,
+  );
 
   /// Chooses whether everyone can add people, or only administrators.
   Future<void> openGroup({required String group, required bool open});
@@ -328,7 +337,8 @@ abstract class Tacita implements RustOpaqueInterface {
     required int stride,
   });
 
-  /// Looks for a nickname on all the relays that this device knows.
+  /// Looks for a nickname on the global relay or, if there is none, on all those that this
+  /// device knows.
   Future<SearchResult> search({required String name});
 
   /// If the other person has not joined yet, the text leaves as soon as they do. `answers`
@@ -402,6 +412,8 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
   Stream<AppUpdate> updates();
+
+  Future<UserState> user();
 }
 
 /// Something changed: read again what is on the screen.
@@ -1359,19 +1371,19 @@ class KnownRelay {
   /// How many chats of this device are there.
   final int chats;
 
-  /// Whether it came with the app.
-  final bool builtIn;
+  /// Whether it is the one where people register. It cannot be removed.
+  final bool global;
 
   const KnownRelay({
     required this.address,
     required this.host,
     required this.chats,
-    required this.builtIn,
+    required this.global,
   });
 
   @override
   int get hashCode =>
-      address.hashCode ^ host.hashCode ^ chats.hashCode ^ builtIn.hashCode;
+      address.hashCode ^ host.hashCode ^ chats.hashCode ^ global.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1381,7 +1393,7 @@ class KnownRelay {
           address == other.address &&
           host == other.host &&
           chats == other.chats &&
-          builtIn == other.builtIn;
+          global == other.global;
 }
 
 /// A device that has read the code and waits for a yes.
@@ -1873,4 +1885,14 @@ class Sticker {
           id == other.id &&
           width == other.width &&
           height == other.height;
+}
+
+/// Whether this person exists for the others. See ADR 0041.
+enum UserState {
+  /// This app has no global relay, and nicknames are for those who want one.
+  unneeded,
+
+  /// They must first take a nickname with [`Tacita::take_nickname`].
+  missing,
+  registered,
 }

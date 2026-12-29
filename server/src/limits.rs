@@ -77,6 +77,18 @@ impl Default for Limits {
 }
 
 impl Limits {
+    /// For the relay where everyone registers, on the day they install the app: a mobile
+    /// network can put hundreds of them behind one address.
+    pub fn global() -> Self {
+        Self {
+            names: Budget {
+                amount: 500,
+                refill: DAY,
+            },
+            ..Self::default()
+        }
+    }
+
     /// For addresses that `people` share.
     pub fn shared_by(self, people: u32) -> Self {
         let more = |budget: Budget| Budget {

@@ -1,6 +1,7 @@
 # 0037: Choosing the relays
 
-Status: accepted for development
+Status: accepted for development. The relay that comes with the app is now the global one, which
+cannot be removed: see [0041](0041-users.md)
 
 ## Context
 

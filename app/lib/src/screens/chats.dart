@@ -208,6 +208,7 @@ class _Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final model = ModelScope.of(context);
     final strings = Strings.of(context);
     return LayoutBuilder(
       builder: (context, constraints) => CustomScrollView(
@@ -231,7 +232,9 @@ class _Empty extends StatelessWidget {
                   ),
                   const SizedBox(height: 32),
                   const NewChatOptions(),
-                  if (ModelScope.of(context).tacita is! RemoteTacita)
+                  // A user has already said that they are new.
+                  if (model.user == UserState.unneeded &&
+                      model.tacita is! RemoteTacita)
                     TextButton(
                       onPressed: () => unawaited(
                         Navigator.of(context).push(

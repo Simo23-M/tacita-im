@@ -24,8 +24,8 @@ never sees keys and never parses network input.
 **Flutter UI.** Shows state and sends commands. No protocol logic.
 
 **Delivery service.** Store-and-forward queues with random addresses. Deletes an
-envelope once the recipient confirms it, or when it expires. Has no accounts and
-does not link MLS.
+envelope once the recipient confirms it, or when it expires. No queue belongs to an
+account, and it does not link MLS.
 
 **Attachment store.** Part of the relay, with its own database. Holds files in parts
 encrypted on the device; the key travels inside the MLS message. Parts are erased once
@@ -40,8 +40,11 @@ those who watch it go ([ADR 0034](adr/0034-group-video.md)).
 phone or a computer for everything it shows, through a room of the relay and with keys that
 come from a QR code ([ADR 0033](adr/0033-browser.md)).
 
-**Directory.** A separate service with a separate database, used only by people
-who choose a username or phone number.
+**Users.** On the global relay only: a table of numbers derived from the nicknames, each with
+a record that it cannot read ([ADR 0041](adr/0041-users.md)).
+
+**Directory.** Not built: a separate service with a separate database, used only by people
+who choose to be found by phone number.
 
 ## Addresses
 
@@ -105,13 +108,14 @@ enforces what a company may do ([ADR 0023](adr/0023-badges.md)).
 ## Reaching someone new
 
 A chat needs a key package from one side. It travels in an *invite*, which works once.
-The relay never sees it, and there is no list of people. Texts written before the
+The relay never sees it. Texts written before the
 invite is used wait on the device ([ADR 0026](adr/0026-first-messages.md)). A *public id*
 is an address without a key package. Whoever has it sends a sealed request with an invite
 inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids.md)). A
-*nickname* leads to a public id. Each relay keeps its own, under numbers derived from them,
-and the app looks for one on all the relays that the device knows
-([ADR 0040](adr/0040-nicknames.md)).
+*nickname* leads to a public id. A relay keeps them under numbers derived from them
+([ADR 0040](adr/0040-nicknames.md)). One relay is the *global* one: everyone takes a nickname
+there before anything else, which makes them a *user*, and there they are looked for
+([ADR 0041](adr/0041-users.md)).
 
 ## A message, end to end
 

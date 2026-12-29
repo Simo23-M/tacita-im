@@ -14,6 +14,7 @@ use std::time::Duration;
 use openmls_sqlite_storage::SqliteStorageProvider;
 use rusqlite::{Connection, TransactionBehavior};
 
+use crate::address::RelayAddress;
 use crate::domain::{self, Verify};
 use crate::{Error, Result};
 
@@ -48,6 +49,8 @@ pub struct Store {
     connection: Connection,
     /// How to verify domains: another way only in tests, which cannot sign for a real one.
     pub(crate) verify: Verify,
+    /// The relay where everyone is registered. See ADR 0041.
+    pub(crate) global: Option<RelayAddress>,
 }
 
 /// Work that is saved as a whole or not at all. Outside the core it can only be
@@ -55,6 +58,7 @@ pub struct Store {
 pub struct Transaction<'a> {
     pub(crate) sql: rusqlite::Transaction<'a>,
     pub(crate) verify: Verify,
+    pub(crate) global: Option<&'a RelayAddress>,
 }
 
 impl Store {
@@ -84,6 +88,7 @@ impl Store {
         let mut store = Self {
             connection,
             verify: domain::verify,
+            global: None,
         };
         store.upgrade(MIGRATIONS)?;
         Ok(store)
@@ -114,6 +119,7 @@ impl Store {
         let transaction = Transaction {
             sql: self.connection.transaction_with_behavior(behavior)?,
             verify: self.verify,
+            global: self.global.as_ref(),
         };
         // Leaving early drops the transaction, which undoes it.
         let result = work(&transaction)?;
@@ -199,6 +205,7 @@ mod tests {
         let mut store = Store {
             connection,
             verify: domain::verify,
+            global: None,
         };
         store.upgrade(&MIGRATIONS[..1]).unwrap();
         let old = "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
@@ -221,6 +228,7 @@ mod tests {
         let mut store = Store {
             connection,
             verify: domain::verify,
+            global: None,
         };
         store.upgrade(&MIGRATIONS[..2]).unwrap();
         let old = "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
@@ -244,6 +252,7 @@ mod tests {
         let mut store = Store {
             connection,
             verify: domain::verify,
+            global: None,
         };
         store.upgrade(&MIGRATIONS[..10]).unwrap();
         for (queue, relay, name) in [

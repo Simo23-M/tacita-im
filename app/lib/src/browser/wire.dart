@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 4;
+const wireVersion = 5;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -397,12 +397,12 @@ final _shapes = <_Shape<Object>>[
         Profile(name: from.next(), picture: from.next(), receipts: from.next()),
   ),
   _Shape<KnownRelay>(
-    (it) => [it.address, it.host, it.chats, it.builtIn],
+    (it) => [it.address, it.host, it.chats, it.global],
     (from) => KnownRelay(
       address: from.next(),
       host: from.next(),
       chats: from.integer(),
-      builtIn: from.next(),
+      global: from.next(),
     ),
   ),
 ];

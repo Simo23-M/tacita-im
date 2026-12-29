@@ -32,6 +32,10 @@ struct Args {
     /// the rest, and are poor below 60.
     #[arg(long, value_name = "KIB", default_value_t = 160, value_parser = clap::value_parser!(u32).range(8..=1024))]
     call_rate: u32,
+    /// This is where users are registered: their nicknames do not expire, and more people
+    /// can register from one IP address in a day.
+    #[arg(long)]
+    global: bool,
     /// Also serve the page that shows the chats of a phone in a browser. Put a web server
     /// with a certificate in front of it, such as Caddy: without HTTPS browsers refuse it,
     /// except on this same computer.
@@ -54,6 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The lock on the database also stops a second relay from using this folder.
     let store = Store::open(&database)
         .map_err(|error| format!("cannot use {}: {error}", database.display()))?;
+    let (store, limits) = match args.global {
+        true => (store.keep_names(), Limits::global()),
+        false => (store, Limits::default()),
+    };
     let path = folder.join("files.db");
     let files = Files::open(&path, u64::from(args.file_space) << 30)
         .map_err(|error| format!("cannot use {}: {error}", path.display()))?;
@@ -69,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = rlimit::increase_nofile_limit(u64::MAX);
     let clients = Clients::new(Limits {
         call_rate: args.call_rate * 1024,
-        ..Limits::default().shared_by(args.people_per_address)
+        ..limits.shared_by(args.people_per_address)
     });
     let listener = TlsListener::new(tcp, &key, clients.clone())?;
 

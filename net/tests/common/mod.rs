@@ -36,6 +36,13 @@ pub fn start_limited_relay(
     serve(host, key, clients, app)
 }
 
+/// The one where people register.
+pub fn start_global_relay() -> (Runtime, RelayAddress) {
+    let key = RelayKey::generate().unwrap();
+    let store = Store::in_memory().keep_names();
+    start_limited_relay("127.0.0.1:0", &key, store, Limits::global())
+}
+
 /// A relay that answers 404 where the path starts with `missing`, as those from before
 /// it existed.
 pub fn start_old_relay(missing: &'static str) -> (Runtime, RelayAddress) {
@@ -78,6 +85,17 @@ pub struct User {
 impl User {
     pub fn new() -> Self {
         Self::start(Client::open(tacita_core::store::Store::in_memory().unwrap()).unwrap())
+    }
+
+    /// With an app whose global relay is this one.
+    pub fn on(global: &RelayAddress) -> Self {
+        let store = tacita_core::store::Store::in_memory().unwrap();
+        Self::start(
+            Client::open(store)
+                .unwrap()
+                .with_global(global.clone())
+                .unwrap(),
+        )
     }
 
     /// Continues from a file.
@@ -169,7 +187,11 @@ pub fn connect(relay: &RelayAddress, inviter: &User, guest: &User) {
 
 /// Makes a new device one of those of `first`.
 pub fn link(relay: &RelayAddress, first: &User) -> User {
-    let new = User::new();
+    link_new(relay, first, User::new())
+}
+
+/// The same, with a device that is there already.
+pub fn link_new(relay: &RelayAddress, first: &User, new: User) -> User {
     let code = first.messenger.start_linking(relay).unwrap().to_string();
     let digits = new.messenger.link_to(&code.parse().unwrap(), "PC").unwrap();
     let candidate = first.wait(|_| {

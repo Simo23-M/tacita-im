@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{User, link, start_old_relay, start_relay};
-use tacita_core::client::nickname::{Found, OwnNickname};
+use common::{User, link, link_new, start_global_relay, start_old_relay, start_relay};
+use tacita_core::client::nickname::{self, Found, OwnNickname};
 use tacita_core::client::{Client, Event};
 use tacita_core::nickname::Nickname;
 use tacita_net::messenger::{Error, Update};
@@ -123,4 +123,49 @@ fn all_the_devices_of_a_person_have_the_same_nickname() {
     let stolen = pc.messenger.take_nickname(&relay, &name("ann"));
     assert!(stolen.is_err());
     assert_eq!(find(&bob, "ann")[0].id.identity, person);
+}
+
+/// See ADR 0041.
+#[test]
+fn everyone_registers_on_the_global_relay_and_is_found_there() {
+    let (runtime, global) = start_global_relay();
+    let (_other, elsewhere) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let registered = |user: &User| {
+        let state = user.messenger.with_client(Client::user).unwrap();
+        state == nickname::User::Registered
+    };
+    let (ann, bob) = (User::on(&global), User::on(&global));
+    assert!(!registered(&ann));
+    ann.messenger.take_nickname(&global, &name("ann")).unwrap();
+    assert!(registered(&ann));
+    // Whoever is refused is still nobody, and can choose again.
+    let taken = bob.messenger.take_nickname(&global, &name("ann"));
+    assert!(matches!(taken, Err(Error::Relay(relay::Error::Taken))));
+    assert!(!registered(&bob));
+    bob.messenger.take_nickname(&global, &name("bob")).unwrap();
+
+    // The other relays are for chats: nobody is looked for there.
+    bob.messenger.add_relay(&elsewhere).unwrap();
+    let answers = bob.messenger.find(&name("ann")).unwrap();
+    assert!(answers.len() == 1 && answers[0].relay == global);
+    let found = answers[0].found.as_ref().unwrap().as_ref().unwrap();
+    let written = bob.messenger.request(&found.id, &global, "Bob", "hello");
+    written.unwrap();
+    ann.wait(|update| matches!(update, Update::Received(Event::Request)).then_some(()));
+
+    // Another device of the same person is not another user.
+    let phone = User::on(&global);
+    phone
+        .messenger
+        .take_nickname(&global, &name("cat"))
+        .unwrap();
+    let pc = link_new(&global, &phone, User::on(&global));
+    pc.wait_until(|pc| own(pc).is_some());
+    assert!(registered(&pc) && own(&pc).unwrap().name == name("cat"));
+
+    // Without the relay nobody can register, and nothing changes.
+    drop(runtime);
+    let dan = User::on(&global);
+    assert!(dan.messenger.take_nickname(&global, &name("dan")).is_err());
+    assert!(!registered(&dan) && registered(&ann));
 }

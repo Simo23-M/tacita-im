@@ -2,7 +2,7 @@ import 'journal.dart';
 import 'system.dart';
 
 /// The same as in `pubspec.yaml`, which the app cannot read. A test compares them.
-const appVersion = '0.21.1';
+const appVersion = '0.22.0';
 
 const _issues = 'github.com';
 const _newIssue = '/Simo23-M/tacita-im/issues/new';

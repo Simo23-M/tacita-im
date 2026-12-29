@@ -236,6 +236,7 @@ final _methods = <String, _Method>{
     (tacita, from) => tacita.createPublicId(relay: from.next()),
   ),
   'deletePublicId': _changes((tacita, _) => tacita.deletePublicId()),
+  'user': _reads((tacita, _) async => (await tacita.user()).name),
   'nickname': _reads((tacita, _) => tacita.nickname()),
   'search': _reads((tacita, from) => tacita.search(name: from.next())),
   'takeNickname': _changes(

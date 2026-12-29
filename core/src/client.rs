@@ -175,14 +175,23 @@ impl Client {
     /// cannot sign for a real one.
     pub fn trusting(mut store: Store, verify: Verify) -> Result<Self> {
         store.verify = verify;
+        store.global = relays::built_in();
         store.transaction(|db| {
             let device = Device::open(db)?;
-            relays::add_built_in(db)?;
+            relays::add_global(db)?;
             note_peers(db, &device)?;
             circles::offer_again(db)?;
             groups::show_owners(db, &device)
         })?;
         Ok(Self { store })
+    }
+
+    /// Uses this as the global relay, instead of the one that comes with the app. For those
+    /// who run their own, and for tests.
+    pub fn with_global(mut self, relay: RelayAddress) -> Result<Self> {
+        self.store.global = Some(relay);
+        self.store.transaction(relays::add_global)?;
+        Ok(self)
     }
 
     /// Of this device. See also [`Client::person`].

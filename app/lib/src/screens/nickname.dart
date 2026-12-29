@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../browser/remote.dart';
 import '../confirm.dart';
 import '../layout.dart';
 import '../model.dart';
@@ -70,18 +71,26 @@ class _NicknameScreenState extends State<NicknameScreen> with Submitting {
   });
 
   Future<void> _drop(Strings strings) async {
+    final action = _global ? strings.userDelete : strings.nicknameDrop;
     final sure = await confirm(
       context,
-      title: strings.nicknameDrop,
-      body: strings.nicknameChangeBody,
-      action: strings.nicknameDrop,
+      title: action,
+      body: _global ? strings.userDeleteBody : strings.nicknameChangeBody,
+      action: action,
     );
     if (!sure || !mounted) return;
     await submit((model) async {
       await model.tacita.dropNickname();
       await _refresh(model);
+      // Behind there is now the screen that creates another.
+      if (mounted && model.mustRegister) {
+        Navigator.of(context).popUntil((it) => it.isFirst);
+      }
     });
   }
+
+  /// Whether it is on the global relay, where it makes this person a user.
+  bool get _global => ModelScope.of(context).user != UserState.unneeded;
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +124,7 @@ class _NicknameScreenState extends State<NicknameScreen> with Submitting {
       const SizedBox(height: 4),
       Text(info.host ?? '', style: muted),
       const SizedBox(height: 16),
-      Text(strings.nicknameBody, style: muted),
+      Text(_global ? strings.nicknameUser : strings.nicknameBody, style: muted),
       if (!info.here) ...[
         const SizedBox(height: 16),
         Text(strings.nicknameElsewhere),
@@ -130,14 +139,17 @@ class _NicknameScreenState extends State<NicknameScreen> with Submitting {
         onPressed: busy ? null : () => setState(() => _changing = true),
         child: Text(strings.nicknameChange),
       ),
-      const SizedBox(height: 12),
-      OutlinedButton(
-        onPressed: busy ? null : () => unawaited(_drop(strings)),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Theme.of(context).colorScheme.error,
+      // In a browser there would be nothing left to show.
+      if (!_global || ModelScope.of(context).tacita is! RemoteTacita) ...[
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: busy ? null : () => unawaited(_drop(strings)),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
+          child: Text(_global ? strings.userDelete : strings.nicknameDrop),
         ),
-        child: Text(strings.nicknameDrop),
-      ),
+      ],
     ];
   }
 
@@ -148,9 +160,9 @@ class _NicknameScreenState extends State<NicknameScreen> with Submitting {
         Text(strings.nicknameLost(name)),
         const SizedBox(height: 16),
       ],
-      Text(strings.nicknameBody, style: muted),
+      Text(_global ? strings.nicknameUser : strings.nicknameBody, style: muted),
       const SizedBox(height: 12),
-      Text(strings.nicknameRisk, style: muted),
+      Text(_global ? strings.userRisk : strings.nicknameRisk, style: muted),
       if (_changing) ...[
         const SizedBox(height: 12),
         Text(strings.nicknameChangeBody, style: muted),
@@ -161,11 +173,13 @@ class _NicknameScreenState extends State<NicknameScreen> with Submitting {
         help: strings.nicknameHelp,
         action: TextInputAction.done,
       ),
-      const SizedBox(height: 24),
-      if (info.host case final host?)
-        Text(strings.nicknameWhere(host), style: muted)
-      else
-        RelayField(_relay),
+      if (!_global) ...[
+        const SizedBox(height: 24),
+        if (info.host case final host?)
+          Text(strings.nicknameWhere(host), style: muted)
+        else
+          RelayField(_relay),
+      ],
       const SizedBox(height: 32),
       ValueListenableBuilder(
         valueListenable: _name,

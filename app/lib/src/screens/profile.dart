@@ -32,9 +32,6 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   Profile? _profile;
   NicknameInfo? _nickname;
-
-  /// The one on the screen, so that it is read again only when it changes.
-  MediaImage? _picture;
   bool _working = false;
 
   @override
@@ -52,9 +49,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() {
         _profile = profile;
         _nickname = nickname;
-        _picture = profile.picture.isEmpty
-            ? null
-            : MediaImage.data(tacita, profile.picture, side: Avatar.side);
       });
     } on Problem {
       // The banner of the chats says that they cannot be read.
@@ -70,16 +64,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     setState(() => _working = false);
     await _load(tacita);
   }
-
-  Future<void> _choosePicture(System system) => _change((tacita) async {
-    final data = await system.pick();
-    if (data == null) return;
-    final made = await prepare(tacita, data, purpose: PictureUse.profile);
-    await tacita.setProfilePicture(picture: made.data);
-  });
-
-  Future<void> _removePicture() =>
-      _change((tacita) => tacita.setProfilePicture(picture: Uint8List(0)));
 
   @override
   Widget build(BuildContext context) {
@@ -99,42 +83,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ? const SizedBox.shrink()
             : PageList(
                 children: [
-                  Center(
-                    child: Avatar(
-                      name: profile.name,
-                      picture: _picture,
-                      size: 112,
-                    ),
+                  PictureChoice(
+                    name: profile.name,
+                    picture: profile.picture,
+                    change: _working ? null : _change,
                   ),
-                  if (system != null) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      children: [
-                        TextButton(
-                          onPressed: _working
-                              ? null
-                              : () => unawaited(_choosePicture(system)),
-                          child: Text(
-                            _picture == null
-                                ? strings.pictureAdd
-                                : strings.pictureChange,
-                          ),
-                        ),
-                        if (_picture != null)
-                          TextButton(
-                            onPressed: _working
-                                ? null
-                                : () => unawaited(_removePicture()),
-                            child: Text(strings.pictureRemove),
-                          ),
-                      ],
-                    ),
-                  ],
                   const SizedBox(height: 24),
                   NameEditor(
                     label: strings.profileName,
-                    help: profile.name.isEmpty && _picture != null
+                    help: profile.name.isEmpty && profile.picture.isNotEmpty
                         ? strings.profileNameNeeded
                         : strings.profileNameHelp,
                     initial: profile.name,
@@ -188,6 +145,93 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
               ),
       ),
+    );
+  }
+}
+
+/// The picture of the profile, with what can be done with it.
+class PictureChoice extends StatefulWidget {
+  const PictureChoice({
+    required this.name,
+    required this.picture,
+    required this.change,
+    super.key,
+  });
+
+  final String name;
+
+  /// Empty if there is none, and null until it is known.
+  final Uint8List? picture;
+
+  /// Runs what changes it, and reads it again. Null while it cannot.
+  final Future<void> Function(Future<void> Function(Tacita))? change;
+
+  @override
+  State<PictureChoice> createState() => _PictureChoiceState();
+}
+
+class _PictureChoiceState extends State<PictureChoice> {
+  /// The one on the screen, so that it is read again only when it changes.
+  MediaImage? _picture;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(PictureChoice old) {
+    super.didUpdateWidget(old);
+    if (widget.picture != old.picture) _read();
+  }
+
+  void _read() {
+    final tacita = ModelScope.of(context).tacita;
+    final data = widget.picture;
+    _picture = data == null || data.isEmpty
+        ? null
+        : MediaImage.data(tacita, data, side: Avatar.side);
+  }
+
+  Future<void> _choose(System system) => widget.change!((tacita) async {
+    final data = await system.pick();
+    if (data == null) return;
+    final made = await prepare(tacita, data, purpose: PictureUse.profile);
+    await tacita.setProfilePicture(picture: made.data);
+  });
+
+  Future<void> _remove() => widget.change!(
+    (tacita) => tacita.setProfilePicture(picture: Uint8List(0)),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final free = widget.change != null;
+    return Column(
+      children: [
+        Avatar(name: widget.name, picture: _picture, size: 112),
+        if (ModelScope.of(context).system case final system?) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              TextButton(
+                onPressed: free ? () => unawaited(_choose(system)) : null,
+                child: Text(
+                  _picture == null ? strings.pictureAdd : strings.pictureChange,
+                ),
+              ),
+              if (_picture != null)
+                TextButton(
+                  onPressed: free ? () => unawaited(_remove()) : null,
+                  child: Text(strings.pictureRemove),
+                ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

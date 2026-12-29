@@ -1,6 +1,7 @@
 # 0005: Keys as identity, optional discovery
 
-Status: accepted; the discovery protocol is still open
+Status: accepted; the discovery protocol is still open. With [0041](0041-users.md) the username
+is no longer optional
 
 ## Decision
 

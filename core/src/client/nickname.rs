@@ -1,4 +1,5 @@
-//! The nickname of this person, and finding others by theirs. See ADR 0040.
+//! The nickname of this person, and finding others by theirs. See ADR 0040. On the global
+//! relay it is what makes them a user: see ADR 0041.
 //!
 //! A nickname leads to the public id (ADR 0027) of one device, the holder. Whoever asks for
 //! it sends a request there. All the devices of the person know it and its key, so any of
@@ -9,7 +10,7 @@
 
 use rusqlite::{OptionalExtension as _, params};
 
-use super::requests::{public_mailbox, publish};
+use super::requests::{public_mailbox, publish, unpublish};
 use super::{Client, devices, now};
 use crate::address::{QueueId, RelayAddress};
 use crate::device::groups::Roster;
@@ -23,7 +24,7 @@ use crate::{Error, Result};
 const DAY: u64 = 24 * 60 * 60;
 /// How long one can be busy taking a nickname before giving it back, in seconds.
 const TAKING: u64 = 10 * 60;
-/// After this the relay has forgotten a nickname by itself.
+/// After this a relay has forgotten a nickname by itself, except the global one.
 const FORGOTTEN: u64 = 90 * DAY;
 
 /// The nickname of this person.
@@ -71,7 +72,34 @@ pub struct Found {
     pub chat: Option<QueueId>,
 }
 
+/// Whether this person is registered on the global relay.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum User {
+    /// There is no global relay.
+    Unneeded,
+    /// They must take a nickname there with [`Client::take_nickname`].
+    Missing,
+    Registered,
+}
+
 impl Client {
+    /// Only the first device registers the person: the others are of someone who has.
+    pub fn user(&mut self) -> Result<User> {
+        self.store.transaction(|db| {
+            let Some(global) = db.global else {
+                return Ok(User::Unneeded);
+            };
+            if Device::open(db)?.owner().is_some() {
+                return Ok(User::Registered);
+            }
+            let held = load(db)?.filter(|row| !row.lost).and_then(|row| row.held);
+            Ok(match held {
+                Some(held) if held.relay == *global => User::Registered,
+                _ => User::Missing,
+            })
+        })
+    }
+
     pub fn nickname(&mut self) -> Result<Option<OwnNickname>> {
         self.store.transaction(|db| {
             let me = Device::open(db)?.identity();
@@ -88,19 +116,33 @@ impl Client {
     }
 
     /// Prepares to take a nickname, or to receive here what is written to the one that
-    /// another device of this person holds. It creates the public id if there is none: if
-    /// there is, the nickname must be on the same relay.
+    /// another device of this person holds. It creates the public id if there is none. If
+    /// there is, the nickname must be on the same relay, but the global one takes it away
+    /// from any other, where it stops working.
     ///
     /// Then call [`Client::nickname_taken`] or [`Client::nickname_not_taken`].
     pub fn take_nickname(&mut self, relay: &RelayAddress, name: &Nickname) -> Result<Claim> {
         self.store.transaction(|db| {
+            if db.global.is_some_and(|global| global != relay) {
+                return Err(Error::OtherRelay);
+            }
             match public_mailbox(db)? {
-                Some(mailbox) => super::ensure_same_relay(relay, &mailbox.destination()?)?,
                 None => drop(publish(db, relay)?),
+                Some(mailbox) if mailbox.address().relay() == relay => {}
+                Some(_) if db.global.is_none() => return Err(Error::OtherRelay),
+                Some(_) => {
+                    unpublish(db)?;
+                    publish(db, relay)?;
+                    follow_public_id(db)?;
+                }
             }
             let held = load(db)?.and_then(|row| row.held);
             let held = held.filter(|held| held.relay == *relay && held.name == *name);
-            let fresh = NameKey::new()?;
+            // Perhaps the relay said yes the last time, and nobody heard it.
+            let fresh = match taking(db, relay, name)? {
+                Some(key) => key,
+                None => NameKey::new()?,
+            };
             let (key, next) = held.map_or((fresh, fresh), |held| {
                 (held.key, held.next.unwrap_or(fresh))
             });
@@ -201,8 +243,10 @@ impl Client {
     /// The nicknames to give back. After each call [`Client::nickname_left`].
     pub fn nicknames_to_leave(&mut self) -> Result<Vec<Leaving>> {
         self.store.transaction(|db| {
-            let sql = "DELETE FROM leaving WHERE since <= ?1";
-            db.sql.execute(sql, [now().saturating_sub(FORGOTTEN)])?;
+            let global = db.global.map(ToString::to_string);
+            let sql = "DELETE FROM leaving WHERE since <= ?1 AND relay IS NOT ?2";
+            db.sql
+                .execute(sql, params![now().saturating_sub(FORGOTTEN), global])?;
             let sql = "SELECT relay, name, key FROM leaving WHERE since <= ?1";
             let mut statement = db.sql.prepare(sql)?;
             let rows = statement.query_map([now()], |row| {
@@ -227,8 +271,12 @@ impl Client {
     }
 
     pub fn nickname_left(&mut self, leaving: &Leaving) -> Result<()> {
-        self.store
-            .transaction(|db| forget(db, (&leaving.relay, &leaving.name, leaving.key)))
+        self.store.transaction(|db| {
+            // If it was taken again in the meantime, the relay must hear it once more.
+            let sql = "UPDATE nickname SET renewed = 0 WHERE key = ?1";
+            db.sql.execute(sql, [leaving.key.to_bytes()])?;
+            forget(db, (&leaving.relay, &leaving.name, leaving.key))
+        })
     }
 
     /// Whether there is, or will be, something to tell a relay.
@@ -399,6 +447,16 @@ fn leave(db: &Transaction, (relay, name, key): Named, since: u64) -> Result<()> 
     let params = params![relay.to_string(), name.as_str(), key.to_bytes(), since];
     db.sql.execute(sql, params)?;
     Ok(())
+}
+
+/// The key of a nickname that was being taken, or given back, if the relay has not yet
+/// heard that it is free.
+fn taking(db: &Transaction, relay: &RelayAddress, name: &Nickname) -> Result<Option<NameKey>> {
+    let sql = "SELECT key FROM leaving WHERE relay = ?1 AND name = ?2
+               ORDER BY since DESC LIMIT 1";
+    let params = params![relay.to_string(), name.as_str()];
+    let key = db.sql.query_row(sql, params, |row| row.get(0)).optional()?;
+    Ok(key.map(NameKey::from_bytes))
 }
 
 fn forget(db: &Transaction, (relay, name, key): Named) -> Result<()> {
@@ -667,6 +725,53 @@ mod tests {
         // After months the relay has done it by itself.
         execute(&mut ann, "UPDATE leaving SET since = 0");
         assert!(left(&mut ann).is_empty() && !ann.has_nicknames().unwrap());
+    }
+
+    #[test]
+    fn whoever_did_not_hear_the_answer_can_ask_again() {
+        let mut ann = client();
+        let mut ask = |text| ann.take_nickname(&relay("a.example"), &name(text)).unwrap();
+        let (first, again) = (ask("ann"), ask("ann"));
+        assert!(first.next == again.key && again.key == again.next);
+        assert!(ask("anna").key != first.key);
+        // The same if it was being given back, and then the relay is told again.
+        ann.nickname_taken(&again).unwrap();
+        ann.drop_nickname().unwrap();
+        let leaving = ann.nicknames_to_leave().unwrap().pop().unwrap();
+        assert!(take(&mut ann, "ann").next == leaving.key);
+        assert!(ann.nickname_to_renew().unwrap().is_none());
+        ann.nickname_left(&leaving).unwrap();
+        assert!(ann.nickname_to_renew().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_user_is_whoever_has_a_nickname_on_the_global_relay() {
+        let global = relay("a.example");
+        let mut ann = client();
+        assert_eq!(ann.user(), Ok(User::Unneeded));
+        // From before there was one.
+        let old = ann.publish(&relay("b.example")).unwrap();
+        let claim = ann.take_nickname(&relay("b.example"), &name("ann"));
+        ann.nickname_taken(&claim.unwrap()).unwrap();
+        let mut ann = ann.with_global(global.clone()).unwrap();
+        assert_eq!(ann.user(), Ok(User::Missing));
+        let elsewhere = ann.take_nickname(&relay("b.example"), &name("anna"));
+        assert_eq!(elsewhere.err(), Some(Error::OtherRelay));
+
+        take(&mut ann, "ann");
+        assert_eq!(ann.user(), Ok(User::Registered));
+        let id = ann.public_id().unwrap().unwrap();
+        assert!(id != old && *id.destination.address().relay() == global);
+        // Only the old one is given back.
+        let leaving = ann.nicknames_to_leave().unwrap();
+        assert!(leaving.len() == 1 && leaving[0].relay == relay("b.example"));
+
+        // The global relay never forgets by itself.
+        ann.drop_nickname().unwrap();
+        assert_eq!(ann.user(), Ok(User::Missing));
+        execute(&mut ann, "UPDATE leaving SET since = 0");
+        let leaving = ann.nicknames_to_leave().unwrap();
+        assert!(leaving.len() == 1 && leaving[0].relay == global);
     }
 
     #[test]
