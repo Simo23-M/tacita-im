@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 3;
+const wireVersion = 4;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -242,8 +242,8 @@ final _shapes = <_Shape<Object>>[
     (from) => Company(domain: from.next(), proven: from.next()),
   ),
   _Shape<CodeInfo>(
-    (it) => [it.host, it.public],
-    (from) => CodeInfo(host: from.next(), public: from.next()),
+    (it) => [it.host, it.kind],
+    (from) => CodeInfo(host: from.next(), kind: from.choice(CodeKind.values)),
   ),
   _Shape<ContactRequest>(
     (it) => [it.id, it.name, it.text, it.time, it.seen],
@@ -334,8 +334,12 @@ final _shapes = <_Shape<Object>>[
     ),
   ),
   _Shape<SafetyCodes>(
-    (it) => [it.yours, it.theirs],
-    (from) => SafetyCodes(yours: from.next(), theirs: from.next()),
+    (it) => [it.yours, it.theirs, it.devices],
+    (from) => SafetyCodes(
+      yours: from.next(),
+      theirs: from.next(),
+      devices: from.integer(),
+    ),
   ),
   _Shape<Sticker>(
     (it) => [it.id, it.width, it.height],

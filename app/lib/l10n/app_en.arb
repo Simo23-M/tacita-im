@@ -498,7 +498,13 @@
   "callOldApp": "Their version of Tacita is too old for video.",
   "callOwnPicture": "Your camera",
   "callTheirPicture": "{name} on video",
-  "@callTheirPicture": { "placeholders": { "name": { "type": "String" } } },
+  "@callTheirPicture": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "callDecline": "Decline",
   "callHangUp": "Hang up",
   "callMute": "Mute",
@@ -507,7 +513,13 @@
   "callClose": "Close",
   "callBack": "Back to the chats",
   "callOngoing": "On a call with {name}",
-  "@callOngoing": { "placeholders": { "name": { "type": "String" } } },
+  "@callOngoing": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "callEnded": "Call ended",
   "callNoAnswer": "No answer",
   "callWasDeclined": "Call declined",
@@ -521,9 +533,21 @@
   "callLeave": "Leave",
   "groupCallOpen": "Group call in progress",
   "pastGroupCall": "Group call, {duration}",
-  "@pastGroupCall": { "placeholders": { "duration": { "type": "String" } } },
+  "@pastGroupCall": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
   "pastCall": "Call, {duration}",
-  "@pastCall": { "placeholders": { "duration": { "type": "String" } } },
+  "@pastCall": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
   "pastCallAnswered": "Call",
   "pastCallMissed": "Missed call",
   "pastCallNoAnswer": "Call, no answer",
@@ -550,7 +574,13 @@
   "browserScanWrong": "This is not the code of a Tacita page.",
   "browserConfirm": "Show your chats there?",
   "browserConfirmBody": "Whoever has that page in front of them will read your chats and write in your name, until you disconnect it. Continue only if you have opened it yourself. If somebody asked you to scan the code, it is a trick.\n\nRelay: {host}",
-  "@browserConfirmBody": {"placeholders": {"host": {"type": "String"}}},
+  "@browserConfirmBody": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
   "browserMeeting": "Looking for the page…",
   "browserLinked": "Connected",
   "browserAway": "The page cannot be reached",
@@ -650,5 +680,106 @@
   "askBackground": "Receive messages when Tacita is closed?",
   "askBackgroundBody": "Otherwise they arrive only when you open the app. Tacita stays connected to your relay, without going through Google: Android will ask for two permissions, for notifications and for working in the background.\n\nNotifications say who wrote, never what. You can change your mind in the profile.",
   "notNow": "Not now",
-  "turnOn": "Turn on"
+  "turnOn": "Turn on",
+  "devices": "Devices",
+  "devicesBody": "The same account on up to five devices: every chat is on all of them, and each has its own keys. The first one adds and removes the others.",
+  "deviceThis": "This device",
+  "deviceFirst": "First device",
+  "devicesNotFirst": "To add or remove a device use the first one.",
+  "deviceLink": "Link a device",
+  "deviceRemove": "Remove {name}",
+  "@deviceRemove": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceRemoveTitle": "Remove {name}?",
+  "@deviceRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceRemoveBody": "It no longer receives anything, and deletes its chats as soon as it goes online. If someone has taken it and keeps it offline, what is already there stays.",
+  "deviceLinkBody": "Install Tacita on the other device and, before creating any chat, choose “Use an account I already have”. Then scan this code from there, or paste it.",
+  "deviceShowCode": "Show the code",
+  "deviceQr": "QR code to link a device",
+  "deviceWaiting": "Keep this screen open.",
+  "deviceCheck": "{name} wants to use your account. Link it only if it shows these same digits.",
+  "@deviceCheck": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceUnnamed": "A device",
+  "deviceSame": "They are the same",
+  "deviceDifferent": "They are different",
+  "deviceEntering": "Linking {name}… Keep both devices open.",
+  "@deviceEntering": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceLinked": "{name} is linked. Your chats are arriving there.",
+  "@deviceLinked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "useAccount": "Use an account I already have",
+  "useAccountBody": "On your first device open Profile, Devices and “Link a device”. Then scan the code that it shows.",
+  "deviceName": "Name of this device",
+  "deviceNameHelp": "Only you see it, in the list of your devices.",
+  "devicePhone": "Phone",
+  "deviceComputer": "Computer",
+  "deviceCode": "Code",
+  "deviceCodeHint": "Paste the code here",
+  "deviceNotCode": "This is not the code of a device. It is in Profile, Devices.",
+  "deviceLinkThis": "Link this device",
+  "deviceDigits": "Check that the first device shows the same digits, and confirm there.",
+  "deviceRemoved": "This device was removed from your account, and its chats have been deleted.",
+  "codeOfDevice": "This code links another device to an account. Use it from “Use an account I already have”, on a device without chats.",
+  "readsFrom": "They read this chat from {count} devices.",
+  "@readsFrom": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "eventDeviceAdded": "{who, select, you{You read from one more device} toYou{You read from one more device} other{{person} reads from one more device}}",
+  "@eventDeviceAdded": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDeviceRemoved": "{who, select, you{You read from one device less} toYou{You read from one device less} other{{person} reads from one device less}}",
+  "@eventDeviceRemoved": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "problemNotFirstDevice": "Only your first device can do it.",
+  "problemTooManyDevices": "You already have five devices. Remove one first.",
+  "problemDeviceInUse": "This device already has chats of its own, so it cannot join another account.",
+  "done": "Done"
 }

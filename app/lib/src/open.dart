@@ -22,6 +22,17 @@ Future<Tacita> openTacita() async {
   return Tacita.open(path: path, key: key);
 }
 
+/// Deletes every chat, for a device that is no longer of the same person. Without its key,
+/// what the disk still holds cannot be read.
+Future<void> eraseTacita() async {
+  final folder = await getApplicationSupportDirectory();
+  for (final end in ['', '-wal', '-shm', '-journal']) {
+    final file = File('${folder.path}/tacita.db$end');
+    if (await file.exists()) await file.delete();
+  }
+  await _storage.delete(key: _name);
+}
+
 /// Without its key an existing database is lost, so never replace it: failing
 /// leaves a chance that the system gives it back.
 Future<List<int>> _key({required bool create}) async {

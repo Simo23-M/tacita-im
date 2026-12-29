@@ -698,6 +698,8 @@ class _About extends StatelessWidget {
       CallPhase.unanswered => strings.callNoAnswer,
       CallPhase.declined => strings.callWasDeclined,
       CallPhase.busy => strings.callBusy,
+      // It closes at once: they know already.
+      CallPhase.elsewhere => strings.callEnded,
       CallPhase.lost => strings.callLost,
       CallPhase.failed => strings.callFailed,
     };

@@ -25,7 +25,7 @@ impl Updates {
     pub fn send(&mut self, update: AppUpdate) {
         if !matches!(
             update,
-            AppUpdate::Chats | AppUpdate::NotSaved | AppUpdate::Call
+            AppUpdate::Chats | AppUpdate::NotSaved | AppUpdate::Call | AppUpdate::Unlinked
         ) {
             self.connection = Some(update);
         }

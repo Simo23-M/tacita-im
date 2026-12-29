@@ -8,6 +8,7 @@ import 'package:tacita/src/rust/api.dart';
 const goodRelay = 'key@relay.example';
 const goodInvite = 'invite';
 const goodId = 'id';
+const goodDevice = 'device';
 
 /// Runs these same tests on what a browser shows: `--dart-define=BROWSER=true`.
 const inBrowser = bool.fromEnvironment('BROWSER');
@@ -612,10 +613,99 @@ class FakeTacita implements Tacita {
 
   @override
   Future<CodeInfo> readCode({required String text}) async => switch (text) {
-    goodInvite => const CodeInfo(host: 'relay.example', public: false),
-    goodId => const CodeInfo(host: 'relay.example', public: true),
+    goodInvite => const CodeInfo(host: 'relay.example', kind: CodeKind.invite),
+    goodId => const CodeInfo(host: 'relay.example', kind: CodeKind.publicId),
+    goodDevice => const CodeInfo(host: 'relay.example', kind: CodeKind.device),
     _ => throw Problem.invalidInvite,
   };
+
+  /// The devices of this person, and those that wait for an answer.
+  final deviceList = <OwnDevice>[];
+  final candidates = <NewDevice>[];
+
+  /// What was asked about devices, in words.
+  final deviceChanges = <String>[];
+  String? digits;
+  bool unlinked = false;
+  bool closed = false;
+
+  @override
+  void dispose() => closed = true;
+
+  @override
+  bool get isDisposed => closed;
+
+  @override
+  Future<List<OwnDevice>> devices() async => _answer([...deviceList]);
+
+  @override
+  Future<DeviceCode> deviceCode({required String relay}) async {
+    _answer(null);
+    if (relay != goodRelay) throw Problem.invalidRelay;
+    deviceChanges.add('show');
+    return DeviceCode(
+      text: goodDevice,
+      qr: await inviteQr(chat: ''),
+    );
+  }
+
+  @override
+  Future<void> hideDeviceCode() async => deviceChanges.add('hide');
+
+  @override
+  Future<List<NewDevice>> newDevices() async => _answer([...candidates]);
+
+  @override
+  Future<void> approveDevice({
+    required int id,
+    required String thisName,
+  }) async {
+    _answer(null);
+    deviceChanges.add('approve $id from $thisName');
+    final device = candidates.removeLast();
+    candidates.add(
+      NewDevice(
+        id: id,
+        name: device.name,
+        digits: device.digits,
+        approved: true,
+      ),
+    );
+  }
+
+  @override
+  Future<void> refuseDevice({required int id}) async {
+    _answer(null);
+    deviceChanges.add('refuse $id');
+    candidates.removeWhere((device) => device.id == id);
+  }
+
+  @override
+  Future<void> unlinkDevice({required String id}) async {
+    _answer(null);
+    deviceChanges.add('unlink $id');
+    deviceList.removeWhere((device) => device.id == id);
+  }
+
+  @override
+  Future<String> linkTo({required String code, required String name}) async {
+    _answer(null);
+    if (code != goodDevice) throw Problem.invalidInvite;
+    deviceChanges.add('ask as $name');
+    return digits = '1234 5678';
+  }
+
+  @override
+  Future<String?> linkDigits() async => _answer(digits);
+
+  @override
+  Future<void> cancelLink() async {
+    deviceChanges.add('cancel');
+    digits = null;
+  }
+
+  @override
+  Future<bool> isUnlinked() async => unlinked;
 
   @override
   Future<String> request({
@@ -728,7 +818,10 @@ class FakeTacita implements Tacita {
 
   @override
   Future<SafetyCodes?> codes({required String chat}) async =>
-      const SafetyCodes(yours: '11 22', theirs: '33 44');
+      SafetyCodes(yours: '11 22', theirs: '33 44', devices: theirDevices);
+
+  /// From how many the other people read.
+  int theirDevices = 1;
 
   @override
   Future<void> setVerified({
@@ -842,12 +935,6 @@ class FakeTacita implements Tacita {
 
   @override
   Future<void> refresh() async => refreshes++;
-
-  @override
-  void dispose() {}
-
-  @override
-  bool get isDisposed => false;
 }
 
 /// The pictures of these tests are not real, and a page reads some by itself.

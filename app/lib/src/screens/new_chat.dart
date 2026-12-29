@@ -255,7 +255,12 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
 
   Future<void> _read() => submit((model) async {
     final code = await model.tacita.readCode(text: _invite.text);
-    if (mounted) setState(() => _code = code);
+    if (!mounted) return;
+    if (code.kind == CodeKind.device) {
+      problem = Strings.of(context).codeOfDevice;
+      return;
+    }
+    setState(() => _code = code);
   });
 
   Future<void> _accept() => submit((model) async {
@@ -282,7 +287,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final code = _code;
-    final public = code?.public ?? false;
+    final public = code?.kind == CodeKind.publicId;
     return Scaffold(
       appBar: AppBar(title: Text(strings.haveInvite)),
       body: SafeArea(

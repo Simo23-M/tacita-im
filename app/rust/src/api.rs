@@ -1,6 +1,7 @@
 //! What the app can call. `lib/src/rust` is generated from this file:
 //! run `flutter_rust_bridge_codegen generate` in `app` after changing it.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::SystemTime;
@@ -80,6 +81,11 @@ pub enum Problem {
     NoCalls,
     /// There is already a call.
     InCall,
+    /// Only the first device of a person adds and removes the others.
+    NotFirstDevice,
+    TooManyDevices,
+    /// It has chats already, so it cannot become the device of someone else.
+    DeviceInUse,
     /// The key does not open the database.
     Locked,
     /// Written by a later version of the app.
@@ -101,6 +107,8 @@ pub enum AppUpdate {
     NotSaved,
     /// The call: see [`Tacita::current_call`].
     Call,
+    /// The first device has removed this one: nothing here should remain.
+    Unlinked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +192,8 @@ pub enum CallPhase {
     Lost,
     /// See `problem`.
     Failed,
+    /// Answered or declined on another device of this device's owner.
+    Elsewhere,
 }
 
 /// Runs before anything else.
@@ -281,9 +291,46 @@ pub struct ContactRequest {
 pub struct CodeInfo {
     /// The host that will see this device's IP address.
     pub host: String,
-    /// Whether it is a public id: pass it to [`Tacita::request`], and not to
-    /// [`Tacita::accept`].
-    pub public: bool,
+    pub kind: CodeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeKind {
+    /// For [`Tacita::accept`].
+    Invite,
+    /// For [`Tacita::request`].
+    PublicId,
+    /// For [`Tacita::link_to`]: it is shown by a device of the same person.
+    Device,
+}
+
+/// One of the devices of this device's owner.
+pub struct OwnDevice {
+    /// To pass to [`Tacita::unlink_device`].
+    pub id: String,
+    pub name: String,
+    /// Whether it is the one that adds and removes the others.
+    pub first: bool,
+    /// Whether it is this one.
+    pub this: bool,
+}
+
+/// What the first device shows to let another one in.
+pub struct DeviceCode {
+    pub text: String,
+    pub qr: Option<QrCode>,
+}
+
+/// A device that has read the code and waits for a yes.
+pub struct NewDevice {
+    /// To pass to the methods that answer.
+    pub id: i64,
+    /// What it says it is called.
+    pub name: String,
+    /// The same must be on its screen.
+    pub digits: String,
+    /// It has had a yes, and is entering.
+    pub approved: bool,
 }
 
 pub struct Company {
@@ -522,6 +569,9 @@ pub enum GroupEventKind {
     /// Everyone can add people, or only administrators.
     Opened,
     Restricted,
+    /// Someone reads with one device more, or less.
+    DeviceAdded,
+    DeviceRemoved,
 }
 
 /// Its author is that of the message.
@@ -583,6 +633,8 @@ pub struct GroupInfo {
 pub struct SafetyCodes {
     pub yours: String,
     pub theirs: String,
+    /// With how many devices the other person reads this chat, as far as it is known.
+    pub devices: u32,
 }
 
 /// A QR code to draw: `size` rows of `size` squares. Leave a border as wide as
@@ -619,6 +671,7 @@ impl Tacita {
         let messenger = Messenger::start(client, move |update| {
             lock(&sender).send(match update {
                 Update::Received(Event::Refused(_)) => return,
+                Update::Received(Event::Unlinked) => AppUpdate::Unlinked,
                 Update::Received(_) | Update::Sent | Update::MissedCall(_) => AppUpdate::Chats,
                 Update::Online => AppUpdate::Online,
                 Update::Offline(relay::Error::WrongKey) => AppUpdate::WrongRelay,
@@ -866,9 +919,25 @@ impl Tacita {
             Some(chat) => self.with_client(|client| client.group(chat.queue))?.people,
             None => Vec::new(),
         };
+        // Each is in the call with one of their devices.
+        let mut owners = HashMap::new();
+        let present = lock(&self.call).as_ref().and_then(|status| {
+            let people = status.people.as_ref()?.iter().map(|it| it.who.clone());
+            Some((status.conversation.clone(), people.collect::<Vec<_>>()))
+        });
+        if let Some((group, devices)) = present.filter(|_| !members.is_empty()) {
+            for device in devices {
+                if let Some(owner) = self.with_client(|client| client.whose(&group, &device))? {
+                    owners.insert(device.as_bytes().to_vec(), owner);
+                }
+            }
+        }
         let person = |attendee: &Attendee| {
             let mut members = members.iter();
-            let member = members.find(|it| it.identity == attendee.who);
+            let who = owners
+                .get(attendee.who.as_bytes())
+                .unwrap_or(&attendee.who);
+            let member = members.find(|it| it.identity == *who);
             CallPerson {
                 id: call_id(attendee.tag.to_number()),
                 name: member.map_or_else(|| short_code(&attendee.who), shown),
@@ -1035,7 +1104,7 @@ impl Tacita {
 
     /// Chooses whether to tell the others that their messages have arrived.
     pub fn set_receipts(&self, wanted: bool) -> Result<(), Problem> {
-        self.with_client(|client| client.set_receipts(wanted))
+        self.change(|client| client.set_receipts(wanted))
     }
 
     /// The picture of the other person, at most `side` pixels long.
@@ -1120,7 +1189,11 @@ impl Tacita {
         let code = Code::find(&text).map_err(|_| Problem::InvalidInvite)?;
         Ok(CodeInfo {
             host: code.destination().address().relay().host().to_owned(),
-            public: matches!(code, Code::PublicId(_)),
+            kind: match code {
+                Code::Invite(_) => CodeKind::Invite,
+                Code::PublicId(_) => CodeKind::PublicId,
+                Code::Link(_) => CodeKind::Device,
+            },
         })
     }
 
@@ -1220,13 +1293,13 @@ impl Tacita {
     /// Call it when every message of a chat has been on the screen.
     pub fn mark_read(&self, chat: String) -> Result<(), Problem> {
         let queue = self.find(&chat)?.queue;
-        self.with_client(|client| client.mark_read(queue))
+        self.change(|client| client.mark_read(queue))
     }
 
     /// Changes what this device's owner calls the other person.
     pub fn rename(&self, chat: String, name: String) -> Result<(), Problem> {
         let queue = self.find(&chat)?.queue;
-        self.with_client(|client| client.rename(queue, name.trim()))
+        self.change(|client| client.rename(queue, name.trim()))
     }
 
     /// Changes what the other person sees.
@@ -1246,9 +1319,12 @@ impl Tacita {
         let Some(conversation) = self.find(&chat)?.conversation else {
             return Ok(None);
         };
-        let yours = self.with_client(Client::identity)?;
+        let yours = self.with_client(Client::person)?;
         let theirs = self.with_client(|client| client.peer(&conversation))?;
+        let readers = self.with_client(|client| client.readers(&conversation))?;
+        let devices = readers.iter().filter(|(_, theirs)| *theirs).count();
         Ok(Some(SafetyCodes {
+            devices: u32::try_from(devices.max(1)).unwrap_or(u32::MAX),
             yours: code(&yours),
             theirs: code(&theirs),
         }))
@@ -1257,7 +1333,7 @@ impl Tacita {
     /// Notes whether this device's owner has compared the codes with the other person.
     pub fn set_verified(&self, chat: String, verified: bool) -> Result<(), Problem> {
         let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
-        self.with_client(|client| client.set_verified(&conversation, verified))
+        self.change(|client| client.set_verified(&conversation, verified))
     }
 
     /// What the other device must scan to compare the codes by itself.
@@ -1271,7 +1347,7 @@ impl Tacita {
     /// person is verified. `None` if it is not a code for this.
     pub fn compare(&self, chat: String, scanned: String) -> Result<Option<bool>, Problem> {
         let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
-        self.with_client(|client| match client.compare(&conversation, &scanned) {
+        self.change(|client| match client.compare(&conversation, &scanned) {
             Err(tacita_core::Error::Malformed) => Ok(None),
             result => result.map(Some),
         })
@@ -1281,6 +1357,89 @@ impl Tacita {
     pub fn block(&self, chat: String) -> Result<(), Problem> {
         let queue = self.find(&chat)?.queue;
         self.messenger.block(queue).map_err(from_messenger)
+    }
+
+    /// The devices of this device's owner. Empty if there is only this one.
+    pub fn devices(&self) -> Result<Vec<OwnDevice>, Problem> {
+        let devices = self.with_client(Client::devices)?.into_iter();
+        let devices = devices.map(|device| OwnDevice {
+            id: hex(device.identity.as_bytes()),
+            name: device.name,
+            first: device.first,
+            this: device.this,
+        });
+        Ok(devices.collect())
+    }
+
+    /// What another device must read to be of the same person. It works until
+    /// [`Tacita::hide_device_code`], and only with [`Tacita::approve_device`].
+    pub fn device_code(&self, relay: String) -> Result<DeviceCode, Problem> {
+        let relay = parse_relay(&relay)?;
+        let code = self
+            .messenger
+            .start_linking(&relay)
+            .map_err(from_messenger)?;
+        let text = code.to_string();
+        let qr = qr(&text);
+        Ok(DeviceCode { text, qr })
+    }
+
+    pub fn hide_device_code(&self) -> Result<(), Problem> {
+        self.messenger.stop_linking().map_err(from_messenger)
+    }
+
+    /// Those who have read the code.
+    pub fn new_devices(&self) -> Result<Vec<NewDevice>, Problem> {
+        let new = self.with_client(Client::candidates)?.into_iter();
+        let new = new.map(|device| NewDevice {
+            id: device.number,
+            name: device.name,
+            digits: device.code,
+            approved: device.approved,
+        });
+        Ok(new.collect())
+    }
+
+    /// The digits are the same on both screens. `this_name` is what to call this device, if
+    /// it has no name yet.
+    pub fn approve_device(&self, id: i64, this_name: String) -> Result<(), Problem> {
+        self.messenger
+            .approve(id, &this_name)
+            .map_err(from_messenger)
+    }
+
+    pub fn refuse_device(&self, id: i64) -> Result<(), Problem> {
+        self.with_client(|client| client.refuse(id))
+    }
+
+    /// Takes a device out of every chat, and tells it to delete everything.
+    pub fn unlink_device(&self, id: String) -> Result<(), Problem> {
+        let device = Identity::from_bytes(&unhex(&id)?);
+        self.messenger.unlink(&device).map_err(from_messenger)
+    }
+
+    /// Asks to be a device of whoever shows this code. `name` is what to call this one.
+    /// Returns the digits to compare.
+    pub fn link_to(&self, code: String, name: String) -> Result<String, Problem> {
+        match Code::find(&code) {
+            Ok(Code::Link(code)) => self.messenger.link_to(&code, &name).map_err(from_messenger),
+            _ => Err(Problem::InvalidInvite),
+        }
+    }
+
+    /// The digits to compare, while this device waits to be let in.
+    pub fn link_digits(&self) -> Result<Option<String>, Problem> {
+        self.with_client(Client::link_digits)
+    }
+
+    /// Changes one's mind after [`Tacita::link_to`].
+    pub fn cancel_link(&self) -> Result<(), Problem> {
+        self.messenger.cancel_link().map_err(from_messenger)
+    }
+
+    /// Whether the first device has removed this one. Then delete the database.
+    pub fn is_unlinked(&self) -> Result<bool, Problem> {
+        self.with_client(Client::is_unlinked)
     }
 
     /// The domain that this device speaks for, if it is a company's.
@@ -1347,7 +1506,7 @@ impl Tacita {
     pub fn group(&self, group: String) -> Result<GroupInfo, Problem> {
         let queue = self.find(&group)?.queue;
         let relay = self.relay_of(queue)?;
-        let me = self.with_client(Client::identity)?;
+        let me = self.with_client(Client::person)?;
         let info = self.with_client(|client| client.group(queue))?;
         let admin = |person: &Person| person.identity == me && person.admin;
         let you_admin = info.people.iter().any(admin);
@@ -1515,10 +1674,20 @@ impl Tacita {
         Ok(mailbox.ok_or(Problem::Storage)?.address().relay().clone())
     }
 
-    /// Everyone who is or was in a group. Nobody, for a chat between two people.
+    /// Everyone who is or was in a group, or the other side of a chat between two people.
     fn people(&self, chat: &client::Chat) -> Result<Vec<Person>, Problem> {
         if chat.group.is_none() {
-            return Ok(Vec::new());
+            let Some(conversation) = &chat.conversation else {
+                return Ok(Vec::new());
+            };
+            return Ok(vec![Person {
+                identity: self.with_client(|client| client.peer(conversation))?,
+                name: chat.peer_name.clone(),
+                known_as: Some(chat.name.clone()),
+                verified: chat.verified,
+                member: true,
+                admin: false,
+            }]);
         }
         let group: Group = self.with_client(|client| client.group(chat.queue))?;
         Ok(group.people)
@@ -1663,7 +1832,7 @@ impl Tacita {
                 });
             }
             Content::Note(note) => {
-                let me = self.with_client(Client::identity)?;
+                let me = self.with_client(Client::person)?;
                 shown.event = Some(event(&note, &me, name));
             }
             _ => return Ok(None),
@@ -1682,6 +1851,14 @@ impl Tacita {
         self.messenger
             .introduce(queue, name)
             .map_err(from_messenger)
+    }
+
+    /// The same, for what the other devices or people should know.
+    fn change<T>(
+        &self,
+        work: impl FnOnce(&mut Client) -> tacita_core::Result<T>,
+    ) -> Result<T, Problem> {
+        self.messenger.change(work).map_err(from_messenger)
     }
 
     fn with_client<T>(
@@ -1756,6 +1933,7 @@ fn call_phase(phase: Phase) -> CallPhase {
             Ending::Busy => CallPhase::Busy,
             Ending::Lost => CallPhase::Lost,
             Ending::Failed => CallPhase::Failed,
+            Ending::Elsewhere => CallPhase::Elsewhere,
         },
     }
 }
@@ -1831,6 +2009,8 @@ fn event(note: &Note, me: &Identity, name: impl Fn(&Identity) -> String) -> Grou
         Note::Admin(who, false) => (Dismissed, Some(who)),
         Note::Open(true) => (Opened, None),
         Note::Open(false) => (Restricted, None),
+        Note::Device(who, true) => (DeviceAdded, Some(who)),
+        Note::Device(who, false) => (DeviceRemoved, Some(who)),
     };
     GroupEvent {
         kind,
@@ -1984,6 +2164,9 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::CannotAnswer => Problem::CannotAnswer,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
+        Error::NotFirst => Problem::NotFirstDevice,
+        Error::TooManyDevices => Problem::TooManyDevices,
+        Error::InUseAlready => Problem::DeviceInUse,
         _ => Problem::Storage,
     }
 }

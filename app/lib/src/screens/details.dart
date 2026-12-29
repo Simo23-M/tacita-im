@@ -127,6 +127,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     _Code(strings.codeYours, codes.yours),
                     const SizedBox(height: 16),
                     _Code(strings.codeTheirs, codes.theirs),
+                    if (codes.devices > 1) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        strings.readsFrom(codes.devices),
+                        style: TextStyle(color: muted),
+                      ),
+                    ],
                     if (chat != null && chat.company == null) ...[
                       const SizedBox(height: 16),
                       OutlinedButton(

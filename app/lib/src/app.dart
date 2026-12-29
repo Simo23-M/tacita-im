@@ -18,9 +18,12 @@ import 'system.dart';
 import 'theme.dart';
 
 class TacitaApp extends StatefulWidget {
-  const TacitaApp({required this.open, this.system, super.key});
+  const TacitaApp({required this.open, this.erase, this.system, super.key});
 
   final Future<Tacita> Function() open;
+
+  /// Deletes everything, before opening again.
+  final Future<void> Function()? erase;
   final System? system;
 
   @override
@@ -57,7 +60,16 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
     try {
       final tacita = await widget.open();
       if (!mounted) return;
-      final model = AppModel(tacita, widget.system);
+      // Perhaps the app was closed before it could finish.
+      if (widget.erase != null && await tacita.isUnlinked()) {
+        return await _erase(tacita);
+      }
+      if (!mounted) return;
+      final model = AppModel(
+        tacita,
+        widget.system,
+        onUnlinked: () => unawaited(_leave()),
+      );
       model.addListener(_askBackground);
       setState(() => _model = model);
       _events = widget.system?.events.listen((event) {
@@ -71,6 +83,51 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
       final known = error is PlatformException ? Problem.locked : error;
       if (mounted) setState(() => _error = known);
     }
+  }
+
+  /// This device is no longer one of those of its owner: goes back to the beginning.
+  Future<void> _leave() async {
+    final model = _model;
+    if (model == null || widget.erase == null) return;
+    _navigator.currentState?.popUntil((it) => it.isFirst);
+    setState(() => _model = null);
+    unawaited(_events?.cancel());
+    // Once the screens no longer use it.
+    await WidgetsBinding.instance.endOfFrame;
+    model.dispose();
+    try {
+      await _erase(model.tacita);
+    } catch (error, stack) {
+      journal.note(error, stack);
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _erase(Tacita tacita) async {
+    // Closes the database.
+    tacita.dispose();
+    await widget.erase!();
+    if (!mounted) return;
+    await _open();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _navigator.currentContext;
+      if (context == null) return;
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            content: Text(Strings.of(context).deviceRemoved),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(Strings.of(context).done),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Asks once whether to receive messages while the app is closed: without it nothing

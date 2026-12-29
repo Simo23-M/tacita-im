@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../avatar.dart';
+import '../browser/remote.dart';
 import '../file_view.dart';
 import '../layout.dart';
 import '../media_image.dart';
@@ -13,6 +14,7 @@ import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
 import 'company.dart';
+import 'devices.dart';
 import 'name_editor.dart';
 import 'notifications.dart';
 import 'public_id.dart';
@@ -153,6 +155,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   for (final (label, screen) in [
                     if (system?.canNotify ?? false)
                       (strings.notifications, const NotificationsScreen()),
+                    // They are linked from one another, not from a page.
+                    if (model.tacita is! RemoteTacita)
+                      (strings.devices, const DevicesScreen()),
                     (strings.relays, const RelaysScreen()),
                     (strings.companyMode, const CompanyScreen()),
                   ])

@@ -428,6 +428,48 @@ class RemoteTacita implements Tacita {
   @override
   List<String> speaking() => const [];
 
+  // The devices of a person are linked from one another, and a page is not one of them.
+
+  @override
+  Future<List<OwnDevice>> devices() async => const [];
+
+  @override
+  Future<bool> isUnlinked() async => false;
+
+  @override
+  Future<String?> linkDigits() async => null;
+
+  @override
+  Future<List<NewDevice>> newDevices() async => const [];
+
+  @override
+  Future<DeviceCode> deviceCode({required String relay}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<void> hideDeviceCode() async {}
+
+  @override
+  Future<void> approveDevice({
+    required int id,
+    required String thisName,
+  }) async => throw Problem.notFirstDevice;
+
+  @override
+  Future<void> refuseDevice({required int id}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<void> unlinkDevice({required String id}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<String> linkTo({required String code, required String name}) async =>
+      throw Problem.deviceInUse;
+
+  @override
+  Future<void> cancelLink() async {}
+
   @override
   Future<void> startCall({required String chat, required bool video}) async =>
       throw Problem.noCalls;

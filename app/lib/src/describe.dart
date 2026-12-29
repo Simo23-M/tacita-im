@@ -79,5 +79,7 @@ String describeEvent(GroupEvent event, String? author, Strings strings) {
     GroupEventKind.dismissed => strings.eventDismissed(who, person),
     GroupEventKind.opened => strings.eventOpened,
     GroupEventKind.restricted => strings.eventRestricted,
+    GroupEventKind.deviceAdded => strings.eventDeviceAdded(who, person),
+    GroupEventKind.deviceRemoved => strings.eventDeviceRemoved(who, person),
   };
 }

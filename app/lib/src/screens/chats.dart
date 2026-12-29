@@ -14,6 +14,7 @@ import '../rust/api.dart';
 import '../theme.dart';
 import 'browser.dart';
 import 'details.dart';
+import 'devices.dart';
 import 'group.dart';
 import 'new_chat.dart';
 import 'notifications.dart';
@@ -225,6 +226,17 @@ class _Empty extends StatelessWidget {
                   ),
                   const SizedBox(height: 32),
                   const NewChatOptions(),
+                  if (ModelScope.of(context).tacita is! RemoteTacita)
+                    TextButton(
+                      onPressed: () => unawaited(
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const UseAccountScreen(),
+                          ),
+                        ),
+                      ),
+                      child: Text(strings.useAccount),
+                    ),
                   const Spacer(),
                   _Warning(strings),
                 ],

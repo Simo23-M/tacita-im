@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -44,6 +44,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Answers whoever is calling. The microphone must be allowed.
   Future<void> answerCall();
 
+  /// The digits are the same on both screens. `this_name` is what to call this device, if
+  /// it has no name yet.
+  Future<void> approveDevice({required int id, required String thisName});
+
   /// Makes this the device of a company, if the domain names it. Asks the DNS.
   Future<void> becomeCompany({required String domain});
 
@@ -51,6 +55,9 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<void> block({required String chat});
 
   Future<void> cancelGroupInvite({required String group, required String chat});
+
+  /// Changes one's mind after [`Tacita::link_to`].
+  Future<void> cancelLink();
 
   /// The picture of the other person, at most `side` pixels long.
   Future<Picture?> chatPicture({required String chat, required int side});
@@ -102,6 +109,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Nobody can use the public id any more. The requests already here remain.
   Future<void> deletePublicId();
 
+  /// What another device must read to be of the same person. It works until
+  /// [`Tacita::hide_device_code`], and only with [`Tacita::approve_device`].
+  Future<DeviceCode> deviceCode({required String relay});
+
+  /// The devices of this device's owner. Empty if there is only this one.
+  Future<List<OwnDevice>> devices();
+
   /// Asks for a file that was not fetched alone, or tries again.
   Future<void> fetchFile({required int message});
 
@@ -117,6 +131,8 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Ends the call, or declines it.
   Future<void> hangUp();
+
+  Future<void> hideDeviceCode();
 
   /// Changes what the other person sees.
   Future<void> introduce({required String chat, required String yourName});
@@ -137,6 +153,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   Future<void> inviteToGroup({required String group, required String chat});
 
+  /// Whether the first device has removed this one. Then delete the database.
+  Future<bool> isUnlinked();
+
   /// Whether a file that this device's owner has chosen is a video.
   Future<bool> isVideo({required List<int> data});
 
@@ -149,6 +168,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Links the page that shows this code, in place of the last one. Whoever is in front of
   /// it will do what the app answers to its messages.
   Stream<BrowserEvent> linkBrowser({required String code});
+
+  /// The digits to compare, while this device waits to be let in.
+  Future<String?> linkDigits();
+
+  /// Asks to be a device of whoever shows this code. `name` is what to call this one.
+  /// Returns the digits to compare.
+  Future<String> linkTo({required String code, required String name});
 
   /// The camera of someone is on the screen: until then nothing arrives from it. `person`
   /// is as in [`CallPerson::id`], or missing in a call between two. What arrives is taken
@@ -172,6 +198,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// The others hear silence. In a group they also see why.
   Future<void> muteCall({required bool muted});
+
+  /// Those who have read the code.
+  Future<List<NewDevice>> newDevices();
 
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
   /// bytes kept by the system.
@@ -246,6 +275,8 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
+
+  Future<void> refuseDevice({required int id});
 
   /// Deletes a request without telling who sent it. If `block` is set, they cannot send
   /// another.
@@ -348,6 +379,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// background, so that they leave in order.
   void tellBrowser({required List<int> message});
 
+  /// Takes a device out of every chat, and tells it to delete everything.
+  Future<void> unlinkDevice({required String id});
+
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
   Stream<AppUpdate> updates();
@@ -368,6 +402,9 @@ enum AppUpdate {
 
   /// The call: see [`Tacita::current_call`].
   call,
+
+  /// The first device has removed this one: nothing here should remain.
+  unlinked,
 }
 
 /// From the browser that shows the chats of this device. See ADR 0033.
@@ -544,6 +581,9 @@ enum CallPhase {
 
   /// See `problem`.
   failed,
+
+  /// Answered or declined on another device of this device's owner.
+  elsewhere,
 }
 
 class ChatFile {
@@ -829,15 +869,12 @@ class ChatSummary {
 class CodeInfo {
   /// The host that will see this device's IP address.
   final String host;
+  final CodeKind kind;
 
-  /// Whether it is a public id: pass it to [`Tacita::request`], and not to
-  /// [`Tacita::accept`].
-  final bool public;
-
-  const CodeInfo({required this.host, required this.public});
+  const CodeInfo({required this.host, required this.kind});
 
   @override
-  int get hashCode => host.hashCode ^ public.hashCode;
+  int get hashCode => host.hashCode ^ kind.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -845,7 +882,18 @@ class CodeInfo {
       other is CodeInfo &&
           runtimeType == other.runtimeType &&
           host == other.host &&
-          public == other.public;
+          kind == other.kind;
+}
+
+enum CodeKind {
+  /// For [`Tacita::accept`].
+  invite,
+
+  /// For [`Tacita::request`].
+  publicId,
+
+  /// For [`Tacita::link_to`]: it is shown by a device of the same person.
+  device,
 }
 
 class Company {
@@ -910,6 +958,25 @@ class ContactRequest {
           text == other.text &&
           time == other.time &&
           seen == other.seen;
+}
+
+/// What the first device shows to let another one in.
+class DeviceCode {
+  final String text;
+  final QrCode? qr;
+
+  const DeviceCode({required this.text, this.qr});
+
+  @override
+  int get hashCode => text.hashCode ^ qr.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeviceCode &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          qr == other.qr;
 }
 
 /// What the owner of a domain must publish in the DNS.
@@ -1076,6 +1143,10 @@ enum GroupEventKind {
   /// Everyone can add people, or only administrators.
   opened,
   restricted,
+
+  /// Someone reads with one device more, or less.
+  deviceAdded,
+  deviceRemoved,
 }
 
 /// A chat with someone who is not in the group.
@@ -1262,6 +1333,42 @@ class KnownRelay {
           builtIn == other.builtIn;
 }
 
+/// A device that has read the code and waits for a yes.
+class NewDevice {
+  /// To pass to the methods that answer.
+  final int id;
+
+  /// What it says it is called.
+  final String name;
+
+  /// The same must be on its screen.
+  final String digits;
+
+  /// It has had a yes, and is entering.
+  final bool approved;
+
+  const NewDevice({
+    required this.id,
+    required this.name,
+    required this.digits,
+    required this.approved,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ digits.hashCode ^ approved.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewDevice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          digits == other.digits &&
+          approved == other.approved;
+}
+
 /// Why nobody can see this device's camera.
 enum NoCamera {
   /// Too many others are on.
@@ -1269,6 +1376,40 @@ enum NoCamera {
 
   /// The relay must be updated.
   oldRelay,
+}
+
+/// One of the devices of this device's owner.
+class OwnDevice {
+  /// To pass to [`Tacita::unlink_device`].
+  final String id;
+  final String name;
+
+  /// Whether it is the one that adds and removes the others.
+  final bool first;
+
+  /// Whether it is this one.
+  final bool this_;
+
+  const OwnDevice({
+    required this.id,
+    required this.name,
+    required this.first,
+    required this.this_,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ first.hashCode ^ this_.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnDevice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          first == other.first &&
+          this_ == other.this_;
 }
 
 /// A call in the history.
@@ -1424,6 +1565,13 @@ enum Problem {
   /// There is already a call.
   inCall,
 
+  /// Only the first device of a person adds and removes the others.
+  notFirstDevice,
+  tooManyDevices,
+
+  /// It has chats already, so it cannot become the device of someone else.
+  deviceInUse,
+
   /// The key does not open the database.
   locked,
 
@@ -1545,10 +1693,17 @@ class SafetyCodes {
   final String yours;
   final String theirs;
 
-  const SafetyCodes({required this.yours, required this.theirs});
+  /// With how many devices the other person reads this chat, as far as it is known.
+  final int devices;
+
+  const SafetyCodes({
+    required this.yours,
+    required this.theirs,
+    required this.devices,
+  });
 
   @override
-  int get hashCode => yours.hashCode ^ theirs.hashCode;
+  int get hashCode => yours.hashCode ^ theirs.hashCode ^ devices.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1556,7 +1711,8 @@ class SafetyCodes {
       other is SafetyCodes &&
           runtimeType == other.runtimeType &&
           yours == other.yours &&
-          theirs == other.theirs;
+          theirs == other.theirs &&
+          devices == other.devices;
 }
 
 class Sticker {

@@ -184,10 +184,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CodeInfo dco_decode_code_info(dynamic raw);
 
   @protected
+  CodeKind dco_decode_code_kind(dynamic raw);
+
+  @protected
   Company dco_decode_company(dynamic raw);
 
   @protected
   ContactRequest dco_decode_contact_request(dynamic raw);
+
+  @protected
+  DeviceCode dco_decode_device_code(dynamic raw);
 
   @protected
   DnsRecord dco_decode_dns_record(dynamic raw);
@@ -262,6 +268,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<KnownRelay> dco_decode_list_known_relay(dynamic raw);
 
   @protected
+  List<NewDevice> dco_decode_list_new_device(dynamic raw);
+
+  @protected
+  List<OwnDevice> dco_decode_list_own_device(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -269,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Sticker> dco_decode_list_sticker(dynamic raw);
+
+  @protected
+  NewDevice dco_decode_new_device(dynamic raw);
 
   @protected
   NoCamera dco_decode_no_camera(dynamic raw);
@@ -338,6 +353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CallPerson>? dco_decode_opt_list_call_person(dynamic raw);
+
+  @protected
+  OwnDevice dco_decode_own_device(dynamic raw);
 
   @protected
   PastCall dco_decode_past_call(dynamic raw);
@@ -538,10 +556,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CodeInfo sse_decode_code_info(SseDeserializer deserializer);
 
   @protected
+  CodeKind sse_decode_code_kind(SseDeserializer deserializer);
+
+  @protected
   Company sse_decode_company(SseDeserializer deserializer);
 
   @protected
   ContactRequest sse_decode_contact_request(SseDeserializer deserializer);
+
+  @protected
+  DeviceCode sse_decode_device_code(SseDeserializer deserializer);
 
   @protected
   DnsRecord sse_decode_dns_record(SseDeserializer deserializer);
@@ -618,6 +642,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<KnownRelay> sse_decode_list_known_relay(SseDeserializer deserializer);
 
   @protected
+  List<NewDevice> sse_decode_list_new_device(SseDeserializer deserializer);
+
+  @protected
+  List<OwnDevice> sse_decode_list_own_device(SseDeserializer deserializer);
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -625,6 +655,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Sticker> sse_decode_list_sticker(SseDeserializer deserializer);
+
+  @protected
+  NewDevice sse_decode_new_device(SseDeserializer deserializer);
 
   @protected
   NoCamera sse_decode_no_camera(SseDeserializer deserializer);
@@ -706,6 +739,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CallPerson>? sse_decode_opt_list_call_person(
     SseDeserializer deserializer,
   );
+
+  @protected
+  OwnDevice sse_decode_own_device(SseDeserializer deserializer);
 
   @protected
   PastCall sse_decode_past_call(SseDeserializer deserializer);
@@ -946,6 +982,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_code_info(CodeInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_code_kind(CodeKind self, SseSerializer serializer);
+
+  @protected
   void sse_encode_company(Company self, SseSerializer serializer);
 
   @protected
@@ -953,6 +992,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ContactRequest self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_device_code(DeviceCode self, SseSerializer serializer);
 
   @protected
   void sse_encode_dns_record(DnsRecord self, SseSerializer serializer);
@@ -1051,6 +1093,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_new_device(
+    List<NewDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_own_device(
+    List<OwnDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -1061,6 +1115,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_sticker(List<Sticker> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_device(NewDevice self, SseSerializer serializer);
 
   @protected
   void sse_encode_no_camera(NoCamera self, SseSerializer serializer);
@@ -1176,6 +1233,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<CallPerson>? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_own_device(OwnDevice self, SseSerializer serializer);
 
   @protected
   void sse_encode_past_call(PastCall self, SseSerializer serializer);

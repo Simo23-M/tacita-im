@@ -16,7 +16,7 @@ enum ConnectionStatus { online, offline, wrongRelay }
 ///
 /// It also runs without a screen, to receive messages in the background.
 class AppModel extends ChangeNotifier {
-  AppModel(this.tacita, this.system) {
+  AppModel(this.tacita, this.system, {this.onUnlinked}) {
     final now = WidgetsBinding.instance.lifecycleState;
     _onScreen = now.isVisible;
     _attended = now.isAttended;
@@ -53,6 +53,9 @@ class AppModel extends ChangeNotifier {
   }
 
   final Tacita tacita;
+
+  /// The first device of this person has removed this one: nothing here should remain.
+  final VoidCallback? onUnlinked;
 
   /// Null where notifications and sharing are not available.
   final System? system;
@@ -102,6 +105,7 @@ class AppModel extends ChangeNotifier {
   };
 
   void _onUpdate(AppUpdate update) {
+    if (update == AppUpdate.unlinked) return onUnlinked?.call();
     // After reading the chats a browser is told anyway, and calls stay here.
     if (update case != AppUpdate.chats && != AppUpdate.call) {
       browser.tell(update);
@@ -125,6 +129,8 @@ class AppModel extends ChangeNotifier {
       case AppUpdate.notSaved:
         storageFailing = true;
         journal.note(Problem.storage);
+      case AppUpdate.unlinked:
+        return;
     }
     notifyListeners();
   }

@@ -132,7 +132,7 @@ void main() {
         'Ciao! ${invite.substring(0, 200)}\n${invite.substring(200)}\n';
     final info = await bob.readCode(text: broken);
     expect(relay, endsWith(info.host));
-    expect(info.public, isFalse);
+    expect(info.kind, CodeKind.invite);
     final chat = await bob.accept(yourName: 'Bob', invite: broken);
     final arrival = DateTime.now().add(const Duration(seconds: 20));
     while ((await bob.messages(chat: chat, limit: 10)).isEmpty) {
@@ -481,7 +481,7 @@ void main() {
       height: publicWidth,
       stride: publicWidth,
     ))!;
-    expect((await carla.readCode(text: id)).public, isTrue);
+    expect((await carla.readCode(text: id)).kind, CodeKind.publicId);
     final asked = await carla.request(
       code: id,
       name: 'Alice',
