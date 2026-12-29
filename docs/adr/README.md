@@ -39,3 +39,7 @@ add a new record that supersedes the old one.
 | [0032](0032-problem-reports.md) | Problem reports | Accepted for development |
 | [0033](0033-browser.md) | The chats of a phone in a browser | Accepted for development |
 | [0034](0034-group-video.md) | Video in group calls | Accepted for development |
+| [0035](0035-answers-and-receipts.md) | Answers and receipts | Accepted for development |
+| [0036](0036-profile.md) | The profile | Accepted for development |
+| [0037](0037-known-relays.md) | Choosing the relays | Accepted for development |
+| [0038](0038-photos-to-open-once.md) | Photos to open once | Accepted for development |

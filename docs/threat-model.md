@@ -77,7 +77,7 @@ These limits must be stated plainly to users.
 
 | Who | What they can observe |
 |---|---|
-| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
+| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, that something leaves shortly after something arrives, such as a [receipt](adr/0035-answers-and-receipts.md), how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
 | Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. In a group, also which address watches which camera. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md), [ADR 0034](adr/0034-group-video.md)) |
