@@ -283,6 +283,10 @@ impl Content {
             PICTURE => Ok(Self::Picture(data.to_vec())),
             REPLY => {
                 let (id, body) = data.split_first_chunk().ok_or(Error::Malformed)?;
+                // Before reading it: one inside the other they could fill the stack.
+                if body.first() == Some(&REPLY) {
+                    return Err(Error::Malformed);
+                }
                 match Self::decode(body)? {
                     // Without its body there is nothing to answer with.
                     Self::Later => Ok(Self::Later),
@@ -564,5 +568,15 @@ mod tests {
         assert_eq!(error(&[CALL_RECORD, 3, 1]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE]), Some(Error::Malformed));
         assert_eq!(error(&[NOTE, 99]), Some(Error::Unsupported));
+    }
+
+    #[test]
+    fn answers_inside_answers_do_not_fill_the_stack() {
+        let nested = [&[REPLY][..], &[7; 16]].concat();
+        let bytes = [nested.repeat(4000), Content::Text("a".into()).encode()].concat();
+        // As small as that of some phones.
+        let thread = std::thread::Builder::new().stack_size(512 * 1024);
+        let read = thread.spawn(move || Content::decode(&bytes).err());
+        assert_eq!(read.unwrap().join().unwrap(), Some(Error::Malformed));
     }
 }
