@@ -8,7 +8,8 @@ import '../model.dart';
 import '../system.dart';
 import '../theme.dart';
 
-/// Receiving messages while the app is closed: one switch, and what may hinder it.
+/// Receiving messages while the app is closed: one switch, and what may hinder it or be
+/// in the way.
 class NotificationsScreen extends StatelessWidget {
   const NotificationsScreen({super.key});
 
@@ -53,6 +54,16 @@ class NotificationsScreen extends StatelessWidget {
                       action: strings.allow,
                       onPressed: model.system!.allowBattery,
                     ),
+                  if (status case BackgroundStatus(
+                    on: true,
+                    allowed: true,
+                    notice: true,
+                  ))
+                    _Obstacle(
+                      text: strings.fixedNotice,
+                      action: strings.hideNotice,
+                      onPressed: model.system!.openNoticeSettings,
+                    ),
                 ],
               ),
       ),
@@ -87,6 +98,7 @@ class BackgroundDialog extends StatelessWidget {
   }
 }
 
+/// Something that only the settings of the system can change.
 class _Obstacle extends StatelessWidget {
   const _Obstacle({
     required this.text,

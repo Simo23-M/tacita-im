@@ -23,6 +23,7 @@ class BackgroundStatus {
     required this.allowed,
     required this.battery,
     this.asked = true,
+    this.notice = false,
   });
 
   final bool on;
@@ -36,6 +37,9 @@ class BackgroundStatus {
   /// Whether the person has already been asked if they want it. Always, where notifications
   /// arrive in any case.
   final bool asked;
+
+  /// Whether the system shows a fixed notice that only its settings can hide.
+  final bool notice;
 }
 
 /// What only the system can do. The other side is `Bridge.kt` on Android, `system.cc` on
@@ -148,6 +152,9 @@ class System {
 
   Future<void> openSettings() => _channel.invokeMethod('notificationSettings');
 
+  /// Where the person can hide the fixed notice.
+  Future<void> openNoticeSettings() => _channel.invokeMethod('noticeSettings');
+
   /// Shows or updates the notification of a chat. Rings only if [alert] is set. With
   /// [missedCall] the latest of what is unread is a call.
   Future<void> notify({
@@ -190,6 +197,7 @@ class System {
       allowed: status['allowed']!,
       battery: status['battery']!,
       asked: status['asked'] ?? true,
+      notice: status['notice'] ?? false,
     );
   }
 }

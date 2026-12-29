@@ -20,6 +20,10 @@ versions had a switch and did not mention it. People believed that messages were
 nothing arrived until they opened the app. If it is off, or something that Android decides
 stands in the way, the list of chats shows it.
 
+**The fixed notice can be hidden, but only by its owner.** The app asks for the least visible
+kind, and Android raises it. The notifications screen opens the setting that turns it off:
+the connection stays, and messages have their own notifications.
+
 **A notification says who, never what.** Android can keep a history of notifications
 and show them to other apps. On a lock screen that hides private details, not even the
 name appears.

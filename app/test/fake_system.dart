@@ -12,6 +12,10 @@ class FakeSystem {
   bool allowed = true;
   bool battery = true;
 
+  /// Whether the system shows a fixed notice, and how many times its settings were opened.
+  bool notice = false;
+  int noticeSettings = 0;
+
   /// Whether the person was asked if they want notifications. Null is a system that does not
   /// say, as Linux.
   bool? asked;
@@ -114,6 +118,9 @@ class FakeSystem {
       case 'allowBattery':
         batteryRequests++;
         return null;
+      case 'noticeSettings':
+        noticeSettings++;
+        return null;
       case 'notify':
         shown[call.arguments['chat'] as String] =
             call.arguments['unread'] as int;
@@ -139,7 +146,13 @@ class FakeSystem {
       default:
         return null;
     }
-    return {'on': on, 'allowed': allowed, 'battery': battery, 'asked': ?asked};
+    return {
+      'on': on,
+      'allowed': allowed,
+      'battery': battery,
+      'asked': ?asked,
+      'notice': notice,
+    };
   }
 }
 

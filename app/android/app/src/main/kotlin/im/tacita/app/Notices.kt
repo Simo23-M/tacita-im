@@ -36,6 +36,11 @@ class Notices(private val context: Context) {
 
     val allowed get() = manager.areNotificationsEnabled()
 
+    /** Whether the fixed notice is there. Android raises it above what the app asks. */
+    val connectionShown
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.getNotificationChannel(CONNECTION)?.importance != NotificationManager.IMPORTANCE_NONE
+
     /** Shows or updates the notification of a chat. Rings only if [alert] is set. */
     fun show(chat: String, name: String, unread: Int, alert: Boolean, missedCall: Boolean) {
         val count = context.resources.getQuantityString(R.plurals.new_messages, unread, unread)

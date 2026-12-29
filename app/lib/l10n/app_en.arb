@@ -76,6 +76,8 @@
   "openSettings": "Open settings",
   "batteryLimited": "Android may delay messages to save battery.",
   "allow": "Allow in the background",
+  "fixedNotice": "Android always shows that Tacita is working. In its settings you can turn that notice off: messages keep arriving, with their own notifications.",
+  "hideNotice": "Hide the fixed notice",
   "unread": "{count, plural, one{1 unread message} other{{count} unread messages}}",
   "@unread": {
     "placeholders": {

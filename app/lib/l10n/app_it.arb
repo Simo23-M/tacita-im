@@ -69,6 +69,8 @@
   "openSettings": "Apri impostazioni",
   "batteryLimited": "Per risparmiare batteria, Android può ritardare i messaggi.",
   "allow": "Consenti in background",
+  "fixedNotice": "Android mostra sempre che Tacita è al lavoro. Dalle sue impostazioni puoi spegnere quell'avviso: i messaggi continuano ad arrivare, con le loro notifiche.",
+  "hideNotice": "Nascondi l'avviso fisso",
   "unread": "{count, plural, one{1 messaggio non letto} other{{count} messaggi non letti}}",
   "stateClosed": "L'altra persona ha eliminato la chat",
   "closedNotice": "L'altra persona ha eliminato questa chat. Puoi ancora leggerla, ma i messaggi non arrivano più. Per riprendere serve un nuovo invito.",

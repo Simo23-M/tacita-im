@@ -90,6 +90,15 @@ class Bridge(private val app: App) {
                 )
                 result.success(null)
             }
+            // An app may not hide this notice. The person may, there.
+            "noticeSettings" -> {
+                show(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, Notices.CONNECTION),
+                )
+                result.success(null)
+            }
             "notify" -> {
                 notices.show(
                     chat = call.argument<String>("chat")!!,
@@ -125,6 +134,7 @@ class Bridge(private val app: App) {
         "on" to BackgroundService.isOn(app),
         "asked" to BackgroundService.wasAsked(app),
         "allowed" to notices.allowed,
+        "notice" to notices.connectionShown,
         "battery" to app.getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(app.packageName),
     )

@@ -388,10 +388,20 @@ void main() {
       expect(find.textContaining('may delay messages'), findsOneWidget);
 
       // Allowed in the system's settings, meanwhile.
-      system.battery = true;
+      system
+        ..battery = true
+        ..notice = true;
       await leave(tester);
       await comeBack(tester);
       expect(find.textContaining('may delay messages'), findsNothing);
+
+      // The notice that Android wants, until it is turned off there.
+      await tester.tap(find.text('Hide the fixed notice'));
+      expect(system.noticeSettings, 1);
+      system.notice = false;
+      await leave(tester);
+      await comeBack(tester);
+      expect(find.text('Hide the fixed notice'), findsNothing);
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
       expect(system.on, isFalse);
