@@ -50,8 +50,11 @@ impl Client {
             if before.name == name {
                 return Ok(());
             }
+            // Not where there are strangers too, and no name was given.
             let sql = "SELECT queue FROM mailboxes WHERE own_name = ?1
-                       AND queue NOT IN (SELECT mailbox FROM public_id) ORDER BY rowid";
+                       AND queue NOT IN (SELECT mailbox FROM public_id)
+                       AND (own_name != '' OR queue NOT IN (SELECT mailbox FROM groups))
+                       ORDER BY rowid";
             let queues: Vec<_> = db
                 .sql
                 .prepare(sql)?
@@ -111,7 +114,8 @@ impl Client {
                 return Ok(());
             }
             let profile = load(db)?;
-            rename(db, queue, (&profile, &before), (&profile, &name))
+            rename(db, queue, (&profile, &before), (&profile, &name))?;
+            adopt(db, &name)
         })
     }
 
@@ -136,6 +140,13 @@ pub(super) fn load(db: &Transaction) -> Result<Profile> {
             receipts: row.get(2)?,
         })
     })?)
+}
+
+/// The first name that someone uses becomes that of the profile, to propose it again.
+pub(super) fn adopt(db: &Transaction, name: &str) -> Result<()> {
+    let sql = "UPDATE profile SET name = ?1 WHERE name = ''";
+    db.sql.execute(sql, [name])?;
+    Ok(())
 }
 
 /// The other side can now be written to: tells what this device's owner has chosen.

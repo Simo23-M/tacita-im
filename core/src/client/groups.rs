@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::{
     Author, Client, Event, Queued, calls, company, destination, enqueue, ensure_same_relay, keep,
-    now, record, relays, set_id,
+    now, profile, record, relays, set_id,
 };
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, MessageId, Note, clean_name};
@@ -893,6 +893,7 @@ fn new_mailbox(db: &Transaction, relay: &RelayAddress, name: &str) -> Result<(Ma
     let sql = "UPDATE mailboxes SET own_name = ?2 WHERE queue = ?1";
     let queue = mailbox.address().queue().to_bytes();
     db.sql.execute(sql, params![queue, card.name])?;
+    profile::adopt(db, &card.name)?;
     Ok((mailbox, card))
 }
 

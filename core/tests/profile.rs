@@ -158,13 +158,36 @@ fn a_chat_that_is_closed_does_not_stop_the_others() {
 fn in_a_group_only_the_name_counts() {
     let (mut ann, mut bob) = (client(), client());
     connect(&mut ann, &mut bob);
-    let group = ann
-        .create_group(&relay("relay.example"), "Gita", "")
-        .unwrap();
-    ann.set_profile_picture(FACE).unwrap();
     ann.set_profile_name("Ann").unwrap();
-    let mut chats = ann.chats().unwrap().into_iter();
-    let group = chats.find(|chat| chat.queue == group).unwrap();
-    assert_eq!(group.own_name, "Ann");
-    assert_eq!(group.picture, None);
+    ann.set_profile_picture(FACE).unwrap();
+    let relay = relay("relay.example");
+    let groups = ["Ann", "Nightingale", ""].map(|name| {
+        let group = ann.create_group(&relay, "Gita", name).unwrap();
+        (group, name)
+    });
+    for profile in ["Anna", "", "Ann"] {
+        ann.set_profile_name(profile).unwrap();
+        for (group, name) in &groups {
+            // Once it has none, it stays so.
+            let expected = match *name {
+                "Ann" if profile == "Anna" => "Anna",
+                "Ann" => "",
+                name => name,
+            };
+            let mut chats = ann.chats().unwrap().into_iter();
+            let chat = chats.find(|chat| chat.queue == *group).unwrap();
+            assert_eq!((chat.own_name.as_str(), chat.picture), (expected, None));
+        }
+    }
+}
+
+#[test]
+fn the_first_name_used_is_proposed_again() {
+    let (mut ann, mut bob) = (client(), client());
+    let chat = connect(&mut ann, &mut bob);
+    let queue = self::chat(&mut ann, &chat).queue;
+    ann.introduce(queue, "Ann").unwrap();
+    assert_eq!(ann.profile().unwrap().name, "Ann");
+    ann.introduce(queue, "Nightingale").unwrap();
+    assert_eq!(ann.profile().unwrap().name, "Ann");
 }

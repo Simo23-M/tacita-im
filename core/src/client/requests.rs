@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{OptionalExtension as _, params};
 
 use super::{
-    Author, Client, Event, accept, company, create_invite, drafts, now, receipts, record_at,
-    relays, set_id,
+    Author, Client, Event, accept, company, create_invite, drafts, now, profile, receipts,
+    record_at, relays, set_id,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -109,6 +109,7 @@ impl Client {
             let own_name = clean_name(own_name);
             let sql = "UPDATE mailboxes SET asked = ?2, own_name = ?3 WHERE queue = ?1";
             let params = params![queue.to_bytes(), id.identity.as_bytes(), own_name];
+            profile::adopt(db, &own_name)?;
             db.sql.execute(sql, params)?;
 
             let request = Request {
