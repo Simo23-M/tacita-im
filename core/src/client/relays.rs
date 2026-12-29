@@ -31,7 +31,7 @@ impl Client {
         self.store.transaction(|db| {
             let sql = "SELECT address,
                               (SELECT count(*) FROM mailboxes WHERE relay = address
-                               AND NOT blocked AND queue NOT IN (SELECT mailbox FROM public_id))
+                               AND NOT blocked AND queue NOT IN (SELECT mailbox FROM inner_mailboxes))
                        FROM relays WHERE NOT hidden ORDER BY main DESC, number";
             db.sql
                 .prepare(sql)?

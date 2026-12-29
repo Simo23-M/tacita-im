@@ -15,6 +15,7 @@
 //! | [`group_call`] | What protects a call in a group |
 //! | [`invite`] | Starting a conversation from a link or QR code |
 //! | `request` | What someone without an invite sends to a public id |
+//! | `sync` | What the devices of one person tell each other |
 
 pub mod address;
 pub mod call;
@@ -33,6 +34,7 @@ pub mod media;
 mod random;
 mod request;
 pub mod store;
+mod sync;
 
 pub use error::{Error, Result};
 pub use request::MAX_REQUEST;

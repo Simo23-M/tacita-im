@@ -8,7 +8,8 @@
 //! and show those from 64 to 127 as a message that they cannot read.
 
 use crate::call::{CallSecret, RoomId};
-use crate::device::{ConversationId, Identity};
+use crate::device::groups::Owner;
+use crate::device::{ConversationId, Identity, SIGNATURE_LEN};
 use crate::domain::Domain;
 use crate::hash::sha256;
 use crate::mailbox::Destination;
@@ -26,6 +27,9 @@ const MEDIA: u8 = 7;
 const CALL: u8 = 8;
 const ARRIVED: u8 = 9;
 const PICTURE: u8 = 10;
+const OWNER: u8 = 11;
+const CIRCLE: u8 = 12;
+const CIRCLE_JOIN: u8 = 13;
 const REPLY: u8 = 64;
 const ONCE: u8 = 65;
 /// Those still free for messages of later versions.
@@ -103,6 +107,12 @@ pub enum Content {
     Arrived(Vec<MessageId>),
     /// What the sender looks like, a JPEG, or nothing. See ADR 0036.
     Picture(Vec<u8>),
+    /// The sender is not the first device of its owner, who has signed for it. See ADR 0039.
+    Owner(Owner),
+    /// The sender wants to go on in this group, with all the devices of both people.
+    Circle(ConversationId),
+    /// The recipient can let the sender into it, with this key package.
+    CircleJoin(ConversationId, Vec<u8>),
     /// A text or a file that answers another message of the same chat. Only its id: each
     /// device shows what it has itself, so nobody can put words in the mouth of others.
     Reply(MessageId, Box<Content>),
@@ -133,6 +143,8 @@ pub enum Note {
     Admin(Identity, bool),
     /// Allowed everyone to add people, or only administrators.
     Open(bool),
+    /// Someone reads with one device more, or less.
+    Device(Identity, bool),
 }
 
 /// How a call ended, for whoever called and whoever was called.
@@ -201,6 +213,30 @@ impl Content {
         }
     }
 
+    /// The same for a device that must leave the file on the relay, for others to fetch.
+    pub(crate) fn without_erase(mut self) -> Self {
+        let body = match &mut self {
+            Self::Reply(_, body) => body,
+            content => content,
+        };
+        if let Self::Media(media) | Self::Once(media, _) = body {
+            media.erase = None;
+        }
+        self
+    }
+
+    /// The same for a device that must not open it: a photo that can be opened once is as
+    /// if it already had been.
+    pub(crate) fn spent(self) -> Self {
+        match self.body() {
+            Self::Once(media, _) => {
+                let kind = media.about.kind;
+                self.with_body(Self::Spent(kind))
+            }
+            _ => self,
+        }
+    }
+
     /// The same with another body.
     pub(crate) fn with_body(self, body: Self) -> Self {
         match self {
@@ -225,6 +261,12 @@ impl Content {
             Self::GroupCall(room) => (CALL, [&[GROUP][..], &room.to_bytes()].concat()),
             Self::Arrived(ids) => (ARRIVED, ids.iter().flat_map(|id| id.0).collect()),
             Self::Picture(picture) => (PICTURE, picture.clone()),
+            Self::Owner(owner) => (
+                OWNER,
+                [owner.person.as_bytes(), &owner.signature[..]].concat(),
+            ),
+            Self::Circle(group) => (CIRCLE, group.as_bytes().to_vec()),
+            Self::CircleJoin(group, key_package) => (CIRCLE_JOIN, about_group(group, key_package)),
             Self::Reply(id, body) => (REPLY, [&id.0[..], &body.encode()].concat()),
             Self::Once(media, viewing) => (
                 ONCE,
@@ -281,6 +323,19 @@ impl Content {
                 Ok(Self::Arrived(ids.iter().copied().map(MessageId).collect()))
             }
             PICTURE => Ok(Self::Picture(data.to_vec())),
+            OWNER => {
+                let split = data.split_last_chunk::<SIGNATURE_LEN>();
+                let (person, signature) = split.ok_or(Error::Malformed)?;
+                Ok(Self::Owner(Owner {
+                    person: Identity::from_bytes(person),
+                    signature: *signature,
+                }))
+            }
+            CIRCLE => Ok(Self::Circle(ConversationId::from_bytes(data.to_vec()))),
+            CIRCLE_JOIN => {
+                let (group, key_package) = read_group(data)?;
+                Ok(Self::CircleJoin(group, key_package.to_vec()))
+            }
             REPLY => {
                 let (id, body) = data.split_first_chunk().ok_or(Error::Malformed)?;
                 // Before reading it: one inside the other they could fill the stack.
@@ -360,6 +415,8 @@ const APPOINTED: u8 = 5;
 const DISMISSED: u8 = 6;
 const OPENED: u8 = 7;
 const RESTRICTED: u8 = 8;
+const DEVICE_ADDED: u8 = 9;
+const DEVICE_REMOVED: u8 = 10;
 
 impl Note {
     fn encode(&self) -> Vec<u8> {
@@ -373,6 +430,8 @@ impl Note {
             Self::Admin(who, false) => (DISMISSED, who.as_bytes()),
             Self::Open(true) => (OPENED, &[][..]),
             Self::Open(false) => (RESTRICTED, &[][..]),
+            Self::Device(who, true) => (DEVICE_ADDED, who.as_bytes()),
+            Self::Device(who, false) => (DEVICE_REMOVED, who.as_bytes()),
         };
         [&[kind], data].concat()
     }
@@ -389,6 +448,8 @@ impl Note {
             DISMISSED => Self::Admin(Identity::from_bytes(data), false),
             OPENED => Self::Open(true),
             RESTRICTED => Self::Open(false),
+            DEVICE_ADDED => Self::Device(Identity::from_bytes(data), true),
+            DEVICE_REMOVED => Self::Device(Identity::from_bytes(data), false),
             _ => return Err(Error::Unsupported),
         })
     }

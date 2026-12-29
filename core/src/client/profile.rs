@@ -7,12 +7,13 @@
 use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::Membership;
-use super::{Client, Event, conversation_on, enqueue, receipts};
+use super::{Client, Event, Told, conversation_on, devices, enqueue, queue_of, receipts};
 use crate::address::QueueId;
 use crate::content::{Content, MAX_PICTURE, clean_name};
 use crate::device::{ConversationId, Device};
 use crate::hash::sha256;
 use crate::store::Transaction;
+use crate::sync::Sync;
 use crate::{Error, Result};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -46,26 +47,12 @@ impl Client {
     /// Changes the name, also in the chats that had the one of before.
     pub fn set_profile_name(&mut self, name: &str) -> Result<()> {
         self.store.transaction(|db| {
-            let (before, name) = (load(db)?, clean_name(name));
-            if before.name == name {
+            let name = clean_name(name);
+            if load(db)?.name == name {
                 return Ok(());
             }
-            // Not where there are strangers too, and no name was given.
-            let sql = "SELECT queue FROM mailboxes WHERE own_name = ?1
-                       AND queue NOT IN (SELECT mailbox FROM public_id)
-                       AND (own_name != '' OR queue NOT IN (SELECT mailbox FROM groups))
-                       ORDER BY rowid";
-            let queues: Vec<_> = db
-                .sql
-                .prepare(sql)?
-                .query_map([&before.name], |row| row.get(0).map(QueueId::from_bytes))?
-                .collect::<rusqlite::Result<_>>()?;
-            db.sql.execute("UPDATE profile SET name = ?1", [&name])?;
-            let profile = load(db)?;
-            for queue in queues {
-                rename(db, queue, (&before, &before.name), (&profile, &name))?;
-            }
-            Ok(())
+            change_name(db, &name, Told::NotYet)?;
+            devices::share_profile(db)
         })
     }
 
@@ -81,11 +68,12 @@ impl Client {
             }
             db.sql
                 .execute("UPDATE profile SET picture = ?1", [picture])?;
+            devices::share_profile(db)?;
             if profile.name.is_empty() {
                 return Ok(());
             }
             let sql = "SELECT id FROM conversations JOIN mailboxes ON mailbox = queue
-                       WHERE own_name = ?1 AND peer IS NOT NULL AND NOT closed";
+                       WHERE own_name = ?1 AND id IN (SELECT id FROM writable)";
             let ids: Vec<Vec<u8>> = db
                 .sql
                 .prepare(sql)?
@@ -101,7 +89,10 @@ impl Client {
 
     /// Chooses whether to tell the others that their messages have arrived.
     pub fn set_receipts(&mut self, on: bool) -> Result<()> {
-        self.store.transaction(|db| receipts::set_on(db, on))
+        self.store.transaction(|db| {
+            receipts::set_on(db, on)?;
+            devices::share_profile(db)
+        })
     }
 
     /// Chooses how the other side sees this device's owner. It is sent encrypted, now or
@@ -114,21 +105,73 @@ impl Client {
                 return Ok(());
             }
             let profile = load(db)?;
-            rename(db, queue, (&profile, &before), (&profile, &name))?;
-            adopt(db, &name)
+            let names = ((&profile, before.as_str()), (&profile, name.as_str()));
+            rename(db, queue, names.0, names.1, Told::NotYet)?;
+            adopt(db, &name)?;
+            match conversation_on(db, queue)? {
+                Some(chat) => devices::tell(db, &Sync::OwnName(chat, name)),
+                None => Ok(()),
+            }
         })
     }
 
     /// The picture of the other side of a chat, a JPEG from them, if there is one.
     pub fn picture(&mut self, conversation: &ConversationId) -> Result<Option<Vec<u8>>> {
-        self.store.transaction(|db| {
-            let sql = "SELECT data FROM pictures WHERE conversation = ?1";
-            let data = db
-                .sql
-                .query_row(sql, [conversation.as_bytes()], |row| row.get(0));
-            Ok(data.optional()?)
-        })
+        self.store.transaction(|db| picture(db, conversation))
     }
+}
+
+pub(super) fn picture(db: &Transaction, conversation: &ConversationId) -> Result<Option<Vec<u8>>> {
+    let sql = "SELECT data FROM pictures WHERE conversation = ?1";
+    let data = db
+        .sql
+        .query_row(sql, [conversation.as_bytes()], |row| row.get(0));
+    Ok(data.optional()?)
+}
+
+/// Changes the name of the profile, and in the chats that had the one of before.
+fn change_name(db: &Transaction, name: &str, told: Told) -> Result<()> {
+    let before = load(db)?;
+    // Not where there are strangers too, and no name was given.
+    let sql = "SELECT queue FROM mailboxes WHERE own_name = ?1
+               AND queue NOT IN (SELECT mailbox FROM inner_mailboxes)
+               AND (own_name != ''
+                    OR queue NOT IN (SELECT mailbox FROM groups WHERE kind = 0))
+               ORDER BY rowid";
+    let queues: Vec<_> = db
+        .sql
+        .prepare(sql)?
+        .query_map([&before.name], |row| row.get(0).map(QueueId::from_bytes))?
+        .collect::<rusqlite::Result<_>>()?;
+    db.sql.execute("UPDATE profile SET name = ?1", [name])?;
+    let profile = load(db)?;
+    for queue in queues {
+        rename(db, queue, (&before, &before.name), (&profile, name), told)?;
+    }
+    Ok(())
+}
+
+/// Takes the profile that another device of this person has. That one tells the contacts,
+/// but in groups each device says its own name.
+pub(super) fn adopt_all(db: &Transaction, name: &str, picture: &[u8], on: bool) -> Result<()> {
+    if picture.len() > MAX_PICTURE {
+        return Err(Error::Rejected);
+    }
+    let name = clean_name(name);
+    if load(db)?.name != name {
+        change_name(db, &name, Told::Already)?;
+    }
+    db.sql
+        .execute("UPDATE profile SET picture = ?1", [picture])?;
+    receipts::set_on(db, on)
+}
+
+/// The same for the name in one chat.
+pub(super) fn adopt_own_name(db: &Transaction, queue: QueueId, name: &str) -> Result<()> {
+    let (before, profile) = (own_name(db, queue)?, load(db)?);
+    let name = clean_name(name);
+    let (old, new) = ((&profile, before.as_str()), (&profile, name.as_str()));
+    rename(db, queue, old, new, Told::Already)
 }
 
 pub(super) fn load(db: &Transaction) -> Result<Profile> {
@@ -144,18 +187,16 @@ pub(super) fn load(db: &Transaction) -> Result<Profile> {
 
 /// The first name that someone uses becomes that of the profile, to propose it again.
 pub(super) fn adopt(db: &Transaction, name: &str) -> Result<()> {
-    let sql = "UPDATE profile SET name = ?1 WHERE name = ''";
-    db.sql.execute(sql, [name])?;
-    Ok(())
+    let sql = "UPDATE profile SET name = ?1 WHERE name = '' AND ?1 != ''";
+    match db.sql.execute(sql, [name])? {
+        0 => Ok(()),
+        _ => devices::share_profile(db),
+    }
 }
 
 /// The other side can now be written to: tells what this device's owner has chosen.
-pub(super) fn present(
-    db: &Transaction,
-    conversation: &ConversationId,
-    queue: QueueId,
-) -> Result<()> {
-    let (name, profile) = (own_name(db, queue)?, load(db)?);
+pub(super) fn present(db: &Transaction, conversation: &ConversationId) -> Result<()> {
+    let (name, profile) = (own_name(db, queue_of(db, conversation)?)?, load(db)?);
     let picture = profile.picture_for(&name).to_vec();
     if !name.is_empty() {
         enqueue(db, conversation, &Content::Name(name))?;
@@ -205,26 +246,28 @@ fn rename(
     queue: QueueId,
     (old_profile, old_name): (&Profile, &str),
     (profile, name): (&Profile, &str),
+    told: Told,
 ) -> Result<()> {
     let sql = "UPDATE mailboxes SET own_name = ?2 WHERE queue = ?1";
     db.sql.execute(sql, params![queue.to_bytes(), name])?;
-    tell(db, queue, &Content::Name(name.to_owned()))?;
+    tell(db, queue, &Content::Name(name.to_owned()), told)?;
     let picture = profile.picture_for(name);
     if picture == old_profile.picture_for(old_name) {
         return Ok(());
     }
-    tell(db, queue, &Content::Picture(picture.to_vec()))
+    tell(db, queue, &Content::Picture(picture.to_vec()), told)
 }
 
 /// Tells the other side of a chat, if there is one already. In a group only names count,
 /// and they are part of what the members agree on.
-fn tell(db: &Transaction, queue: QueueId, content: &Content) -> Result<()> {
+fn tell(db: &Transaction, queue: QueueId, content: &Content, told: Told) -> Result<()> {
     let Some(id) = conversation_on(db, queue)? else {
         return Ok(());
     };
     let sent = match (Membership::find(db, &id)?, content) {
         (Some(group), Content::Name(name)) => group.introduce(db, &Device::open(db)?, name),
         (Some(_), _) => Ok(()),
+        (None, _) if told == Told::Already => Ok(()),
         (None, content) => enqueue(db, &id, content).map(drop),
     };
     match sent {

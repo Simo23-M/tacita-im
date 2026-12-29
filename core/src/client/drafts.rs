@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use rusqlite::params;
 
 use super::{
-    Author, Client, MAX_TEXT, Message, company, conversation_on, destination, files, now,
+    Author, Client, MAX_TEXT, Message, check_writable, company, conversation_on, files, now,
     record_at, requests, set_id,
 };
 use crate::address::QueueId;
@@ -27,7 +27,7 @@ impl Client {
         let content = Content::Text(text.to_owned());
         self.store.transaction(|db| {
             if let Some(conversation) = conversation_on(db, queue)? {
-                match destination(db, &conversation) {
+                match check_writable(db, &conversation) {
                     Err(Error::NotConnected) if !is_group(db, queue)? => {}
                     // Groups have no destination, and their own reasons to refuse.
                     _ => return super::send(db, &conversation, &content),
@@ -139,7 +139,7 @@ pub(super) fn forget(db: &Transaction, queue: QueueId) -> Result<()> {
 }
 
 fn is_group(db: &Transaction, queue: QueueId) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM groups WHERE mailbox = ?1)";
+    let sql = "SELECT EXISTS (SELECT 1 FROM groups WHERE mailbox = ?1 AND kind = 0)";
     Ok(db
         .sql
         .query_row(sql, [queue.to_bytes()], |row| row.get(0))?)

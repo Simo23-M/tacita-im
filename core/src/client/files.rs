@@ -8,13 +8,17 @@
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::groups::Membership;
-use super::{Author, Client, Event, answering, company, destination, enqueue, record, set_id};
+use super::{
+    Author, Client, Event, answering, check_writable, circles, company, devices, enqueue, record,
+    set_id,
+};
 use crate::address::{QueueId, RelayAddress};
-use crate::content::Content;
+use crate::content::{Content, MessageId};
 use crate::device::{ConversationId, Device};
 use crate::mailbox::Mailbox;
 use crate::media::{self, About, EraseKey, FileKey, Media, PART, PartId, Viewing};
 use crate::store::Transaction;
+use crate::sync::Sync;
 use crate::{Error, Result};
 
 /// Files up to this size are fetched without asking. In bytes.
@@ -155,13 +159,17 @@ impl Client {
             match &group {
                 Some(group) => group.check_active(db, &Device::open(db)?)?,
                 None => {
-                    destination(db, conversation)?;
+                    check_writable(db, conversation)?;
                     if company::left_to_us(db, conversation)? == Some(0) {
                         return Err(Error::MustWait);
                     }
                 }
             }
-            let (media, erase) = Media::new(about, data.len() as u64, group.is_some())?;
+            // If it is for more than one device, none of them can erase it.
+            let shared = group.is_some()
+                || circles::ready(db, conversation)?.is_some()
+                || devices::has_others(db, &Device::open(db)?)?;
+            let (media, erase) = Media::new(about, data.len() as u64, shared)?;
             let (size, key) = (media.size(), media.key);
             let mut content = match manner.once {
                 Some(viewing) => Content::Once(media, viewing),
@@ -320,6 +328,12 @@ impl Client {
             }
             let data = read(db, &file)?;
             spend(db, message)?;
+            let sql = "SELECT id FROM messages WHERE number = ?1";
+            let id: Option<[u8; 16]> = db.sql.query_row(sql, [message], |row| row.get(0))?;
+            if let Some(id) = id.map(MessageId::from_bytes) {
+                let chat = conversation_of(db, message)?;
+                devices::tell(db, &Sync::Opened(chat, id))?;
+            }
             Ok(data)
         })
     }
@@ -416,15 +430,36 @@ pub(super) fn send(
 
 /// A message with a file has arrived.
 pub(super) fn arrived(db: &Transaction, message: i64, media: &Media) -> Result<()> {
+    // The other devices of this person may not have fetched it yet.
+    let erase = match devices::has_others(db, &Device::open(db)?)? {
+        true => None,
+        false => media.erase.map(|key| key.0),
+    };
     let state = match media.size() {
         ..=FETCH_ALONE => FETCHING,
         _ => OFFERED,
     };
     let sql = "INSERT INTO files (message, size, key, erase, state) VALUES (?1, ?2, ?3, ?4, ?5)";
-    let erase = media.erase.map(|key| key.0);
     let params = params![message, media.size(), media.key.0, erase, state];
     db.sql.execute(sql, params)?;
     Ok(())
+}
+
+/// The same for one from before this device was in the chat: nobody knows whether the relay
+/// still has it, so it waits for someone to want it.
+pub(super) fn past(db: &Transaction, message: i64, media: &Media) -> Result<()> {
+    arrived(db, message, media)?;
+    let sql = "UPDATE files SET state = ?2 WHERE message = ?1";
+    db.sql.execute(sql, params![message, OFFERED])?;
+    Ok(())
+}
+
+/// This person has opened on another device a photo that can be opened once.
+pub(super) fn opened_elsewhere(db: &Transaction, message: i64) -> Result<()> {
+    match content_of(db, message)?.body() {
+        Content::Once(..) => spend(db, message),
+        _ => Ok(()),
+    }
 }
 
 /// Deletes the files of a conversation. Parts still on the relay expire by themselves.

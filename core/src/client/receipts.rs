@@ -5,7 +5,7 @@
 
 use rusqlite::{OptionalExtension as _, params};
 
-use super::{company, destination, enqueue};
+use super::{check_writable, company, enqueue};
 use crate::content::{Content, MessageId};
 use crate::device::ConversationId;
 use crate::store::Transaction;
@@ -44,8 +44,8 @@ pub(super) fn send(db: &Transaction) -> Result<bool> {
             row.get(0).map(MessageId::from_bytes)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    match destination(db, &conversation) {
-        Ok(_) => enqueue(db, &conversation, &Content::Arrived(ids)).map(|_| true),
+    match check_writable(db, &conversation) {
+        Ok(()) => enqueue(db, &conversation, &Content::Arrived(ids)).map(|_| true),
         // Nobody to tell any more.
         Err(Error::Closed | Error::NotConnected) => Ok(true),
         Err(error) => Err(error),

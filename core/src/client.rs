@@ -6,10 +6,13 @@
 //! in [`company`], those about photos and recordings in [`files`] and [`stickers`], those
 //! about writing to someone who has not joined yet in `drafts.rs` and [`requests`], those
 //! about calls in [`calls`], those about presenting oneself in [`profile`], those about the
-//! relays to propose in [`relays`], and those about knowing and blocking people in `trust.rs`.
+//! relays to propose in [`relays`], those about having several devices in [`devices`] and
+//! `circles.rs`, and those about knowing and blocking people in `trust.rs`.
 
 pub mod calls;
+mod circles;
 pub mod company;
+pub mod devices;
 mod drafts;
 pub mod files;
 pub mod groups;
@@ -32,6 +35,7 @@ use crate::domain::{self, Verify};
 use crate::invite::Invite;
 use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
+use crate::sync::Sync;
 use crate::{Error, Result};
 
 use calls::{IncomingCall, OpenCall};
@@ -43,6 +47,10 @@ use profile::PictureTag;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
 const MAX_TEXT: usize = 32 * 1024;
+
+/// Messages are numbered from here on, and those that another device had before this one
+/// was there go below.
+const FIRST_NUMBER: i64 = 1 << 40;
 
 /// What an incoming envelope caused. Like [`Content`], it has no `Debug`.
 #[derive(Clone, PartialEq, Eq)]
@@ -72,6 +80,17 @@ pub enum Event {
     GroupCall(ConversationId, OpenCall),
     /// Someone has written to the public id: see [`Client::strangers`].
     Request,
+    /// This person has written or called here with another of their devices.
+    Elsewhere(ConversationId),
+    /// They have read this chat there.
+    Seen(ConversationId),
+    /// They have answered this call there, or it is over: its number in the history.
+    CallElsewhere(ConversationId, i64),
+    /// Anything may have changed because of another device of this person: the list of
+    /// chats, the profile, the devices themselves.
+    Synced,
+    /// The first device has removed this one: nothing here should remain.
+    Unlinked,
     /// The envelope was invalid, or from a newer version of Tacita.
     Refused(Error),
 }
@@ -143,7 +162,6 @@ pub struct Chat {
 
 pub struct Client {
     store: Store,
-    verify: Verify,
 }
 
 impl Client {
@@ -155,14 +173,18 @@ impl Client {
     /// Like [`Client::open`], but with another way to verify domains. Only for tests, which
     /// cannot sign for a real one.
     pub fn trusting(mut store: Store, verify: Verify) -> Result<Self> {
+        store.verify = verify;
         store.transaction(|db| {
             let device = Device::open(db)?;
             relays::add_built_in(db)?;
-            note_peers(db, &device)
+            note_peers(db, &device)?;
+            circles::offer_again(db)?;
+            groups::show_owners(db, &device)
         })?;
-        Ok(Self { store, verify })
+        Ok(Self { store })
     }
 
+    /// Of this device. See also [`Client::person`].
     pub fn identity(&mut self) -> Result<Identity> {
         self.store
             .transaction(|db| Ok(Device::open(db)?.identity()))
@@ -224,7 +246,9 @@ impl Client {
     pub fn chats(&mut self) -> Result<Vec<Chat>> {
         self.store.transaction(|db| {
             let sql = "SELECT queue, mailboxes.name, conversations.id,
-                              peer IS NOT NULL OR groups.id = conversations.id,
+                              conversations.id IN (SELECT id FROM writable)
+                              OR peer IS NOT NULL
+                              OR (groups.id = conversations.id AND inviter IS NULL),
                               coalesce(closed, 0),
                               (SELECT count(*) FROM messages WHERE number > seen
                                AND conversation = conversations.id AND NOT outgoing AND NOT note),
@@ -232,9 +256,9 @@ impl Client {
                               peer_identity IN (SELECT identity FROM verified),
                               company, believed > ?1, blocked, asked IS NOT NULL, tag
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
-                       LEFT JOIN groups ON groups.mailbox = queue
+                       LEFT JOIN groups ON groups.mailbox = queue AND kind = 0
                        LEFT JOIN pictures ON pictures.conversation = conversations.id
-                       WHERE queue NOT IN (SELECT mailbox FROM public_id)
+                       WHERE queue NOT IN (SELECT mailbox FROM inner_mailboxes)
                        ORDER BY mailboxes.rowid";
             db.sql
                 .prepare(sql)?
@@ -286,13 +310,28 @@ impl Client {
     /// Notes that this device's owner has seen every message in a chat.
     pub fn mark_read(&mut self, queue: QueueId) -> Result<()> {
         self.store.transaction(|db| {
+            // The last one that the others can recognise, if it was still to be read.
+            let sql = "SELECT conversation, messages.id FROM messages
+                       JOIN conversations ON conversation = conversations.id
+                       JOIN mailboxes ON mailbox = queue
+                       WHERE queue = ?1 AND number > seen AND messages.id IS NOT NULL
+                             AND NOT outgoing
+                       ORDER BY number DESC LIMIT 1";
+            let row = |row: &rusqlite::Row| {
+                let (chat, id) = (row.get(0)?, row.get(1)?);
+                Ok((ConversationId::from_bytes(chat), MessageId::from_bytes(id)))
+            };
+            let last = db.sql.query_row(sql, [queue.to_bytes()], row).optional()?;
             let sql = "UPDATE mailboxes SET seen = coalesce(
                            (SELECT max(number) FROM messages JOIN conversations
                             ON conversation = conversations.id WHERE mailbox = queue), seen)
                        WHERE queue = ?1";
-            match db.sql.execute(sql, [queue.to_bytes()])? {
-                0 => Err(Error::UnknownConversation),
-                _ => Ok(()),
+            if db.sql.execute(sql, [queue.to_bytes()])? == 0 {
+                return Err(Error::UnknownConversation);
+            }
+            match last {
+                Some((chat, id)) => devices::tell(db, &Sync::Read(chat, id)),
+                None => Ok(()),
             }
         })
     }
@@ -301,9 +340,12 @@ impl Client {
     pub fn rename(&mut self, queue: QueueId, name: &str) -> Result<()> {
         self.store.transaction(|db| {
             let sql = "UPDATE mailboxes SET name = ?2 WHERE queue = ?1";
-            match db.sql.execute(sql, params![queue.to_bytes(), name])? {
-                0 => Err(Error::UnknownConversation),
-                _ => Ok(()),
+            if db.sql.execute(sql, params![queue.to_bytes(), name])? == 0 {
+                return Err(Error::UnknownConversation);
+            }
+            match conversation_on(db, queue)? {
+                Some(chat) => devices::tell(db, &Sync::Name(chat, name.to_owned())),
+                None => Ok(()),
             }
         })
     }
@@ -314,23 +356,13 @@ impl Client {
     /// the relay: see [`Client::queues_to_delete`].
     pub fn delete_chat(&mut self, queue: QueueId) -> Result<()> {
         self.store.transaction(|db| {
-            let mailbox = Mailbox::load(db, queue)?.ok_or(Error::UnknownConversation)?;
             let device = Device::open(db)?;
-            let sql = "SELECT key_package FROM mailboxes WHERE queue = ?1";
-            let unused: Option<Vec<u8>> = db
-                .sql
-                .query_row(sql, [queue.to_bytes()], |row| row.get(0))?;
-            if let Some(key_package) = unused {
-                // Whoever still has the invite can no longer use it.
-                device.delete_key_package(&key_package)?;
+            let chat = conversation_on(db, queue)?;
+            delete(db, &device, queue, Told::NotYet)?;
+            match chat {
+                Some(chat) => devices::tell(db, &Sync::Deleted(chat)),
+                None => Ok(()),
             }
-            drafts::forget(db, queue)?;
-            if let Some(id) = conversation_on(db, queue)? {
-                delete_conversation(db, &device, queue, &id)?;
-            } else {
-                groups::leave(db, &device, queue)?;
-            }
-            mailbox.retire(db)
         })
     }
 
@@ -349,10 +381,9 @@ impl Client {
         self.store.transaction(|db| RetiredQueue::forget(db, queue))
     }
 
-    /// Who the other side is.
+    /// Who the other side is: the identity of their first device.
     pub fn peer(&mut self, conversation: &ConversationId) -> Result<Identity> {
-        self.store
-            .transaction(|db| Device::open(db)?.peer(conversation))
+        self.store.transaction(|db| circles::peer(db, conversation))
     }
 
     /// The last `limit` messages of a conversation, oldest first.
@@ -388,15 +419,11 @@ impl Client {
         conversation: &ConversationId,
         id: MessageId,
     ) -> Result<Option<Message>> {
-        self.store.transaction(|db| {
-            let sql = "SELECT number FROM messages WHERE conversation = ?1 AND id = ?2";
-            let params = params![conversation.as_bytes(), id.to_bytes()];
-            let number: Option<i64> = db.sql.query_row(sql, params, |row| row.get(0)).optional()?;
-            match number {
+        self.store
+            .transaction(|db| match number_of(db, conversation, id)? {
                 Some(number) => Ok(read_until(db, conversation, number, 1)?.pop()),
                 None => Ok(None),
-            }
-        })
+            })
     }
 
     /// The next envelope to give to the relay. Once the relay has it, call
@@ -449,7 +476,6 @@ impl Client {
         id: EnvelopeId,
         payload: &[u8],
     ) -> Result<Option<Event>> {
-        let verify = self.verify;
         let result = self.store.transaction(|db| {
             let inbox = Inbox::new(db);
             if inbox.is_duplicate(id)? {
@@ -463,7 +489,7 @@ impl Client {
                 // The chat was deleted or blocked while this was on its way.
                 return Ok(None);
             };
-            let event = process(db, verify, &mailbox, &mailbox.open(payload)?)?;
+            let event = process(db, &mailbox, &mailbox.open(payload)?)?;
             inbox.mark_processed(id)?;
             Ok(event)
         });
@@ -518,8 +544,18 @@ fn accept(
     // Sent encrypted, so the relay cannot read it.
     let reply_to = Content::ReplyAddress(mailbox.destination()?);
     enqueue(db, &conversation, &reply_to)?;
+    present_device(db, &device, &conversation)?;
     company::prove(db, &conversation)?;
+    circles::start(db, &device, &conversation)?;
     Ok((queue, conversation))
+}
+
+/// Whoever is not the first device of its owner says who that is.
+fn present_device(db: &Transaction, device: &Device, chat: &ConversationId) -> Result<()> {
+    match device.owner() {
+        Some(owner) => enqueue(db, chat, &Content::Owner(owner.clone())).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// Saves a new message in the history and queues it for sending.
@@ -547,12 +583,7 @@ fn receives_on(db: &Transaction, queue: QueueId) -> Result<bool> {
         .query_row(sql, [queue.to_bytes()], |row| row.get(0))?)
 }
 
-fn process(
-    db: &Transaction,
-    verify: Verify,
-    mailbox: &Mailbox,
-    message: &[u8],
-) -> Result<Option<Event>> {
+fn process(db: &Transaction, mailbox: &Mailbox, message: &[u8]) -> Result<Option<Event>> {
     let device = Device::open(db)?;
     if let Some(event) = requests::receive(db, &device, mailbox, message)? {
         return Ok(event);
@@ -560,16 +591,11 @@ fn process(
     if let Some(event) = groups::receive(db, &device, mailbox, message)? {
         return Ok(event);
     }
+    if let Some(event) = devices::receive(db, &device, mailbox, message)? {
+        return Ok(event);
+    }
     let queue = mailbox.address().queue().to_bytes();
-    let row: Option<(Vec<u8>, bool)> = db
-        .sql
-        .query_row(
-            "SELECT id, peer IS NOT NULL FROM conversations WHERE mailbox = ?1",
-            [queue],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((conversation, connected)) = row else {
+    let Some(conversation) = conversation_on(db, mailbox.address().queue())? else {
         let conversation = device.join(message)?;
         let peer = device.peer(&conversation)?;
         let sql = "SELECT coalesce(asked = ?2, 1) FROM mailboxes WHERE queue = ?1";
@@ -589,30 +615,132 @@ fn process(
         return Ok(None);
     };
 
-    let conversation = ConversationId::from_bytes(conversation);
     let id = MessageId::of(message)?;
-    let plaintext = device.decrypt(&conversation, message)?;
+    let plaintext = match device.decrypt(&conversation, message) {
+        // This device was never in the chat between two, or only its mailbox remains.
+        Err(Error::UnknownConversation) => return Err(Error::Rejected),
+        plaintext => plaintext?,
+    };
     // From here on the message is genuine and its key is used up. That must be
     // saved even if the content is no use, so a problem is an event, not an error.
     let content = match Content::decode(&plaintext) {
         Ok(content) => content,
         Err(error) => return Ok(Some(Event::Refused(error))),
     };
+    if !circles::may_use_pair(db, &device, &conversation)? {
+        return Ok(Some(Event::Refused(Error::Rejected)));
+    }
+    let relay = mailbox.address().relay();
+    // The other devices of this person are not here.
+    if is_worth_telling(&content) && devices::has_others(db, &device)? {
+        let content = content.clone().without_erase();
+        devices::tell(db, &Sync::Told(conversation.clone(), id, content))?;
+    }
+    handle(db, &device, &conversation, relay, Origin::Pair, content, id)
+}
+
+/// How something from the other side of a chat has arrived.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// In the chat between two devices.
+    Pair,
+    /// In the group with all the devices of both people.
+    Circle,
+    /// Another device of this person has received it, and passes it on.
+    Told,
+}
+
+/// Whether the other devices of this person need what has arrived only here. The rest is
+/// between the two devices.
+fn is_worth_telling(content: &Content) -> bool {
+    !matches!(
+        content,
+        Content::ReplyAddress(_)
+            | Content::Owner(_)
+            | Content::Circle(_)
+            | Content::CircleJoin(..)
+            | Content::GroupJoin(..)
+    ) && !is_local(content)
+}
+
+/// Whether it is something that each device writes for itself.
+fn is_local(content: &Content) -> bool {
+    matches!(
+        content.body(),
+        Content::Note(_) | Content::CallRecord(_) | Content::GroupCallRecord(_) | Content::Spent(_)
+    )
+}
+
+/// The other side of a chat between two people says something.
+fn handle(
+    db: &Transaction,
+    device: &Device,
+    conversation: &ConversationId,
+    relay: &RelayAddress,
+    origin: Origin,
+    content: Content,
+    id: MessageId,
+) -> Result<Option<Event>> {
+    match handle_unless_wrong(db, device, conversation, relay, origin, content, id) {
+        Err(error) if error.blames_the_envelope() => Ok(Some(Event::Refused(error))),
+        result => result,
+    }
+}
+
+/// Whatever fails because of the content does so before changing anything.
+fn handle_unless_wrong(
+    db: &Transaction,
+    device: &Device,
+    conversation: &ConversationId,
+    relay: &RelayAddress,
+    origin: Origin,
+    content: Content,
+    id: MessageId,
+) -> Result<Option<Event>> {
+    if is_local(&content) {
+        return Err(Error::Rejected);
+    }
+    let conversation = conversation.clone();
     let event = match content {
-        // Accepted once, so a conversation cannot be moved elsewhere later.
-        Content::ReplyAddress(_) if connected => Event::Refused(Error::Rejected),
+        // About the two devices, and nobody else can speak for them.
+        Content::ReplyAddress(_)
+        | Content::Owner(_)
+        | Content::Circle(_)
+        | Content::CircleJoin(..)
+            if origin != Origin::Pair =>
+        {
+            return Err(Error::Rejected);
+        }
         Content::ReplyAddress(peer) => {
-            if let Err(error) = ensure_same_relay(mailbox.address().relay(), &peer) {
-                return Ok(Some(Event::Refused(error)));
+            let sql = "SELECT peer IS NOT NULL FROM conversations WHERE id = ?1";
+            let id = conversation.as_bytes();
+            // Accepted once, so a conversation cannot be moved elsewhere later.
+            if db.sql.query_row(sql, [id], |row| row.get(0))? {
+                return Err(Error::Rejected);
             }
-            db.sql.execute(
-                "UPDATE conversations SET peer = ?2 WHERE id = ?1",
-                params![conversation.as_bytes(), peer.to_string()],
-            )?;
+            ensure_same_relay(relay, &peer)?;
+            let sql = "UPDATE conversations SET peer = ?2 WHERE id = ?1";
+            db.sql.execute(sql, params![id, peer.to_string()])?;
+            present_device(db, device, &conversation)?;
             company::prove(db, &conversation)?;
-            profile::present(db, &conversation, mailbox.address().queue())?;
+            profile::present(db, &conversation)?;
             drafts::leave(db, &conversation)?;
+            circles::start(db, device, &conversation)?;
             Event::Connected(conversation)
+        }
+        Content::Owner(owner) => {
+            devices::owned(db, device, &conversation, &owner)?;
+            Event::Named(conversation)
+        }
+        Content::Circle(circle) => {
+            circles::offered(db, device, &conversation, &circle)?;
+            return Ok(None);
+        }
+        Content::CircleJoin(circle, key_package) => {
+            if !circles::accepted(db, device, &conversation, &circle, key_package)? {
+                return Err(Error::Rejected);
+            }
+            return Ok(None);
         }
         Content::Closed => {
             let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";
@@ -631,6 +759,8 @@ fn process(
             receipts::received(db, &conversation, &ids)?;
             Event::Arrived(conversation)
         }
+        // Another device has already passed it on, or the other side has sent it to all.
+        _ if number_of(db, &conversation, id)?.is_some() => return Ok(None),
         // Also from modified apps: the others do not send these.
         Content::Text(_)
         | Content::Media(_)
@@ -647,9 +777,7 @@ fn process(
         {
             Event::Refused(Error::NoCompanies)
         }
-        Content::Company(domain, proof) => {
-            company::proved(db, verify, &conversation, &domain, &proof)?
-        }
+        Content::Company(domain, proof) => company::proved(db, &conversation, &domain, &proof)?,
         Content::GroupInvite(ref group, ref name) => {
             groups::offered(db, &conversation, group, name)?;
             keep(db, &conversation, Author::Peer, &content, id)?;
@@ -657,18 +785,18 @@ fn process(
             Event::Message(conversation, content)
         }
         Content::GroupJoin(group, key_package) => {
-            groups::accepted(db, &device, &conversation, &group, key_package)?
+            return match groups::accepted(db, device, &conversation, &group, key_package)? {
+                // Every device of this person hears it, and one had sent the invite.
+                Event::Refused(Error::Rejected) if origin == Origin::Circle => Ok(None),
+                event => Ok(Some(event)),
+            };
         }
-        Content::Call(secret) => calls::arrived(db, mailbox, &conversation, secret)?,
+        Content::Call(secret) => calls::arrived(db, relay, &conversation, secret, id)?,
         Content::GroupCall(_)
         | Content::Note(_)
         | Content::CallRecord(_)
         | Content::GroupCallRecord(_)
-        | Content::Spent(_) => Event::Refused(Error::Rejected),
-        // It says that it was opened before it came.
-        Content::Reply(_, body) if matches!(*body, Content::Spent(_)) => {
-            Event::Refused(Error::Rejected)
-        }
+        | Content::Spent(_) => return Err(Error::Rejected),
         Content::Text(_)
         | Content::Media(_)
         | Content::Reply(..)
@@ -682,6 +810,37 @@ fn process(
         }
     };
     Ok(Some(event))
+}
+
+/// This person has said something with another device: it is theirs here too.
+fn record_by_us(
+    db: &Transaction,
+    chat: &ConversationId,
+    content: Content,
+    id: MessageId,
+) -> Result<Option<Event>> {
+    if number_of(db, chat, id)?.is_some() {
+        return Ok(None);
+    }
+    match content {
+        content @ (Content::Text(_)
+        | Content::Media(_)
+        | Content::Reply(..)
+        | Content::Once(..)
+        | Content::Later
+        | Content::GroupInvite(..)) => {
+            // Whoever sends it has no reason to look at it again.
+            keep(db, chat, Author::Me, &content.spent(), id)?;
+        }
+        Content::Call(_) => calls::by_us(db, chat, id)?,
+        Content::GroupCall(room) => {
+            let call = calls::opened(db, chat, Author::Me, room)?;
+            set_id(db, call.record, id)?;
+        }
+        // The others hear the rest in their own way, or it is not for this person.
+        _ => return Ok(None),
+    }
+    Ok(Some(Event::Elsewhere(chat.clone())))
 }
 
 fn read_history(
@@ -751,21 +910,72 @@ fn read_until(
     Ok(messages)
 }
 
-/// Where to write to the other side.
-fn destination(db: &Transaction, conversation: &ConversationId) -> Result<Destination> {
-    let sql = "SELECT peer, closed FROM conversations WHERE id = ?1";
-    let (peer, closed): (Option<String>, bool) = db
-        .sql
-        .query_row(sql, [conversation.as_bytes()], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .optional()?
-        .ok_or(Error::UnknownConversation)?;
-    if closed {
-        return Err(Error::Closed);
+/// Fails if one cannot write to the other side now.
+fn check_writable(db: &Transaction, conversation: &ConversationId) -> Result<()> {
+    let sql = "SELECT closed, id IN (SELECT id FROM writable) FROM conversations WHERE id = ?1";
+    let row = db.sql.query_row(sql, [conversation.as_bytes()], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    });
+    match row.optional()?.ok_or(Error::UnknownConversation)? {
+        (true, _) => Err(Error::Closed),
+        (false, false) => Err(Error::NotConnected),
+        (false, true) => Ok(()),
     }
-    let peer = peer.ok_or(Error::NotConnected)?;
-    peer.parse().map_err(|_| Error::Damaged)
+}
+
+/// The relay of a chat, which is the same for everyone in it.
+fn relay_of(db: &Transaction, conversation: &ConversationId) -> Result<RelayAddress> {
+    let mailbox = Mailbox::load(db, queue_of(db, conversation)?)?.ok_or(Error::Damaged)?;
+    Ok(mailbox.address().relay().clone())
+}
+
+/// The queue that identifies a chat on this device.
+fn queue_of(db: &Transaction, conversation: &ConversationId) -> Result<QueueId> {
+    let sql = "SELECT mailbox FROM conversations WHERE id = ?1";
+    let queue = db
+        .sql
+        .query_row(sql, [conversation.as_bytes()], |row| row.get(0));
+    let queue = queue.optional()?.ok_or(Error::UnknownConversation)?;
+    Ok(QueueId::from_bytes(queue))
+}
+
+/// The number that a message has on this device.
+fn number_of(
+    db: &Transaction,
+    conversation: &ConversationId,
+    id: MessageId,
+) -> Result<Option<i64>> {
+    let sql = "SELECT number FROM messages WHERE conversation = ?1 AND id = ?2";
+    let params = params![conversation.as_bytes(), id.to_bytes()];
+    Ok(db.sql.query_row(sql, params, |row| row.get(0)).optional()?)
+}
+
+/// Whether the others already know what this device is about to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Told {
+    NotYet,
+    /// Another device of this person has done the same, and told them.
+    Already,
+}
+
+/// Deletes a chat, or an invite, and its mailbox.
+fn delete(db: &Transaction, device: &Device, queue: QueueId, told: Told) -> Result<()> {
+    let mailbox = Mailbox::load(db, queue)?.ok_or(Error::UnknownConversation)?;
+    let sql = "SELECT key_package FROM mailboxes WHERE queue = ?1";
+    let unused: Option<Vec<u8>> = db
+        .sql
+        .query_row(sql, [queue.to_bytes()], |row| row.get(0))?;
+    if let Some(key_package) = unused {
+        // Whoever still has the invite can no longer use it.
+        device.delete_key_package(&key_package)?;
+    }
+    drafts::forget(db, queue)?;
+    if let Some(id) = conversation_on(db, queue)? {
+        delete_conversation(db, device, queue, &id, told)?;
+    } else {
+        groups::leave(db, device, queue, told)?;
+    }
+    mailbox.retire(db)
 }
 
 /// Deletes everything but its mailbox, and tells the other side if possible.
@@ -774,19 +984,21 @@ fn delete_conversation(
     device: &Device,
     queue: QueueId,
     conversation: &ConversationId,
+    told: Told,
 ) -> Result<()> {
     let id = conversation.as_bytes();
     // Before the messages: the outbox refers to them. Texts not sent yet stay here.
     let sql = "DELETE FROM outbox WHERE message IN
                (SELECT number FROM messages WHERE conversation = ?1)";
     db.sql.execute(sql, [id])?;
-    let peer = match groups::leave(db, device, queue)? {
+    let peer = match groups::leave(db, device, queue, told)? {
         true => None,
         false => {
-            farewell(db, conversation)?;
-            Some(device.peer(conversation)?)
+            farewell(db, device, conversation, told)?;
+            Some(circles::peer(db, conversation)?)
         }
     };
+    circles::forget(db, device, conversation)?;
     device.delete_conversation(conversation)?;
     files::forget(db, conversation)?;
     profile::forget(db, conversation)?;
@@ -800,14 +1012,25 @@ fn delete_conversation(
 }
 
 /// The last thing sent in a chat between two people.
-fn farewell(db: &Transaction, conversation: &ConversationId) -> Result<()> {
-    match destination(db, conversation) {
-        Ok(peer) => {
+fn farewell(
+    db: &Transaction,
+    device: &Device,
+    conversation: &ConversationId,
+    told: Told,
+) -> Result<()> {
+    let circle = circles::ready(db, conversation)?;
+    // Without a circle, only the device that has the chat can say it, whoever decided.
+    let ours = told == Told::NotYet || circle.is_none();
+    match check_writable(db, conversation) {
+        Ok(()) if ours => {
             enqueue(db, conversation, &Content::Closed)?;
-            Outbox::new(db).orphan(peer.address())?;
+            match circle {
+                Some(circle) => circle.orphan(db, device)?,
+                None => Outbox::new(db).orphan(pair_address(db, conversation)?.address())?,
+            }
         }
-        // There is nobody to tell, or they were first.
-        Err(Error::NotConnected | Error::Closed) => {}
+        // They know, there is nobody to tell, or they were first.
+        Ok(()) | Err(Error::NotConnected | Error::Closed) => {}
         Err(error) => return Err(error),
     }
     groups::forget_contact(db, conversation)
@@ -820,14 +1043,54 @@ struct Queued {
     envelopes: Vec<EnvelopeId>,
 }
 
-/// Encrypts for the other side and queues the result.
+/// Encrypts for the other side, and for the other devices of this person, and queues the
+/// result.
 fn enqueue(db: &Transaction, conversation: &ConversationId, content: &Content) -> Result<Queued> {
-    let peer = destination(db, conversation)?;
+    check_writable(db, conversation)?;
+    let device = Device::open(db)?;
+    if let Some(circle) = circles::ready(db, conversation)? {
+        let queued = circle.broadcast(db, &device, content)?;
+        circle.renew_if_due(db, &device)?;
+        return Ok(queued);
+    }
+    let queued = enqueue_pair(db, conversation, content)?;
+    let message = matches!(
+        content.body(),
+        Content::Text(_)
+            | Content::Media(_)
+            | Content::Once(..)
+            | Content::GroupInvite(..)
+            | Content::Call(_)
+    );
+    if message && devices::has_others(db, &device)? {
+        let content = content.clone().without_erase();
+        devices::tell(db, &Sync::Said(conversation.clone(), queued.id, content))?;
+    }
+    Ok(queued)
+}
+
+/// The same, but only for the device with which the chat began.
+fn enqueue_pair(
+    db: &Transaction,
+    conversation: &ConversationId,
+    content: &Content,
+) -> Result<Queued> {
+    let peer = pair_address(db, conversation)?;
     let message = Device::open(db)?.encrypt(conversation, &content.encode())?;
     Ok(Queued {
         id: MessageId::of(&message)?,
         envelopes: vec![Outbox::new(db).push(&peer, &message)?],
     })
+}
+
+/// Where the device with which the chat began receives.
+fn pair_address(db: &Transaction, conversation: &ConversationId) -> Result<Destination> {
+    let sql = "SELECT peer FROM conversations WHERE id = ?1";
+    let peer: Option<String> = db
+        .sql
+        .query_row(sql, [conversation.as_bytes()], |row| row.get(0))?;
+    let peer = peer.ok_or(Error::NotConnected)?;
+    peer.parse().map_err(|_| Error::Damaged)
 }
 
 /// Makes a message answer another of the same conversation.
@@ -884,15 +1147,17 @@ fn record_at(
         Author::Me | Author::Peer => None,
     };
     db.sql.execute(
-        "INSERT INTO messages (conversation, outgoing, sender, note, time, content)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO messages (number, conversation, outgoing, sender, note, time, content)
+         VALUES ((SELECT coalesce(max(number), ?7) + 1 FROM messages),
+                 ?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             conversation.as_bytes(),
             matches!(author, Author::Me),
             sender,
             matches!(content, Content::Note(_)),
             time,
-            content.encode()
+            content.encode(),
+            FIRST_NUMBER
         ],
     )?;
     Ok(db.sql.last_insert_rowid())
@@ -931,6 +1196,7 @@ fn note_peers(db: &Transaction, device: &Device) -> Result<()> {
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in ids {
+        // From before groups, so between two devices.
         let peer = device.peer(&ConversationId::from_bytes(id.clone()))?;
         let sql = "UPDATE conversations SET peer_identity = ?2 WHERE id = ?1";
         db.sql.execute(sql, params![id, peer.as_bytes()])?;
@@ -1126,6 +1392,7 @@ mod tests {
             let card = Card {
                 name: "Eve".into(),
                 destination: Mailbox::new(&relay)?.destination()?,
+                owner: None,
             };
             Device::open(db)?.group_key_package(&card)
         });

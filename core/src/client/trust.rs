@@ -1,12 +1,13 @@
 //! Knowing who is on the other side, and shutting them out. See ADR 0023.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 
-use super::{Client, farewell};
+use super::{Client, Told, circles, conversation_on, devices, farewell, queue_of};
 use crate::address::QueueId;
 use crate::device::{ConversationId, Device, Identity};
 use crate::mailbox::Mailbox;
 use crate::store::Transaction;
+use crate::sync::Sync;
 use crate::{Error, Result, hex};
 
 /// What a code for comparing identities starts with.
@@ -17,7 +18,7 @@ impl Client {
     /// that they are no longer sure. It counts for the identity, so also in groups.
     pub fn set_verified(&mut self, conversation: &ConversationId, verified: bool) -> Result<()> {
         self.store.transaction(|db| {
-            let peer = Device::open(db)?.peer(conversation)?;
+            let peer = circles::peer(db, conversation)?;
             set_verified(db, &peer, verified)
         })
     }
@@ -28,8 +29,8 @@ impl Client {
         self.store.transaction(|db| {
             let device = Device::open(db)?;
             Ok(write_comparison(
-                &device.identity(),
-                &device.peer(conversation)?,
+                &device.person(),
+                &circles::peer(db, conversation)?,
             ))
         })
     }
@@ -42,8 +43,8 @@ impl Client {
         let shown = read_comparison(text).ok_or(Error::Malformed)?;
         self.store.transaction(|db| {
             let device = Device::open(db)?;
-            let peer = device.peer(conversation)?;
-            let same = shown == (peer.clone(), device.identity());
+            let peer = circles::peer(db, conversation)?;
+            let same = shown == (peer.clone(), device.person());
             if same {
                 set_verified(db, &peer, true)?;
             }
@@ -56,22 +57,29 @@ impl Client {
     /// can start again. Like [`Client::delete_chat`], it leaves a queue to delete.
     pub fn block(&mut self, queue: QueueId) -> Result<()> {
         self.store.transaction(|db| {
-            let sql = "SELECT id FROM conversations
-                       WHERE mailbox = ?1 AND id NOT IN (SELECT id FROM groups)";
-            let id: Vec<u8> = db
-                .sql
-                .query_row(sql, [queue.to_bytes()], |row| row.get(0))
-                .map_err(|error| match error {
-                    rusqlite::Error::QueryReturnedNoRows => Error::UnknownConversation,
-                    error => error.into(),
-                })?;
-            let conversation = ConversationId::from_bytes(id);
-            farewell(db, &conversation)?;
-            let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";
-            db.sql.execute(sql, [conversation.as_bytes()])?;
-            Mailbox::block(db, queue)
+            let chat = conversation_on(db, queue)?.ok_or(Error::UnknownConversation)?;
+            // Groups have no other side.
+            circles::peer(db, &chat)?;
+            shut(db, &chat, Told::NotYet)?;
+            devices::tell(db, &Sync::Blocked(chat))
         })
     }
+}
+
+/// Closes a chat, and stops receiving in its mailboxes.
+pub(super) fn shut(db: &Transaction, chat: &ConversationId, told: Told) -> Result<()> {
+    farewell(db, &Device::open(db)?, chat, told)?;
+    let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";
+    db.sql.execute(sql, [chat.as_bytes()])?;
+    let sql = "SELECT mailbox FROM groups WHERE contact = ?1";
+    let circle = db
+        .sql
+        .query_row(sql, [chat.as_bytes()], |row| row.get(0))
+        .optional()?;
+    if let Some(queue) = circle {
+        Mailbox::block(db, QueueId::from_bytes(queue))?;
+    }
+    Mailbox::block(db, queue_of(db, chat)?)
 }
 
 /// Deletes what is known about someone with whom there are no more chats.
@@ -84,6 +92,12 @@ pub(super) fn forget(db: &Transaction, identity: &Identity) -> Result<()> {
 }
 
 fn set_verified(db: &Transaction, identity: &Identity, verified: bool) -> Result<()> {
+    note_verified(db, identity, verified)?;
+    devices::tell(db, &Sync::Verified(identity.clone(), verified))
+}
+
+/// The same when another device of this person says it.
+pub(super) fn note_verified(db: &Transaction, identity: &Identity, verified: bool) -> Result<()> {
     let sql = match verified {
         true => "INSERT OR IGNORE INTO verified (identity) VALUES (?1)",
         false => "DELETE FROM verified WHERE identity = ?1",

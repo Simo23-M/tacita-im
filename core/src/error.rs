@@ -87,6 +87,17 @@ pub enum Error {
     #[error("calls are only between two people")]
     NoCalls,
 
+    /// It has chats of its own, which would then belong to two people (ADR 0039).
+    #[error("only a device without chats can become the device of someone else")]
+    InUseAlready,
+
+    /// Only the first can add or remove the others.
+    #[error("this is not the first device of its owner")]
+    NotFirst,
+
+    #[error("there are too many devices")]
+    TooManyDevices,
+
     #[error("the passphrase must not be empty")]
     EmptyPassphrase,
 

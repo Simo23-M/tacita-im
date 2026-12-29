@@ -14,6 +14,7 @@ use std::time::Duration;
 use openmls_sqlite_storage::SqliteStorageProvider;
 use rusqlite::{Connection, TransactionBehavior};
 
+use crate::domain::{self, Verify};
 use crate::{Error, Result};
 
 /// Each entry upgrades the database by one version, and the first creates it.
@@ -30,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_9.sql"),
     include_str!("schema_10.sql"),
     include_str!("schema_11.sql"),
+    include_str!("schema_12.sql"),
 ];
 
 /// What unlocks the database. Deliberately without `Debug`.
@@ -43,12 +45,15 @@ pub enum Secret {
 
 pub struct Store {
     connection: Connection,
+    /// How to verify domains: another way only in tests, which cannot sign for a real one.
+    pub(crate) verify: Verify,
 }
 
 /// Work that is saved as a whole or not at all. Outside the core it can only be
 /// passed on.
 pub struct Transaction<'a> {
     pub(crate) sql: rusqlite::Transaction<'a>,
+    pub(crate) verify: Verify,
 }
 
 impl Store {
@@ -75,7 +80,10 @@ impl Store {
         // The first real access: takes the lock and fails if the key is wrong.
         connection.execute_batch("BEGIN EXCLUSIVE; COMMIT")?;
 
-        let mut store = Self { connection };
+        let mut store = Self {
+            connection,
+            verify: domain::verify,
+        };
         store.upgrade(MIGRATIONS)?;
         Ok(store)
     }
@@ -104,6 +112,7 @@ impl Store {
         let behavior = TransactionBehavior::Immediate;
         let transaction = Transaction {
             sql: self.connection.transaction_with_behavior(behavior)?,
+            verify: self.verify,
         };
         // Leaving early drops the transaction, which undoes it.
         let result = work(&transaction)?;
@@ -186,7 +195,10 @@ mod tests {
     fn a_database_from_the_first_version_keeps_its_data() {
         let connection = connect(Path::new(IN_MEMORY)).unwrap();
         unlock(&connection, &Secret::Key([0; 32])).unwrap();
-        let mut store = Store { connection };
+        let mut store = Store {
+            connection,
+            verify: domain::verify,
+        };
         store.upgrade(&MIGRATIONS[..1]).unwrap();
         let old = "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
                    VALUES (x'01', 'r', x'02', x'03', x'04');
@@ -205,7 +217,10 @@ mod tests {
     fn messages_from_before_the_count_are_not_unread() {
         let connection = connect(Path::new(IN_MEMORY)).unwrap();
         unlock(&connection, &Secret::Key([0; 32])).unwrap();
-        let mut store = Store { connection };
+        let mut store = Store {
+            connection,
+            verify: domain::verify,
+        };
         store.upgrade(&MIGRATIONS[..2]).unwrap();
         let old = "INSERT INTO mailboxes (queue, relay, read_key, private_key, public_key)
                    VALUES (x'01', 'r', x'02', x'03', x'04');
@@ -217,14 +232,18 @@ mod tests {
         store.upgrade(MIGRATIONS).unwrap();
         let sql = "SELECT seen FROM mailboxes";
         let seen = store.connection.query_row(sql, [], |row| row.get(0));
-        assert_eq!(seen, Ok(7));
+        // Later all the numbers moved up, to leave room for older messages.
+        assert_eq!(seen, Ok((1_i64 << 40) + 7));
     }
 
     #[test]
     fn the_profile_and_the_relays_begin_with_what_was_used_last() {
         let connection = connect(Path::new(IN_MEMORY)).unwrap();
         unlock(&connection, &Secret::Key([0; 32])).unwrap();
-        let mut store = Store { connection };
+        let mut store = Store {
+            connection,
+            verify: domain::verify,
+        };
         store.upgrade(&MIGRATIONS[..10]).unwrap();
         for (queue, relay, name) in [
             (1, "a@one", "Ann"),

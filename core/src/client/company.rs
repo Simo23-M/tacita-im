@@ -6,10 +6,10 @@
 
 use rusqlite::{OptionalExtension as _, params};
 
-use super::{Client, Event, enqueue, now};
+use super::{Client, Event, circles, enqueue, now};
 use crate::content::Content;
 use crate::device::{ConversationId, Device};
-use crate::domain::{self, Domain, Verify};
+use crate::domain::{self, Domain};
 use crate::store::Transaction;
 use crate::{Error, Result};
 
@@ -57,14 +57,14 @@ impl Client {
     /// Makes this the device of a company, or proves its domain again. The others see it
     /// from the next message on.
     pub fn become_company(&mut self, domain: &Domain, proof: &[u8]) -> Result<()> {
-        let verify = self.verify;
         self.store.transaction(|db| {
-            let sql = "SELECT EXISTS (SELECT 1 FROM groups)";
+            // Those of the chats with people who have several devices do not count.
+            let sql = "SELECT EXISTS (SELECT 1 FROM groups WHERE kind != 1)";
             if db.sql.query_row(sql, [], |row| row.get(0))? {
                 return Err(Error::NoCompanies);
             }
             let identity = Device::open(db)?.identity();
-            domain::check(verify, domain, proof, &identity, now())?;
+            domain::check(db.verify, domain, proof, &identity, now())?;
             let sql = "SELECT EXISTS (SELECT 1 FROM company WHERE domain = ?1)";
             if !db
                 .sql
@@ -137,13 +137,12 @@ pub(super) fn prove(db: &Transaction, conversation: &ConversationId) -> Result<(
 /// The other side says that it is a company.
 pub(super) fn proved(
     db: &Transaction,
-    verify: Verify,
     conversation: &ConversationId,
     domain: &Domain,
     proof: &[u8],
 ) -> Result<Event> {
-    let peer = Device::open(db)?.peer(conversation)?;
-    let believed = match domain::check(verify, domain, proof, &peer, now()) {
+    let peer = circles::peer(db, conversation)?;
+    let believed = match domain::check(db.verify, domain, proof, &peer, now()) {
         Ok(until) => until,
         Err(error) if error.blames_the_envelope() => return Ok(Event::Refused(error)),
         Err(error) => return Err(error),

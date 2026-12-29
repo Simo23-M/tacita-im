@@ -48,13 +48,16 @@ use serde::de::DeserializeOwned;
 use crate::store::Transaction;
 use crate::{Error, Result};
 
+use groups::Owner;
+
 /// See ADR 0001.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
 /// Of an Ed25519 signature, in bytes.
 pub(crate) const SIGNATURE_LEN: usize = 64;
 
-/// Both devices of a 1:1 conversation. Multi-device support will change this.
+/// Both devices of a 1:1 conversation. When the two people have more, they go on in a group
+/// of [`groups`] (ADR 0039).
 const MEMBERS: usize = 2;
 
 /// Devices that renew their keys say so in the capabilities that MLS lets them sign,
@@ -163,6 +166,8 @@ pub struct Device<'a> {
     db: &'a Transaction<'a>,
     provider: Provider<'a>,
     signer: SignatureKeyPair,
+    /// Set if this is not the first device of its owner.
+    owner: Option<Owner>,
 }
 
 impl<'a> Device<'a> {
@@ -173,8 +178,18 @@ impl<'a> Device<'a> {
             storage: SqliteStorageProvider::new(&db.sql),
         };
         let scheme = CIPHERSUITE.signature_algorithm();
-        let sql = "SELECT identity FROM device";
-        let identity: Option<Vec<u8>> = db.sql.query_row(sql, [], |row| row.get(0)).optional()?;
+        let sql = "SELECT identity, person, signature FROM device";
+        let row = db.sql.query_row(sql, [], |row| {
+            let owner: Option<Vec<u8>> = row.get(1)?;
+            let owner = owner.map(|person| {
+                Ok::<_, rusqlite::Error>(Owner {
+                    person: Identity::from_bytes(&person),
+                    signature: row.get(2)?,
+                })
+            });
+            Ok((row.get::<_, Vec<u8>>(0)?, owner.transpose()?))
+        });
+        let (identity, owner) = row.optional()?.unzip();
         let signer = match identity {
             Some(identity) => SignatureKeyPair::read(&provider.storage, &identity, scheme)
                 .ok_or(Error::Damaged)?,
@@ -191,11 +206,34 @@ impl<'a> Device<'a> {
             db,
             provider,
             signer,
+            owner: owner.flatten(),
         })
     }
 
     pub fn identity(&self) -> Identity {
         Identity::from_bytes(self.signer.public())
+    }
+
+    /// Whose device this is: the identity of their first one, which is what people compare.
+    pub fn person(&self) -> Identity {
+        match &self.owner {
+            Some(owner) => owner.person.clone(),
+            None => self.identity(),
+        }
+    }
+
+    pub(crate) fn owner(&self) -> Option<&Owner> {
+        self.owner.as_ref()
+    }
+
+    /// From now on this is another device of `owner`, who has signed for it.
+    pub(crate) fn set_owner(&self, owner: &Owner) -> Result<()> {
+        owner.check(&self.identity())?;
+        let sql = "UPDATE device SET person = ?1, signature = ?2";
+        self.db
+            .sql
+            .execute(sql, params![owner.person.as_bytes(), owner.signature])?;
+        Ok(())
     }
 
     /// Signs something outside MLS. The message must start with a text that says what it is
@@ -231,10 +269,14 @@ impl<'a> Device<'a> {
         Ok(self.provider.storage().delete_key_package(&reference)?)
     }
 
-    /// Forgets a conversation and all its keys.
+    /// Forgets a conversation and all its keys, if it has any here.
     pub fn delete_conversation(&self, conversation: &ConversationId) -> Result<()> {
         self.forget_renewal(conversation)?;
-        Ok(self.group(conversation)?.delete(self.provider.storage())?)
+        match self.group(conversation) {
+            Ok(mut group) => Ok(group.delete(self.provider.storage())?),
+            Err(Error::UnknownConversation) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Starts a conversation and returns the welcome message for the other side.
@@ -319,7 +361,7 @@ impl<'a> Device<'a> {
     }
 
     /// Decrypts a message, after applying the renewal that may come with it. Any other
-    /// change to the group is [`Error::Rejected`] until multi-device exists.
+    /// change to the group is [`Error::Rejected`].
     ///
     /// After an error the caller must undo its transaction, or a renewal could remain
     /// applied without its message.
