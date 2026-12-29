@@ -1,7 +1,8 @@
 //! A store-and-forward relay for opaque envelopes. See ADR 0008, ADR 0012 and, for
 //! the encryption of connections, [`tls`]. It also keeps slots that can be written
 //! only once, which let the members of a group agree on an order (ADR 0022), and parts
-//! of files (ADR 0024), and passes on the packets of calls (ADR 0028). It can also serve
+//! of files (ADR 0024), passes on the packets of calls (ADR 0028), and knows who holds a
+//! name (ADR 0040), without knowing the name. It can also serve
 //! the [`page`] that shows the chats of a device in a browser (ADR 0033).
 //!
 //! It never opens a payload, and must never log IP addresses, queue ids or keys.
@@ -42,6 +43,10 @@ use store::{Error, Id, Store, today};
 pub const MAX_PAYLOAD: usize = 64 * 1024;
 /// Half a MiB, and what encryption adds.
 pub const MAX_PART: usize = 512 * 1024 + 64;
+/// What a name leads to. It never needs more.
+pub const MAX_NAME: usize = 1024;
+/// With which key a name will be held from now on, if not with the same.
+const NEXT_KEY: &str = "next-key";
 /// Long, so that a phone can sleep between two requests. Connections that stay silent
 /// for longer are often cut by routers and mobile networks.
 const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -191,6 +196,7 @@ pub fn app_with_page(
 
 fn routes(relay: Relay) -> Router {
     let part = get(read_part).put(add_part).delete(erase_part);
+    let name = get(find_name).put(take_name).delete(leave_name);
     Router::new()
         .route("/q/{queue}", get(fetch).put(create).delete(remove))
         .route("/q/{queue}/{envelope}", post(deliver))
@@ -204,6 +210,7 @@ fn routes(relay: Relay) -> Router {
         .route("/v/{room}/{seat}", get(watch_camera).put(open_camera))
         .route("/b/{room}", get(show_chats))
         .layer(DefaultBodyLimit::max(MAX_PAYLOAD))
+        .route("/n/{name}", name.layer(DefaultBodyLimit::max(MAX_NAME)))
         .route("/f/{part}", part.layer(DefaultBodyLimit::max(MAX_PART)))
         .layer(middleware::from_fn_with_state(relay.clients.clone(), limit))
         .with_state(relay)
@@ -379,6 +386,54 @@ async fn erase_part(
 ) -> Result<StatusCode, StatusCode> {
     let (part, key) = (parse_id(&part)?, read_key(&headers)?);
     relay.files(move |files| files.erase(&part, &key)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes a name, unless someone else holds it, or says again where it leads. Repeating the
+/// call is harmless.
+async fn take_name(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    payload: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    let (name, key) = (parse_id(&name)?, read_key(&headers)?);
+    let next = match headers.get(NEXT_KEY) {
+        Some(next) => parse_id(next.to_str().map_err(|_| StatusCode::BAD_REQUEST)?)?,
+        None => key,
+    };
+    let clients = relay.clients.clone();
+    let allowed = move || clients.may_take_name(client.ip());
+    let work =
+        move |store: &mut Store| store.take_name(&name, (&key, &next), &payload, today(), allowed);
+    Ok(match relay.store(work).await? {
+        true => StatusCode::CREATED,
+        false => StatusCode::OK,
+    })
+}
+
+async fn find_name(
+    State(relay): State<Relay>,
+    ConnectInfo(Peer(client)): ConnectInfo<Peer>,
+    Path(name): Path<String>,
+) -> Result<Vec<u8>, StatusCode> {
+    let name = parse_id(&name)?;
+    if !relay.clients.may_search(client.ip()) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let found = relay.store(move |store| store.name(&name, today())).await?;
+    found.ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn leave_name(
+    State(relay): State<Relay>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    let (name, key) = (parse_id(&name)?, read_key(&headers)?);
+    let work = move |store: &mut Store| store.leave_name(&name, &key, today());
+    relay.store(work).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

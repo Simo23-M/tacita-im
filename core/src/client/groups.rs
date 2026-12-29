@@ -14,7 +14,7 @@ use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::{
     Author, Client, Event, Origin, Queued, Told, calls, check_writable, circles, company, devices,
-    enqueue, handle, keep, now, profile, record, record_by_us, relay_of, relays, set_id,
+    enqueue, handle, keep, nickname, now, profile, record, record_by_us, relay_of, relays, set_id,
 };
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, MessageId, Note, clean_name};
@@ -821,6 +821,11 @@ impl Membership {
         }
         self.note_changes(db, device, before, &after, by)?;
         self.show(db, device, &after)?;
+        let gone = |member: &Member| after.member(&member.identity).is_none();
+        if self.kind == Kind::Own && device.is_member(&self.id)? && before.members.iter().any(gone)
+        {
+            nickname::devices_removed(db, device, &after)?;
+        }
 
         if !device.is_member(&self.id)? {
             let sql = "UPDATE conversations SET closed = 1 WHERE id = ?1";

@@ -6,6 +6,7 @@
 
 mod calls;
 mod group_calls;
+mod nicknames;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -33,6 +34,7 @@ use crate::link::lock;
 use crate::relay::{self, Connection};
 use crate::video::Picture;
 pub use calls::AnyCall;
+pub use nicknames::Answer;
 
 /// How long a request for new envelopes stays open. Short enough to soon notice a
 /// connection that died in silence.
@@ -159,6 +161,8 @@ impl Messenger {
         thread::spawn(move || shared.keep_sending());
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_proving());
+        let shared = messenger.0.clone();
+        thread::spawn(move || shared.keep_nickname());
         for direction in [Direction::Up, Direction::Down] {
             let shared = messenger.0.clone();
             thread::spawn(move || shared.keep_moving(direction));
@@ -743,6 +747,8 @@ impl Shared {
                     self.received(event);
                 }
             }
+            // The nickname may have come here from a device that has just been removed.
+            self.alarm.ring();
         }
     }
 

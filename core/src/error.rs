@@ -68,6 +68,11 @@ pub enum Error {
     #[error("the domain is not valid")]
     InvalidDomain,
 
+    #[error(
+        "a nickname has 3 to 32 letters without accents, digits or _, and begins with a letter"
+    )]
+    InvalidNickname,
+
     /// Companies write only to those who write to them (ADR 0023).
     #[error("a company must wait for the other side to write")]
     MustWait,

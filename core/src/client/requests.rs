@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{OptionalExtension as _, params};
 
 use super::{
-    Author, Client, Event, accept, company, create_invite, drafts, now, profile, receipts,
-    record_at, relays, set_id,
+    Author, Client, Event, accept, company, create_invite, drafts, nickname, now, profile,
+    receipts, record_at, relays, set_id,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -61,23 +61,19 @@ impl Client {
     pub fn publish(&mut self, relay: &RelayAddress) -> Result<PublicId> {
         self.store.transaction(|db| {
             unpublish(db)?;
-            let mailbox = Mailbox::new(relay)?;
-            mailbox.save(db)?;
-            relays::used(db, relay)?;
-            let sql = "INSERT INTO public_id (mailbox) VALUES (?1)";
-            db.sql
-                .execute(sql, [mailbox.address().queue().to_bytes()])?;
-            Ok(PublicId {
-                destination: mailbox.destination()?,
-                identity: Device::open(db)?.identity(),
-            })
+            let id = publish(db, relay)?;
+            nickname::follow_public_id(db)?;
+            Ok(id)
         })
     }
 
     /// Makes the public id stop working. The requests already here remain. Like
     /// [`Client::delete_chat`], it leaves a queue to delete.
     pub fn unpublish(&mut self) -> Result<()> {
-        self.store.transaction(unpublish)
+        self.store.transaction(|db| {
+            unpublish(db)?;
+            nickname::follow_public_id(db)
+        })
     }
 
     /// Sends a text to someone who has never heard of this device, and receives the answer
@@ -313,7 +309,7 @@ fn knows(db: &Transaction, identity: &Identity) -> Result<bool> {
         .query_row(sql, [identity.as_bytes()], |row| row.get(0))?)
 }
 
-fn public_mailbox(db: &Transaction) -> Result<Option<Mailbox>> {
+pub(super) fn public_mailbox(db: &Transaction) -> Result<Option<Mailbox>> {
     let sql = "SELECT mailbox FROM public_id";
     let queue = db.sql.query_row(sql, [], |row| row.get(0)).optional()?;
     match queue {
@@ -322,7 +318,21 @@ fn public_mailbox(db: &Transaction) -> Result<Option<Mailbox>> {
     }
 }
 
-fn unpublish(db: &Transaction) -> Result<()> {
+/// Creates the public id. There must be none.
+pub(super) fn publish(db: &Transaction, relay: &RelayAddress) -> Result<PublicId> {
+    let mailbox = Mailbox::new(relay)?;
+    mailbox.save(db)?;
+    relays::used(db, relay)?;
+    let sql = "INSERT INTO public_id (mailbox) VALUES (?1)";
+    db.sql
+        .execute(sql, [mailbox.address().queue().to_bytes()])?;
+    Ok(PublicId {
+        destination: mailbox.destination()?,
+        identity: Device::open(db)?.identity(),
+    })
+}
+
+pub(super) fn unpublish(db: &Transaction) -> Result<()> {
     if let Some(mailbox) = public_mailbox(db)? {
         db.sql.execute("DELETE FROM public_id", [])?;
         mailbox.retire(db)?;

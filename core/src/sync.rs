@@ -7,6 +7,7 @@ use crate::address::RelayAddress;
 use crate::content::{CallOutcome, Content, MessageId};
 use crate::device::{ConversationId, Identity, SIGNATURE_LEN};
 use crate::mailbox::Destination;
+use crate::nickname::{NameKey, Nickname};
 use crate::{Error, Result};
 
 /// First byte of what a new device and the first one say before they share a group.
@@ -94,6 +95,15 @@ pub(crate) struct SharedGroup {
     pub own_name: String,
 }
 
+/// The nickname of this person, or that there is none any more. See `nickname` in
+/// schema_13.sql.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SharedNickname {
+    pub version: i64,
+    pub holder: Identity,
+    pub held: Option<(RelayAddress, Nickname, NameKey)>,
+}
+
 /// A message from before the recipient was in the chat.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PastMessage {
@@ -148,6 +158,7 @@ pub(crate) enum Sync {
     Called(ConversationId, MessageId, CallOutcome),
     /// A call that crossed another one, which has taken its place.
     Dropped(ConversationId, MessageId),
+    Nickname(SharedNickname),
 }
 
 impl Sync {
@@ -240,6 +251,17 @@ impl Sync {
                 out.bytes(&Content::CallRecord(*outcome).encode());
             }
             Self::Dropped(id, message) => out.message(16, id, *message),
+            Self::Nickname(shared) => {
+                out.byte(17);
+                out.number(shared.version.unsigned_abs());
+                out.bytes(shared.holder.as_bytes());
+                out.flag(shared.held.is_some());
+                if let Some((relay, name, key)) = &shared.held {
+                    out.bytes(relay.to_string().as_bytes());
+                    out.bytes(name.as_str().as_bytes());
+                    out.bytes(&key.to_bytes());
+                }
+            }
         }
         out.0
     }
@@ -305,6 +327,18 @@ impl Sync {
                 }
             }
             16 => Self::Dropped(data.id()?, data.message()?),
+            17 => Self::Nickname(SharedNickname {
+                version: data.number()?.try_into().map_err(|_| Error::Malformed)?,
+                holder: data.identity()?,
+                held: match data.flag()? {
+                    true => {
+                        let (relay, name) = (data.text()?.parse()?, data.text()?.parse()?);
+                        let key = data.bytes()?.try_into().map_err(|_| Error::Malformed)?;
+                        Some((relay, name, NameKey::from_bytes(key)))
+                    }
+                    false => None,
+                },
+            }),
             _ => return Err(Error::Unsupported),
         };
         data.end()?;
@@ -480,6 +514,21 @@ mod tests {
             Sync::Opened(id(1), message),
             Sync::Answered(id(1), message),
             Sync::Called(id(1), message, CallOutcome::Answered(3)),
+            Sync::Dropped(id(1), message),
+            Sync::Nickname(SharedNickname {
+                version: 3,
+                holder: who(1),
+                held: Some((
+                    relay.clone(),
+                    "ann".parse().unwrap(),
+                    NameKey::from_bytes([4; 16]),
+                )),
+            }),
+            Sync::Nickname(SharedNickname {
+                version: 4,
+                holder: who(2),
+                held: None,
+            }),
         ];
         for sync in all {
             let bytes = sync.encode();

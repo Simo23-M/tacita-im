@@ -31,6 +31,7 @@ mod hex;
 pub mod invite;
 pub mod mailbox;
 pub mod media;
+pub mod nickname;
 mod random;
 mod request;
 pub mod store;

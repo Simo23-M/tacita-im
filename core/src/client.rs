@@ -16,6 +16,7 @@ pub mod devices;
 mod drafts;
 pub mod files;
 pub mod groups;
+pub mod nickname;
 pub mod profile;
 mod receipts;
 pub mod relays;

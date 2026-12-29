@@ -11,8 +11,8 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::{self, Kind, Membership, let_in, new_mailbox};
 use super::{
-    Client, Event, Origin, calls, circles, company, files, handle, profile, record_by_us, relay_of,
-    relays, trust,
+    Client, Event, Origin, calls, circles, company, files, handle, nickname, profile, record_by_us,
+    relay_of, relays, trust,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -519,6 +519,7 @@ pub(super) fn entered(db: &Transaction) -> Result<()> {
 /// nothing by hearing it again.
 pub(super) fn welcome(db: &Transaction, device: &Device) -> Result<()> {
     share_profile(db)?;
+    nickname::share(db)?;
     let sql = "SELECT id FROM conversations
                WHERE peer_identity IS NOT NULL AND NOT closed ORDER BY rowid";
     for chat in ids(db, sql)? {
@@ -662,6 +663,10 @@ pub(super) fn told(db: &Transaction, device: &Device, message: &[u8]) -> Result<
         }
         Sync::Verified(person, verified) => {
             trust::note_verified(db, &person, verified)?;
+            synced
+        }
+        Sync::Nickname(shared) => {
+            nickname::adopt(db, shared)?;
             synced
         }
         // The rest is about a chat. If it is not here any more, neither is the reason.

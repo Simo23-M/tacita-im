@@ -934,9 +934,7 @@ impl Tacita {
         }
         let person = |attendee: &Attendee| {
             let mut members = members.iter();
-            let who = owners
-                .get(attendee.who.as_bytes())
-                .unwrap_or(&attendee.who);
+            let who = owners.get(attendee.who.as_bytes()).unwrap_or(&attendee.who);
             let member = members.find(|it| it.identity == *who);
             CallPerson {
                 id: call_id(attendee.tag.to_number()),

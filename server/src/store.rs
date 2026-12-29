@@ -19,11 +19,18 @@ pub const MAX_QUEUE_LEN: usize = 1024;
 pub const ENVELOPE_DAYS: u32 = 30;
 /// A queue whose owner never returns is deleted after this many days.
 pub const QUEUE_DAYS: u32 = 90;
+/// A name that nobody renews is free again after this many days: as many as the queue it
+/// leads to lasts.
+pub const NAME_DAYS: u32 = QUEUE_DAYS;
 /// Size limit of the whole database.
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Each entry upgrades the database by one version. Only ever add to the end.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("schema_2.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("schema_2.sql"),
+    include_str!("schema_3.sql"),
+];
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -204,6 +211,61 @@ impl Store {
         Ok(statement.query_row([slot], |row| row.get(0)).optional()?)
     }
 
+    /// Takes a name, or renews one that is held with `key` or `next`. From then on it is
+    /// held with `next`. Returns whether it was free. Asks `allowed` only if it was.
+    pub fn take_name(
+        &mut self,
+        name: &Id,
+        (key, next): (&Id, &Id),
+        payload: &[u8],
+        today: u32,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<bool> {
+        self.clean(today)?;
+        let free = match self.holder(name)? {
+            // Also with the next one: the answer to a change of key may have been lost.
+            Some(held) if is_key(&held, key) || is_key(&held, next) => false,
+            Some(_) => return Err(Error::Taken),
+            None if !allowed() => return Err(Error::NotAllowed),
+            None => true,
+        };
+        let sql = "INSERT INTO names (id, key, renewed, payload) VALUES (?1, ?2, ?3, ?4)
+                   ON CONFLICT (id) DO UPDATE SET
+                   key = excluded.key, renewed = excluded.renewed, payload = excluded.payload";
+        self.connection
+            .prepare_cached(sql)?
+            .execute(params![name, hash(next), today, payload])?;
+        Ok(free)
+    }
+
+    /// What whoever holds a name says about it.
+    pub fn name(&mut self, name: &Id, today: u32) -> Result<Option<Vec<u8>>> {
+        self.clean(today)?;
+        let sql = "SELECT payload FROM names WHERE id = ?1";
+        let mut statement = self.connection.prepare_cached(sql)?;
+        Ok(statement.query_row([name], |row| row.get(0)).optional()?)
+    }
+
+    /// Makes a name free again.
+    pub fn leave_name(&mut self, name: &Id, key: &Id, today: u32) -> Result<()> {
+        self.clean(today)?;
+        match self.holder(name)? {
+            Some(held) if is_key(&held, key) => {}
+            _ => return Err(Error::NotFound),
+        }
+        self.connection
+            .prepare_cached("DELETE FROM names WHERE id = ?1")?
+            .execute([name])?;
+        Ok(())
+    }
+
+    /// The hash of the key that holds a name.
+    fn holder(&self, name: &Id) -> Result<Option<[u8; 32]>> {
+        let sql = "SELECT key FROM names WHERE id = ?1";
+        let mut statement = self.connection.prepare_cached(sql)?;
+        Ok(statement.query_row([name], |row| row.get(0)).optional()?)
+    }
+
     /// Checks the read key and notes that the owner is still around.
     fn owned(&mut self, queue: &Id, read_key: &Id, today: u32) -> Result<()> {
         let (expected, used): ([u8; 32], u32) = self
@@ -212,7 +274,7 @@ impl Store {
             .query_row([queue], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .ok_or(Error::NotFound)?;
-        if !bool::from(expected.ct_eq(&hash(read_key))) {
+        if !is_key(&expected, read_key) {
             return Err(Error::NotFound);
         }
         if used != today {
@@ -240,6 +302,10 @@ impl Store {
         transaction.execute(
             "DELETE FROM queues WHERE used < ?1",
             [today.saturating_sub(QUEUE_DAYS)],
+        )?;
+        transaction.execute(
+            "DELETE FROM names WHERE renewed < ?1",
+            [today.saturating_sub(NAME_DAYS)],
         )?;
         transaction.commit()?;
         // Deleted data also leaves the log that SQLite keeps next to the database.
@@ -302,6 +368,10 @@ pub fn today() -> u32 {
 pub(crate) fn hash(read_key: &Id) -> [u8; 32] {
     let digest = digest(&SHA256, read_key);
     digest.as_ref().try_into().expect("SHA-256 has 32 bytes")
+}
+
+fn is_key(expected: &[u8; 32], key: &Id) -> bool {
+    expected.ct_eq(&hash(key)).into()
 }
 
 #[cfg(test)]
@@ -409,6 +479,18 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_nobody_renews_is_free_again() {
+        let (mut store, name) = (Store::in_memory(), [5; 16]);
+        let mut take = |key, day| store.take_name(&name, (key, key), b"x", day, always);
+        assert_eq!(take(&KEY, DAY), Ok(true));
+        assert_eq!(take(&KEY, DAY + NAME_DAYS), Ok(false));
+        let last = DAY + 2 * NAME_DAYS;
+        assert_eq!(take(&[9; 16], last), Err(Error::Taken));
+        assert_eq!(take(&[9; 16], last + 1), Ok(true));
+        assert_eq!(store.name(&name, last + 1), Ok(Some(b"x".to_vec())));
+    }
+
+    #[test]
     fn only_abandoned_queues_expire() {
         let mut store = Store::in_memory();
         store.create(&QUEUE, &KEY, DAY, always).unwrap();
@@ -429,7 +511,7 @@ mod tests {
         let mut store = Store::in_memory();
         store.create(&QUEUE, &KEY, DAY, always).unwrap();
         let pages = "max_page_count";
-        store.connection.pragma_update(None, pages, 43).unwrap();
+        store.connection.pragma_update(None, pages, 46).unwrap();
         let mut stored = 0;
         let error = loop {
             match store.deliver(&QUEUE, &[stored; 16], &[0; 10_000], DAY, always) {
