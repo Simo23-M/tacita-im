@@ -136,6 +136,10 @@ async function main() {
 
     // The line falls, and comes back by itself with what has happened meanwhile.
     cut();
+    // The photo leaves all the same, and only then is there somewhere to write.
+    await page.getByRole('button', { name: 'Attach', disabled: false }).first()
+      .waitFor({ state: 'attached' });
+    cut();
     await write('after the fall');
     await text('I read this too');
 
