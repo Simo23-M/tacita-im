@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -283,6 +285,27 @@ void main() {
       await tester.pump();
       await tap(tester, find.byTooltip('Send'));
       expect(tacita.answered, [4, null]);
+    });
+
+    testWidgets('can be chosen while a message is leaving', (tester) async {
+      final tacita = await talk(tester, [
+        'Lunch?'.from(outgoing: false, number: 4),
+      ]);
+      tacita.sending = Completer();
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.drag(find.text('Lunch?'), const Offset(120, 0));
+      await settle(tester);
+      tacita.sending!.complete();
+      await settle(tester);
+      expect(tacita.answered, [null]);
+      expect(find.byType(QuoteView), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Yes');
+      await tester.pump();
+      await tap(tester, find.byTooltip('Send'));
+      expect(tacita.answered, [null, 4]);
     });
 
     testWidgets('can be a photo', (tester) async {

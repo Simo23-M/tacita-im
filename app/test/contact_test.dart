@@ -1,5 +1,7 @@
 // Writing to someone before they have accepted, and being written to by strangers.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -117,6 +119,34 @@ void main() {
       expect(find.byType(QrView), findsNothing);
       expect(find.text('half a sent'), findsOneWidget);
       expect(find.byTooltip('Attach'), findsOneWidget);
+    });
+
+    testWidgets('the next message can begin while one is leaving', (
+      tester,
+    ) async {
+      final tacita = await start(
+        tester,
+        prepare: (it) => it.add('Bob', ChatState.ready),
+      );
+      await tap(tester, find.text('Bob'));
+      final field = tester.widget<TextField>(find.byType(TextField));
+      for (final (after, rest) in [
+        ('first, and more', ', and more'),
+        ('first\nsecond', 'second'),
+        ('another', 'another'),
+        ('first', ''),
+      ]) {
+        tacita.sending = Completer();
+        await tester.enterText(find.byType(TextField), 'first');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField), after);
+        tacita.sending!.complete();
+        await tester.pumpAndSettle();
+        expect(tacita.sent.last, 'first');
+        expect(field.controller!.text, rest);
+      }
     });
   });
 

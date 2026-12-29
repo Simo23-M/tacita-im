@@ -388,8 +388,10 @@ class _ConversationState extends State<_Conversation> {
   }
 
   Future<void> _send() async {
-    final text = _text.text.trim();
+    final written = _text.text;
+    final text = written.trim();
     if (text.isEmpty || _sending) return;
+    final answering = _answering;
     final model = ModelScope.of(context);
     setState(() {
       _sending = true;
@@ -399,17 +401,31 @@ class _ConversationState extends State<_Conversation> {
       await model.tacita.send(
         chat: widget.id,
         text: text,
-        answers: _answering?.number,
+        answers: answering?.number,
       );
       // Only now: if it fails the text must not disappear.
-      _text.clear();
-      _answering = null;
-      await model.reload();
+      if (mounted) _takeOut(written);
+      if (identical(_answering, answering)) _answering = null;
     } catch (error) {
       _problem = error;
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+    // The next message need not wait for the screens.
+    await model.reload();
+  }
+
+  /// Removes what has been sent. Whoever writes fast has already begun the next message,
+  /// which must stay.
+  void _takeOut(String sent) {
+    final now = _text.text;
+    final rest = now.startsWith(sent)
+        ? now.substring(sent.length).trimLeft()
+        : now;
+    _text.value = TextEditingValue(
+      text: rest,
+      selection: TextSelection.collapsed(offset: rest.length),
+    );
   }
 
   void _answer(ChatMessage message) {

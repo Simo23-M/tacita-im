@@ -208,10 +208,14 @@ class FakeTacita implements Tacita {
     int? answers,
   }) async {
     _answer(null);
+    await sending?.future;
     sent.add(text);
     answered.add(answers);
     messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
   }
+
+  /// Holds what is being sent, as a slow device would, until it completes.
+  Completer<void>? sending;
 
   /// The call that the core would report.
   CallInfo? call;
