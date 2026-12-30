@@ -180,6 +180,10 @@ final _methods = <String, _Method>{
     (tacita, from) =>
         tacita.mute(chat: from.next(), until: from.maybeInteger()),
   ),
+  'setLasting': _changes(
+    (tacita, from) =>
+        tacita.setLasting(chat: from.next(), seconds: from.integer()),
+  ),
   'sendFile': _changes(
     (tacita, from) => tacita.sendFile(
       chat: from.next(),

@@ -40,6 +40,11 @@ class FakeSystem {
   bool saves = true;
   final saved = <String, Uint8List>{};
 
+  /// Whether the phone can recognise who holds it, and whether it is its owner.
+  bool recognises = false;
+  bool owner = true;
+  int asks = 0;
+
   /// Unread messages in the notification of each chat.
   final shown = <String, int>{};
 
@@ -93,6 +98,11 @@ class FakeSystem {
         return hasBrowser;
       case 'describe':
         return 'Fake phone, Android 16';
+      case 'canRecognise':
+        return recognises;
+      case 'recognise':
+        asks++;
+        return owner;
       case 'pickContact':
         return contact;
       case 'pick':

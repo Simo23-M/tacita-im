@@ -27,6 +27,7 @@ use super::{
 };
 use crate::address::RelayAddress;
 use crate::call::RoomId;
+use crate::client::timer::MAX_LASTING;
 use crate::content::clean_name;
 use crate::group_call::{GroupKey, KEY_LEN};
 use crate::mailbox::{Destination, Mailbox};
@@ -46,11 +47,15 @@ const RULES: u16 = 0xF7AD;
 const CARD: u16 = 0xF7AE;
 /// Not an extension: who lists it understands members that have an [`Owner`].
 const OWNERS: u16 = 0xF7AF;
+/// The same for groups whose messages disappear: see [`Rules::lasting`].
+const TIMERS: u16 = 0xF7B0;
 
 /// First byte of rules and cards, so that their format can change.
 const VERSION: u8 = 1;
 /// Of the card of a device that has an [`Owner`].
 const OWNED: u8 = 2;
+/// Of rules with a [`Rules::lasting`].
+const TIMED: u8 = 2;
 
 /// What an owner signs, before their identity and that of the device.
 const VOUCH: &[u8] = b"tacita device v1";
@@ -80,6 +85,8 @@ pub struct Rules {
     /// Whether it is the chat of two people with several devices. Then nobody else can ever
     /// enter, and these rules never change.
     pub pair: bool,
+    /// How many seconds the next messages last, or zero for ever. See ADR 0044.
+    pub lasting: u32,
 }
 
 /// Whose device it is, if it is not their first: that one has signed for it.
@@ -191,6 +198,8 @@ pub enum Change {
     Rename(String),
     Admin(Identity, bool),
     Open(bool),
+    /// How many seconds the next messages last, or zero for ever.
+    Lasting(u32),
     /// Changes this member's name, or with `None` only its keys.
     Renew(Option<String>),
 }
@@ -205,10 +214,12 @@ const RESTRICT: u8 = 6;
 const RENEW: u8 = 7;
 const INTRODUCE: u8 = 8;
 const REMOVE_DEVICE: u8 = 9;
+const LAST: u8 = 10;
 
 /// How a change waits in this device's database. It is never sent in this form.
 impl Change {
     pub(crate) fn encode(&self) -> Vec<u8> {
+        let number;
         let (kind, data) = match self {
             Self::Add(key_package) => (ADD, key_package.as_slice()),
             Self::Remove(identity) => (REMOVE, identity.as_bytes()),
@@ -218,6 +229,10 @@ impl Change {
             Self::Admin(identity, false) => (DISMISS, identity.as_bytes()),
             Self::Open(true) => (OPEN, &[][..]),
             Self::Open(false) => (RESTRICT, &[][..]),
+            Self::Lasting(seconds) => {
+                number = seconds.to_be_bytes();
+                (LAST, &number[..])
+            }
             Self::Renew(None) => (RENEW, &[][..]),
             Self::Renew(Some(name)) => (INTRODUCE, name.as_bytes()),
         };
@@ -237,6 +252,10 @@ impl Change {
             DISMISS => Self::Admin(identity(), false),
             OPEN => Self::Open(true),
             RESTRICT => Self::Open(false),
+            LAST => {
+                let seconds = data.try_into().map_err(|_| Error::Damaged)?;
+                Self::Lasting(u32::from_be_bytes(seconds))
+            }
             RENEW => Self::Renew(None),
             INTRODUCE => Self::Renew(Some(name()?)),
             _ => return Err(Error::Damaged),
@@ -351,6 +370,7 @@ impl Device<'_> {
             admins: vec![person],
             open: false,
             pair: false,
+            lasting: 0,
         })
     }
 
@@ -361,6 +381,7 @@ impl Device<'_> {
             admins: vec![person],
             open: false,
             pair: true,
+            lasting: 0,
         })
     }
 
@@ -451,19 +472,19 @@ impl Device<'_> {
 
     /// Whether every member understands that people can have several devices.
     pub fn knows_owners(&self, group: &ConversationId) -> Result<bool> {
-        let group = self.group(group)?;
-        Ok(group.members().all(|member| {
-            let leaf = group.public_group().leaf(member.index);
-            leaf.is_some_and(|leaf| understands(leaf, OWNERS))
-        }))
+        Ok(all_understand(&self.group(group)?, OWNERS))
     }
 
-    /// Whether this device still has to tell the group that it does.
-    pub fn hides_owners(&self, group: &ConversationId) -> Result<bool> {
-        let leaf = self.group(group)?;
-        Ok(!leaf
-            .own_leaf_node()
-            .is_some_and(|leaf| understands(leaf, OWNERS)))
+    /// Whether every member understands that messages can disappear.
+    pub fn knows_timers(&self, group: &ConversationId) -> Result<bool> {
+        Ok(all_understand(&self.group(group)?, TIMERS))
+    }
+
+    /// Whether this device still has to tell the group what it understands.
+    pub fn hides_skills(&self, group: &ConversationId) -> Result<bool> {
+        let group = self.group(group)?;
+        let leaf = group.own_leaf_node();
+        Ok(!leaf.is_some_and(|leaf| [OWNERS, TIMERS].iter().all(|&kind| understands(leaf, kind))))
     }
 
     /// Whether this device is still a member.
@@ -485,6 +506,13 @@ impl Device<'_> {
         // An older version would refuse the change, and stay behind.
         if after.members.iter().any(|m| m.card.owner.is_some()) && !self.knows_owners(id)? {
             return Ok(None);
+        }
+        if after.rules.lasting > 0 {
+            let new = plan.adds.as_ref().map(KeyPackage::leaf_node);
+            if !all_understand(&group, TIMERS) || new.is_some_and(|leaf| !understands(leaf, TIMERS))
+            {
+                return Ok(None);
+            }
         }
         if pointless || !is_allowed(&before, &self.identity(), &after) {
             return Ok(None);
@@ -556,6 +584,7 @@ impl Device<'_> {
             }
             Change::Admin(identity, false) => after.rules.admins.retain(|a| a != identity),
             Change::Open(open) => after.rules.open = *open,
+            Change::Lasting(seconds) => after.rules.lasting = *seconds,
             Change::Renew(None) => {}
             Change::Renew(Some(name)) => {
                 let me = self.identity();
@@ -763,13 +792,23 @@ fn read_leaf(leaf: &LeafNode) -> Result<Member> {
     Ok(member)
 }
 
+/// Whether every member does.
+fn all_understand(group: &MlsGroup, kind: u16) -> bool {
+    group.members().all(|member| {
+        let leaf = group.public_group().leaf(member.index);
+        leaf.is_some_and(|leaf| understands(leaf, kind))
+    })
+}
+
 fn understands(leaf: &LeafNode, kind: u16) -> bool {
     let extensions = leaf.capabilities().extensions();
     extensions.contains(&ExtensionType::Unknown(kind))
 }
 
 fn capabilities() -> Capabilities {
-    let extensions = [RULES, CARD, OWNERS].map(ExtensionType::Unknown).to_vec();
+    let extensions = [RULES, CARD, OWNERS, TIMERS]
+        .map(ExtensionType::Unknown)
+        .to_vec();
     Capabilities::builder().extensions(extensions).build()
 }
 
@@ -787,7 +826,11 @@ impl Rules {
             (true, _) => PAIR,
             (false, open) => u8::from(open),
         };
-        let mut bytes = vec![VERSION, kind, count];
+        // Whoever does not know what it means has never seen a group with it.
+        let mut bytes = match self.lasting {
+            0 => vec![VERSION, kind, count],
+            lasting => [&[TIMED, kind, count][..], &lasting.to_be_bytes()].concat(),
+        };
         for admin in &self.admins {
             bytes.extend_from_slice(admin.as_bytes());
         }
@@ -810,8 +853,17 @@ impl Rules {
         }
         let bytes = &extensions.unknown(RULES).ok_or(Error::Rejected)?.0;
         let (&[version, kind, count], rest) = bytes.split_first_chunk().ok_or(Error::Malformed)?;
-        if version != VERSION {
-            return Err(Error::Unsupported);
+        let (lasting, rest) = match version {
+            VERSION => (0, rest),
+            TIMED => {
+                let (lasting, rest) = rest.split_first_chunk().ok_or(Error::Malformed)?;
+                (u32::from_be_bytes(*lasting), rest)
+            }
+            _ => return Err(Error::Unsupported),
+        };
+        // There is only one way to write that they last for ever.
+        if (version == TIMED && lasting == 0) || lasting > MAX_LASTING {
+            return Err(Error::Rejected);
         }
         let (admins, name) = rest
             .split_at_checked(usize::from(count) * IDENTITY_LEN)
@@ -828,6 +880,7 @@ impl Rules {
                 _ => return Err(Error::Malformed),
             },
             pair: kind == PAIR,
+            lasting,
         })
     }
 }
@@ -918,6 +971,7 @@ mod tests {
                 admins: vec![who(0), who(1)],
                 open: false,
                 pair: false,
+                lasting: 0,
             },
             members: people[..3].to_vec(),
         };
@@ -1015,6 +1069,7 @@ mod tests {
                 admins: vec![member(0).identity],
                 open: false,
                 pair: false,
+                lasting: 0,
             },
             members: vec![member(0), second(10, 0), member(1)],
         };
@@ -1207,6 +1262,48 @@ mod tests {
     }
 
     /// Someone who claims in the credential to be another member.
+    #[test]
+    fn a_group_waits_for_all_to_understand_that_messages_disappear() {
+        let before = |db: &Transaction| {
+            let device = Device::open(db)?;
+            let old = [RULES, CARD, OWNERS].map(ExtensionType::Unknown).to_vec();
+            let bundle = KeyPackage::builder()
+                .leaf_node_capabilities(Capabilities::builder().extensions(old).build())
+                .capabilities_policy(CapabilitiesPolicy::Widen)
+                .leaf_node_extensions(card("Old").to_extensions()?)
+                .build(
+                    CIPHERSUITE,
+                    &device.provider,
+                    &device.signer,
+                    device.credential(),
+                );
+            encode(&bundle.unwrap().key_package().clone().into())
+        };
+        let old = Store::in_memory().unwrap().transaction(before).unwrap();
+        let mut pair = Pair::new(false);
+        let done = pair.alice(|device, group| {
+            assert!(device.knows_timers(group)? && !device.hides_skills(group)?);
+            let try_to = |change| {
+                let possible = device.propose(group, &change)?.is_some();
+                match possible {
+                    true => device.apply(group)?,
+                    false => device.withdraw(group)?,
+                }
+                Ok::<_, Error>(possible)
+            };
+            // Whoever does not understand cannot enter a group that has it.
+            assert!(try_to(Change::Lasting(60))?);
+            assert!(!try_to(Change::Add(old.clone()))?);
+            assert!(try_to(Change::Lasting(0))?);
+            // And as long as they are there it cannot begin.
+            assert!(try_to(Change::Add(old.clone()))?);
+            assert!(!device.knows_timers(group)?);
+            assert!(!try_to(Change::Lasting(60))?);
+            Ok(device.roster(group)?.rules.lasting)
+        });
+        assert_eq!(done, Ok(0));
+    }
+
     fn impostor(victim: &Identity) -> KeyPackage {
         let work = |db: &Transaction| {
             let device = Device::open(db)?;
@@ -1233,6 +1330,7 @@ mod tests {
             admins: vec![Identity::from_bytes(admins)],
             open: false,
             pair: false,
+            lasting: 0,
         };
         rules.to_extensions().unwrap()
     }

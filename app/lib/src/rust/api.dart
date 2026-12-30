@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -43,6 +43,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Answers whoever is calling. The microphone must be allowed.
   Future<void> answerCall();
+
+  /// `None` if the app is never locked.
+  Future<AppLock?> appLock();
 
   /// The digits are the same on both screens. `this_name` is what to call this device, if
   /// it has no name yet.
@@ -340,6 +343,8 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The relays to propose for new chats, the preferred one first.
   Future<List<KnownRelay>> relays();
 
+  Future<void> removeAppLock();
+
   Future<void> removeFromGroup({required String group, required String member});
 
   /// No longer proposes a relay. The chats that are there go on.
@@ -397,6 +402,12 @@ abstract class Tacita implements RustOpaqueInterface {
     int? answers,
   });
 
+  /// Chooses the code that opens the app, in place of the one before.
+  Future<void> setAppCode({required String code, required AppLock lock});
+
+  /// Changes the rest, but not the code.
+  Future<void> setAppLock({required AppLock lock});
+
   /// Chooses the global relay if it answers, or none.
   Future<void> setGlobalRelay({String? address});
 
@@ -409,6 +420,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Tell when the app leaves the screen (`true`) and when it returns (`false`), so
   /// that in the background it uses the battery sparingly.
   Future<void> setIdle({required bool idle});
+
+  /// Chooses how many seconds the next messages of a chat last, for everyone in it, or zero
+  /// for ever. In a group only an administrator can.
+  Future<void> setLasting({required String chat, required int seconds});
 
   /// Changes the name, also in the chats that had the one of before.
   Future<void> setProfileName({required String name});
@@ -445,6 +460,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// background, so that they leave in order.
   void tellBrowser({required List<int> message});
 
+  /// Whether this is the code that opens the app.
+  Future<CodeAnswer> tryAppCode({required String code});
+
   /// Takes a device out of every chat, and tells it to delete everything.
   Future<void> unlinkDevice({required String id});
 
@@ -453,6 +471,28 @@ abstract class Tacita implements RustOpaqueInterface {
   Stream<AppUpdate> updates();
 
   Future<UserState> user();
+}
+
+/// When the app locks, and what opens it besides a code.
+class AppLock {
+  /// After how many seconds without its owner. Zero as soon as they leave.
+  final int after;
+
+  /// Whether it is enough that the system recognises them, for example by a fingerprint.
+  final bool system;
+
+  const AppLock({required this.after, required this.system});
+
+  @override
+  int get hashCode => after.hashCode ^ system.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppLock &&
+          runtimeType == other.runtimeType &&
+          after == other.after &&
+          system == other.system;
 }
 
 /// Something changed: read again what is on the screen.
@@ -766,6 +806,9 @@ class ChatMessage {
   /// Its author has deleted it, and this is all that remains.
   final bool deleted;
 
+  /// How many seconds it can be read before it disappears, or zero for ever.
+  final int lasting;
+
   /// The most frequent first.
   final List<Reaction> reactions;
 
@@ -798,6 +841,7 @@ class ChatMessage {
     required this.spent,
     required this.later,
     required this.deleted,
+    required this.lasting,
     required this.reactions,
     this.call,
     this.groupCall,
@@ -820,6 +864,7 @@ class ChatMessage {
       spent.hashCode ^
       later.hashCode ^
       deleted.hashCode ^
+      lasting.hashCode ^
       reactions.hashCode ^
       call.hashCode ^
       groupCall.hashCode ^
@@ -844,6 +889,7 @@ class ChatMessage {
           spent == other.spent &&
           later == other.later &&
           deleted == other.deleted &&
+          lasting == other.lasting &&
           reactions == other.reactions &&
           call == other.call &&
           groupCall == other.groupCall &&
@@ -910,6 +956,9 @@ class ChatSummary {
 
   /// Until when not to tell of what arrives, in seconds since 1970, if it is muted.
   final int? mutedUntil;
+
+  /// How many seconds the messages written now last, or zero for ever.
+  final int lasting;
   final ChatMessage? last;
 
   const ChatSummary({
@@ -927,6 +976,7 @@ class ChatSummary {
     required this.unread,
     required this.answered,
     this.mutedUntil,
+    required this.lasting,
     this.last,
   });
 
@@ -946,6 +996,7 @@ class ChatSummary {
       unread.hashCode ^
       answered.hashCode ^
       mutedUntil.hashCode ^
+      lasting.hashCode ^
       last.hashCode;
 
   @override
@@ -967,7 +1018,29 @@ class ChatSummary {
           unread == other.unread &&
           answered == other.answered &&
           mutedUntil == other.mutedUntil &&
+          lasting == other.lasting &&
           last == other.last;
+}
+
+/// What the app answers to a code.
+class CodeAnswer {
+  final bool right;
+
+  /// Too many were wrong: until when none is looked at, in seconds since 1970.
+  final int? waitUntil;
+
+  const CodeAnswer({required this.right, this.waitUntil});
+
+  @override
+  int get hashCode => right.hashCode ^ waitUntil.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodeAnswer &&
+          runtimeType == other.runtimeType &&
+          right == other.right &&
+          waitUntil == other.waitUntil;
 }
 
 /// What is known of an invite, or of a public id, before using it.
@@ -1277,16 +1350,24 @@ class GroupEvent {
   /// The new name, if the group was renamed.
   final String name;
 
+  /// As in [`ChatSummary::lasting`], if this has changed.
+  final int lasting;
+
   const GroupEvent({
     required this.kind,
     this.person,
     required this.aboutYou,
     required this.name,
+    required this.lasting,
   });
 
   @override
   int get hashCode =>
-      kind.hashCode ^ person.hashCode ^ aboutYou.hashCode ^ name.hashCode;
+      kind.hashCode ^
+      person.hashCode ^
+      aboutYou.hashCode ^
+      name.hashCode ^
+      lasting.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1296,7 +1377,8 @@ class GroupEvent {
           kind == other.kind &&
           person == other.person &&
           aboutYou == other.aboutYou &&
-          name == other.name;
+          name == other.name &&
+          lasting == other.lasting;
 }
 
 enum GroupEventKind {
@@ -1317,6 +1399,9 @@ enum GroupEventKind {
   /// Someone reads with one device more, or less.
   deviceAdded,
   deviceRemoved,
+
+  /// The next messages disappear after some time, or no longer.
+  timed,
 }
 
 /// A chat with someone who is not in the group.
@@ -1761,6 +1846,12 @@ enum Problem {
 
   /// A company must wait for the other person to write.
   mustWait,
+
+  /// Someone in the group has a version of the app that is too old for this.
+  oldMembers,
+
+  /// The code that opens the app has from 4 to 32 digits.
+  invalidCode,
 
   /// There is already a chat with this person, or a request to them.
   alreadyTalking,

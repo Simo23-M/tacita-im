@@ -15,7 +15,7 @@ use rusqlite::{OptionalExtension as _, Row, params};
 use super::{
     Author, Client, Event, Origin, Queued, Told, acts, arrival, calls, check_writable, circles,
     company, devices, enqueue, handle, keep, nickname, now, profile, record, record_by_us,
-    relay_of, relays, set_id,
+    relay_of, relays, set_id, timer,
 };
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, MessageId, Note, clean_name};
@@ -136,7 +136,7 @@ impl Client {
         self.store.transaction(|db| {
             let device = Device::open(db)?;
             let group = Membership::load(db, queue)?;
-            let roster = group.active_roster(db, &device)?;
+            let roster = group.roster(db, &device)?;
             if !roster.may_add(&device.person()) {
                 return Err(Error::NotAllowed);
             }
@@ -227,7 +227,7 @@ impl Client {
         self.store.transaction(|db| {
             let device = Device::open(db)?;
             let group = Membership::load(db, queue)?;
-            let roster = group.active_roster(db, &device)?;
+            let roster = group.roster(db, &device)?;
             if !roster.is_admin(&device.person()) {
                 return Err(Error::NotAllowed);
             }
@@ -451,7 +451,7 @@ impl Membership {
     }
 
     /// Fails if this device has been removed.
-    fn active_roster(&self, db: &Transaction, device: &Device) -> Result<Roster> {
+    pub fn roster(&self, db: &Transaction, device: &Device) -> Result<Roster> {
         let sql = "SELECT closed FROM conversations WHERE id = ?1";
         let closed = db
             .sql
@@ -480,7 +480,7 @@ impl Membership {
         device: &Device,
         plaintext: &[u8],
     ) -> Result<Queued> {
-        let others = others(self.active_roster(db, device)?, device);
+        let others = others(self.roster(db, device)?, device);
         let message = device.encrypt_to_group(&self.id, plaintext)?;
         let outbox = Outbox::new(db);
         let envelopes = others.iter().map(|to| outbox.push(to, &message));
@@ -500,7 +500,7 @@ impl Membership {
 
     /// Fails if this device can no longer write here.
     pub fn check_active(&self, db: &Transaction, device: &Device) -> Result<()> {
-        self.active_roster(db, device).map(drop)
+        self.roster(db, device).map(drop)
     }
 
     /// Changes this member's keys if they are old.
@@ -529,7 +529,7 @@ impl Membership {
 
     /// Tells the others what this device's owner is called.
     pub fn introduce(&self, db: &Transaction, device: &Device, name: &str) -> Result<()> {
-        self.active_roster(db, device)?;
+        self.roster(db, device)?;
         self.change(db, device, &Change::Renew(Some(clean_name(name))))
     }
 
@@ -700,12 +700,13 @@ impl Membership {
             return handle(db, device, &self.chat, relay, origin, content, id);
         }
         Ok(Some(match content {
-            Content::Reply(_, body) if matches!(*body, Content::Spent(_)) => {
+            content if matches!(content.body(), Content::Spent(_)) => {
                 Event::Refused(Error::Rejected)
             }
             Content::Text(_)
             | Content::Media(_)
             | Content::Reply(..)
+            | Content::With(..)
             | Content::Once(..)
             | Content::Later => {
                 let there = keep(db, &self.id, Author::Member(&author), &content, id)?;
@@ -728,6 +729,7 @@ impl Membership {
                 Event::Group(self.id.clone())
             }
             Content::ReplyAddress(_)
+            | Content::Lasting(_)
             | Content::Name(_)
             | Content::Owner(_)
             | Content::Circle(_)
@@ -901,6 +903,9 @@ impl Membership {
         if before.rules.open != after.rules.open {
             note(Note::Open(after.rules.open))?;
         }
+        if before.rules.lasting != after.rules.lasting {
+            note(Note::Lasting(after.rules.lasting))?;
+        }
         Ok(())
     }
 
@@ -914,6 +919,7 @@ impl Membership {
         let sql = "UPDATE groups SET name = ?2 WHERE id = ?1";
         db.sql
             .execute(sql, params![self.id.as_bytes(), roster.rules.name])?;
+        timer::set(db, &self.chat, roster.rules.lasting)?;
         let sql = "INSERT INTO people (group_id, identity, name) VALUES (?1, ?2, ?3)
                    ON CONFLICT DO UPDATE SET name = excluded.name, leaving = leaving";
         for person in roster.people() {
@@ -1100,9 +1106,9 @@ pub(super) fn forget_all(db: &Transaction, device: &Device, id: &ConversationId)
     device.delete_conversation(id)
 }
 
-/// Tells the groups from before people could have several devices that this app knows of
-/// it: until everyone has, nobody can bring in a second one.
-pub(super) fn show_owners(db: &Transaction, device: &Device) -> Result<()> {
+/// Tells the groups from before this app knew that people can have several devices, or that
+/// messages can disappear, that now it does: until everyone has, nobody can use it there.
+pub(super) fn show_skills(db: &Transaction, device: &Device) -> Result<()> {
     let sql = "SELECT groups.id FROM groups JOIN conversations USING (id)
                WHERE kind = 0 AND inviter IS NULL AND NOT closed";
     let ids: Vec<Vec<u8>> = db
@@ -1111,7 +1117,7 @@ pub(super) fn show_owners(db: &Transaction, device: &Device) -> Result<()> {
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in ids.into_iter().map(ConversationId::from_bytes) {
-        if device.hides_owners(&id)?
+        if device.hides_skills(&id)?
             && !exists(db, "changes", &id)?
             && let Some(group) = Membership::with_id(db, &id)?
         {

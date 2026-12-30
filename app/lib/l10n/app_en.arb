@@ -858,7 +858,13 @@
   "userDeleteBody": "Nobody will find you any more, anyone can take your nickname, and your public ID stops working. The chats stay on this device, but to use Tacita you must create another user.",
   "searchEveryone": "Write the whole nickname.",
   "searchNobodyThere": "Nobody is called @{name}.",
-  "@searchNobodyThere": {"placeholders": {"name": {"type": "String"}}},
+  "@searchNobodyThere": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "globalRelay": "Global relay",
   "globalNone": "None",
   "globalBody": "The relay where people register, so that everyone can find each other. Whoever you want to find must use the same one. Tacita does not have one of its own yet, so write here the address of the one you agreed on.",
@@ -962,5 +968,118 @@
   "problemEmptyFile": "This file is empty or cannot be read.",
   "stateUnanswered": "Waiting for an answer",
   "unansweredTitle": "Waiting for an answer",
-  "unansweredNotice": "Nothing has come from the other side yet: the invite may have already been used. If it stays like this, ask for a new one."
+  "unansweredNotice": "Nothing has come from the other side yet: the invite may have already been used. If it stays like this, ask for a new one.",
+  "lastingTitle": "Messages that disappear",
+  "lastingBody": "The next messages disappear from each device this long after they have been read there, and from yours after you write them. Whoever reads them can still copy them.",
+  "lastingAlways": "Off",
+  "lastingSeconds": "{count, plural, one{1 second} other{{count} seconds}}",
+  "@lastingSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingMinutes": "{count, plural, one{1 minute} other{{count} minutes}}",
+  "@lastingMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingHours": "{count, plural, one{1 hour} other{{count} hours}}",
+  "@lastingHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingDays": "{count, plural, one{1 day} other{{count} days}}",
+  "@lastingDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingWeeks": "{count, plural, one{1 week} other{{count} weeks}}",
+  "@lastingWeeks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingMark": "Disappears {time} after it is read",
+  "@lastingMark": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "eventTimed": "{who, select, you{You made} other{{actor} made}} the next messages disappear after {time}",
+  "@eventTimed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "eventUntimed": "{who, select, you{You made} other{{actor} made}} the next messages stay",
+  "@eventUntimed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      }
+    }
+  },
+  "problemOldMembers": "Someone in the group has a version of Tacita that is too old for this. Try again once everyone has updated it and opened it.",
+  "problemInvalidCode": "The code has from 4 to 32 digits.",
+  "lockTitle": "App lock",
+  "lockBody": "A code keeps the chats closed to whoever picks up this device while it is unlocked. Messages go on arriving, and calls can be answered without it.",
+  "lockLimits": "It is only for this device. If you forget it nobody can give it back to you: you can only delete the app's data and start again.",
+  "lockChoose": "Choose a code",
+  "lockChange": "Change the code",
+  "lockRemove": "Remove the code",
+  "lockNow": "Lock now",
+  "lockWhen": "When to lock",
+  "lockAtOnce": "As soon as you leave the app",
+  "lockAfter": "After {time} without using it",
+  "@lockAfter": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "lockSystem": "Fingerprint or face",
+  "lockSystemHelp": "Whoever can unlock this phone that way can open Tacita too.",
+  "lockLocked": "Tacita is locked",
+  "lockCode": "Code",
+  "lockOld": "Current code",
+  "lockNew": "New code",
+  "lockAgain": "New code again",
+  "lockOpen": "Open",
+  "lockWrong": "This is not the code.",
+  "lockWait": "Too many wrong codes. Try again at {time}.",
+  "@lockWait": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "lockDifferent": "The two codes are different."
 }

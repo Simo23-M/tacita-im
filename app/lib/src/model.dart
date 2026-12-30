@@ -6,6 +6,7 @@ import 'badge.dart';
 import 'browser/link.dart';
 import 'browser/remote.dart';
 import 'calls.dart';
+import 'gate.dart';
 import 'journal.dart';
 import 'mute.dart';
 import 'rust/api.dart';
@@ -29,6 +30,7 @@ class AppModel extends ChangeNotifier {
         final back = state.isAttended && !_attended;
         _attended = state.isAttended;
         calls.setAttended(_attended);
+        gate.setAttended(_attended);
         // Chats that are open are now being read.
         if (back) notifyListeners();
         if (state.isVisible != _onScreen) {
@@ -39,6 +41,9 @@ class AppModel extends ChangeNotifier {
       },
     );
     calls = Calls(tacita, system, nameOf: (id) => chat(id)?.title ?? '')
+      ..setAttended(_attended)
+      ..addListener(notifyListeners);
+    gate = Gate(tacita, system)
       ..setAttended(_attended)
       ..addListener(notifyListeners);
     browser = BrowserLink(
@@ -63,6 +68,7 @@ class AppModel extends ChangeNotifier {
   final System? system;
   late final Calls calls;
   late final BrowserLink browser;
+  late final Gate gate;
   bool _browsing = false;
   late final StreamSubscription<AppUpdate> _updates;
   late final StreamSubscription<SystemEvent>? _events;
@@ -101,7 +107,7 @@ class AppModel extends ChangeNotifier {
 
   late bool _onScreen;
   late bool _attended;
-  bool _reading = false;
+  Future<void>? _reading;
   bool _readAgain = false;
   bool _disposed = false;
 
@@ -110,7 +116,10 @@ class AppModel extends ChangeNotifier {
   int? _knownRequests;
 
   /// Whether someone is looking at the chats, so that what they show has been read.
-  bool get attended => _attended && !calls.shown;
+  bool get attended => _present && !calls.shown;
+
+  /// Whether someone who may see the chats is there.
+  bool get _present => _attended && !gate.locked;
 
   ChatSummary? chat(String id) =>
       chats?.where((chat) => chat.id == id).firstOrNull;
@@ -153,10 +162,13 @@ class AppModel extends ChangeNotifier {
   }
 
   /// Reads the chats. Changes that arrive meanwhile cause one more reading.
-  Future<void> reload() async {
+  Future<void> reload() {
     _readAgain = true;
-    if (_reading) return;
-    _reading = true;
+    // Also whoever asks while it is reading wants to find everything there.
+    return _reading ??= _read();
+  }
+
+  Future<void> _read() async {
     try {
       while (_readAgain && !_disposed) {
         _readAgain = false;
@@ -179,7 +191,8 @@ class AppModel extends ChangeNotifier {
       storageFailing = true;
       if (!_disposed) notifyListeners();
     } finally {
-      _reading = false;
+      // At once, or a change that comes right now would be missed.
+      _reading = null;
     }
   }
 
@@ -262,7 +275,7 @@ class AppModel extends ChangeNotifier {
       if (chat.unread == 0) {
         // At the start there may be one left from the last time.
         if (known != 0) await system.cancel(chat.id);
-      } else if (!_attended && chat.unread > (known ?? 0)) {
+      } else if (!_present && chat.unread > (known ?? 0)) {
         final missedCall = chat.last?.isMissedCall ?? false;
         // Calls ring in any case, and those missed are told.
         if (chat.muted != null && !missedCall) continue;
@@ -290,7 +303,7 @@ class AppModel extends ChangeNotifier {
     _knownRequests = unseen;
     if (unseen == 0) {
       if (known != 0) await system.cancel(requestsNotification);
-    } else if (!_attended && unseen > (known ?? 0)) {
+    } else if (!_present && unseen > (known ?? 0)) {
       final status = background ?? await system.status();
       if (!status.on && !isDesktop) return;
       await system.notifyRequests(unseen, alert: !first);
@@ -339,6 +352,7 @@ class AppModel extends ChangeNotifier {
     _lifecycle.dispose();
     calls.dispose();
     browser.dispose();
+    gate.dispose();
     super.dispose();
   }
 }

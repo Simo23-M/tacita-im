@@ -375,6 +375,7 @@ void main() {
         number: 1,
         known: true,
         deleted: false,
+        lasting: 0,
         reactions: [],
         text: '',
         spent: false,

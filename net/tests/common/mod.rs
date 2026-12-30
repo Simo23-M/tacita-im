@@ -167,7 +167,10 @@ impl User {
 
     pub fn wait_text(&self) -> String {
         self.wait(|update| match update {
-            Update::Received(Event::Message(_, Content::Text(text))) => Some(text),
+            Update::Received(Event::Message(_, content)) => match content.into_body() {
+                Content::Text(text) => Some(text),
+                _ => None,
+            },
             _ => None,
         })
     }

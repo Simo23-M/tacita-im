@@ -7,7 +7,8 @@
 //! about writing to someone who has not joined yet in `drafts.rs` and [`requests`], those
 //! about calls in [`calls`], those about presenting oneself in [`profile`], those about the
 //! relays to propose in [`relays`], those about having several devices in [`devices`] and
-//! `circles.rs`, and those about knowing and blocking people in `trust.rs`.
+//! `circles.rs`, those about messages that disappear in [`timer`], those about keeping
+//! others out of the app in [`lock`], and those about knowing and blocking people in `trust.rs`.
 
 pub mod acts;
 pub mod calls;
@@ -17,6 +18,7 @@ pub mod devices;
 mod drafts;
 pub mod files;
 pub mod groups;
+pub mod lock;
 pub mod nickname;
 pub mod profile;
 mod receipts;
@@ -24,8 +26,10 @@ pub mod recovery;
 pub mod relays;
 pub mod requests;
 pub mod stickers;
+pub mod timer;
 mod trust;
 
+use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
 
 use rusqlite::{OptionalExtension as _, params};
@@ -159,6 +163,8 @@ pub struct Chat {
     /// Whether anything has come from the other side. If not, and this device has accepted an
     /// invite, someone else may have used it before.
     pub answered: bool,
+    /// How long the messages written now last, if not for ever.
+    pub lasting: Option<NonZeroU32>,
     /// Until when its owner does not want to be told of what arrives.
     pub muted: Option<SystemTime>,
     /// Whether it can only be read, because the other side has deleted it or this one has
@@ -197,7 +203,9 @@ impl Client {
             relays::add_global(db)?;
             note_peers(db, &device)?;
             circles::offer_again(db)?;
-            groups::show_owners(db, &device)
+            groups::show_skills(db, &device)?;
+            // Before anyone can see them.
+            timer::expire(db)
         })?;
         Ok(Self {
             store,
@@ -285,7 +293,7 @@ impl Client {
                               own_name, coalesce(peer_name, ''), groups.name,
                               peer_identity IN (SELECT identity FROM verified),
                               company, believed > ?1, blocked, asked IS NOT NULL, tag,
-                              coalesce(answered, 1), muted
+                              coalesce(answered, 1), muted, coalesce(lasting, 0)
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
                        LEFT JOIN groups ON groups.mailbox = queue AND kind = 0
                        LEFT JOIN pictures ON pictures.conversation = conversations.id
@@ -315,6 +323,7 @@ impl Client {
                         picture: row.get(14)?,
                         answered: row.get(15)?,
                         muted: until(row.get(16)?),
+                        lasting: NonZeroU32::new(row.get(17)?),
                         last: None,
                     };
                     Ok((chat, domain, believed.unwrap_or_default()))
@@ -361,6 +370,9 @@ impl Client {
                        WHERE queue = ?1";
             if db.sql.execute(sql, [queue.to_bytes()])? == 0 {
                 return Err(Error::UnknownConversation);
+            }
+            if let Some(chat) = conversation_on(db, queue)? {
+                timer::start(db, &chat)?;
             }
             match last {
                 Some((chat, id)) => devices::tell(db, &Sync::Read(chat, id)),
@@ -435,8 +447,7 @@ impl Client {
             return Err(Error::TooLong);
         }
         let content = Content::Text(text.to_owned());
-        self.store
-            .transaction(|db| send(db, conversation, &content))
+        self.store.transaction(|db| send(db, conversation, content))
     }
 
     /// The same, in answer to a message of that conversation: its number.
@@ -446,7 +457,7 @@ impl Client {
         }
         self.store.transaction(|db| {
             let body = Content::Text(text.to_owned());
-            send(db, conversation, &answering(db, conversation, to, body)?)
+            send(db, conversation, answering(db, conversation, to, body)?)
         })
     }
 
@@ -597,12 +608,13 @@ fn present_device(db: &Transaction, device: &Device, chat: &ConversationId) -> R
 }
 
 /// Saves a new message in the history and queues it for sending.
-fn send(db: &Transaction, conversation: &ConversationId, content: &Content) -> Result<()> {
+fn send(db: &Transaction, conversation: &ConversationId, content: Content) -> Result<()> {
     if company::left_to_us(db, conversation)? == Some(0) {
         return Err(Error::MustWait);
     }
-    let message = record(db, conversation, Author::Me, content)?;
-    files::send(db, conversation, message, content)
+    let content = timer::dressed(db, conversation, content)?;
+    let message = record(db, conversation, Author::Me, &content)?;
+    files::send(db, conversation, message, &content)
 }
 
 /// Encrypts for everyone in a chat, whether two people or a group, and queues the result.
@@ -819,6 +831,10 @@ fn handle_unless_wrong(
             receipts::received(db, &conversation, &ids)?;
             Event::Arrived(conversation)
         }
+        Content::Lasting(seconds) => {
+            timer::changed(db, &conversation, Author::Peer, seconds)?;
+            Event::Changed(conversation)
+        }
         Content::Act(message, act) => {
             return acts::arrived(db, &conversation, Author::Peer, message, &act);
         }
@@ -828,6 +844,7 @@ fn handle_unless_wrong(
         Content::Text(_)
         | Content::Media(_)
         | Content::Reply(..)
+        | Content::With(..)
         | Content::Once(..)
         | Content::Later
         | Content::GroupInvite(..)
@@ -864,6 +881,7 @@ fn handle_unless_wrong(
         Content::Text(_)
         | Content::Media(_)
         | Content::Reply(..)
+        | Content::With(..)
         | Content::Once(..)
         | Content::Later => {
             let there = keep(db, &conversation, Author::Peer, &content, id)?;
@@ -898,12 +916,14 @@ fn record_by_us(
         content @ (Content::Text(_)
         | Content::Media(_)
         | Content::Reply(..)
+        | Content::With(..)
         | Content::Once(..)
         | Content::Later
         | Content::GroupInvite(..)) => {
             // Whoever sends it has no reason to look at it again.
             keep(db, chat, Author::Me, &content.spent(), id)?;
         }
+        Content::Lasting(seconds) => timer::changed(db, chat, Author::Me, seconds)?,
         Content::Act(message, act) => {
             return acts::arrived(db, chat, Author::Me, message, &act);
         }
@@ -1125,7 +1145,12 @@ fn set_muted(db: &Transaction, queue: QueueId, until: u64) -> Result<()> {
 
 /// A time in the future as saved, or `None` if it has passed.
 fn until(saved: u64) -> Option<SystemTime> {
-    (saved > now()).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(saved.min(LATEST)))
+    (saved > now()).then(|| at(saved))
+}
+
+/// A time as saved.
+fn at(saved: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(saved.min(LATEST))
 }
 
 /// The last thing sent in a chat between two people.
@@ -1209,6 +1234,7 @@ fn enqueue(db: &Transaction, conversation: &ConversationId, content: &Content) -
             | Content::GroupInvite(..)
             | Content::Call(_)
             | Content::Act(..)
+            | Content::Lasting(_)
     );
     if message && devices::has_others(db, &device)? {
         let content = content.clone().without_erase();
@@ -1294,19 +1320,25 @@ fn record_at(
         Author::Member(identity) => Some(identity.as_bytes()),
         Author::Me | Author::Peer => None,
     };
+    let ours = matches!(author, Author::Me);
+    // From now also for what was written earlier: it is leaving now.
+    let (lasting, expires) = timer::columns(content, ours, now());
     let sql = "UPDATE numbering SET last = last + 1 RETURNING last";
     let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
     db.sql.execute(
-        "INSERT INTO messages (conversation, outgoing, sender, note, time, content, number)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO messages (conversation, outgoing, sender, note, time, content, number,
+                               lasting, expires)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             conversation.as_bytes(),
-            matches!(author, Author::Me),
+            ours,
             sender,
             matches!(content, Content::Note(_)),
             time,
             content.encode(),
-            number
+            number,
+            lasting,
+            expires
         ],
     )?;
     Ok(number)

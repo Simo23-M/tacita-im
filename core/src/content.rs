@@ -12,6 +12,7 @@ use crate::call::{CallSecret, RoomId};
 use crate::device::groups::Owner;
 use crate::device::{ConversationId, Identity, SIGNATURE_LEN};
 use crate::domain::Domain;
+use crate::extras::Extras;
 use crate::hash::sha256;
 use crate::mailbox::Destination;
 use crate::media::{Kind, Media, Viewing};
@@ -32,10 +33,12 @@ const OWNER: u8 = 11;
 const CIRCLE: u8 = 12;
 const CIRCLE_JOIN: u8 = 13;
 const ACT: u8 = 14;
+const LASTING: u8 = 15;
 const REPLY: u8 = 64;
 const ONCE: u8 = 65;
+const EXTENDED: u8 = 66;
 /// Those still free for messages of later versions.
-const FIRST_LATER: u8 = 66;
+const FIRST_LATER: u8 = 67;
 const LAST_LATER: u8 = 127;
 /// Kept in the history of this device. Refused if it arrives from outside.
 const NOTE: u8 = 128;
@@ -119,6 +122,11 @@ pub enum Content {
     CircleJoin(ConversationId, Vec<u8>),
     /// The sender does something with a message of this chat. See ADR 0043.
     Act(MessageId, Act),
+    /// How many seconds the next messages of this chat between two people last, or zero for
+    /// ever. In a group its rules say it. See ADR 0044.
+    Lasting(u32),
+    /// Something that a person says, and more about it. It is around all the rest.
+    With(Extras, Box<Content>),
     /// A text or a file that answers another message of the same chat. Only its id: each
     /// device shows what it has itself, so nobody can put words in the mouth of others.
     Reply(MessageId, Box<Content>),
@@ -154,6 +162,8 @@ pub enum Note {
     Open(bool),
     /// Someone reads with one device more, or less.
     Device(Identity, bool),
+    /// Chose how many seconds the next messages last, or zero for ever.
+    Lasting(u32),
 }
 
 /// How a call ended, for whoever called and whoever was called.
@@ -201,9 +211,43 @@ impl Content {
     /// What there is to read or see, whether it answers something or not.
     pub fn body(&self) -> &Self {
         match self {
+            Self::With(_, content) => content.body(),
             Self::Reply(_, body) => body,
             content => content,
         }
+    }
+
+    pub fn into_body(self) -> Self {
+        match self {
+            Self::With(_, content) => content.into_body(),
+            Self::Reply(_, body) => *body,
+            content => content,
+        }
+    }
+
+    fn body_mut(&mut self) -> &mut Self {
+        match self {
+            Self::With(_, content) => content.body_mut(),
+            Self::Reply(_, body) => body,
+            content => content,
+        }
+    }
+
+    pub fn extras(&self) -> Option<&Extras> {
+        match self {
+            Self::With(extras, _) => Some(extras),
+            _ => None,
+        }
+    }
+
+    /// The same, saying more about it.
+    pub(crate) fn with_extras(self, change: impl FnOnce(&mut Extras)) -> Self {
+        let (mut extras, content) = match self {
+            Self::With(extras, content) => (extras, content),
+            content => (Extras::default(), Box::new(content)),
+        };
+        change(&mut extras);
+        Self::With(extras, content)
     }
 
     /// Whether it is something that a person says: it can be answered, and all the rest that
@@ -218,6 +262,7 @@ impl Content {
     /// The message that this one answers.
     pub fn answers(&self) -> Option<MessageId> {
         match self {
+            Self::With(_, content) => content.answers(),
             Self::Reply(id, _) => Some(*id),
             _ => None,
         }
@@ -233,11 +278,7 @@ impl Content {
 
     /// The same for a device that must leave the file on the relay, for others to fetch.
     pub(crate) fn without_erase(mut self) -> Self {
-        let body = match &mut self {
-            Self::Reply(_, body) => body,
-            content => content,
-        };
-        if let Self::Media(media) | Self::Once(media, _) = body {
+        if let Self::Media(media) | Self::Once(media, _) = self.body_mut() {
             media.erase = None;
         }
         self
@@ -256,11 +297,9 @@ impl Content {
     }
 
     /// The same with another body.
-    pub(crate) fn with_body(self, body: Self) -> Self {
-        match self {
-            Self::Reply(id, _) => Self::Reply(id, Box::new(body)),
-            _ => body,
-        }
+    pub(crate) fn with_body(mut self, body: Self) -> Self {
+        *self.body_mut() = body;
+        self
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -286,6 +325,8 @@ impl Content {
             Self::Circle(group) => (CIRCLE, group.as_bytes().to_vec()),
             Self::CircleJoin(group, key_package) => (CIRCLE_JOIN, about_group(group, key_package)),
             Self::Act(id, act) => (ACT, [&id.0[..], &act.encode()].concat()),
+            Self::Lasting(seconds) => (LASTING, seconds.to_be_bytes().to_vec()),
+            Self::With(extras, content) => (EXTENDED, encode_extended(extras, content)),
             Self::Reply(id, body) => (REPLY, [&id.0[..], &body.encode()].concat()),
             Self::Once(media, viewing) => (
                 ONCE,
@@ -360,10 +401,28 @@ impl Content {
                 let (id, act) = data.split_first_chunk().ok_or(Error::Malformed)?;
                 Ok(Self::Act(MessageId(*id), Act::decode(act)?))
             }
+            LASTING => {
+                let seconds = data.try_into().map_err(|_| Error::Malformed)?;
+                Ok(Self::Lasting(u32::from_be_bytes(seconds)))
+            }
+            EXTENDED => {
+                let (length, rest) = data.split_first_chunk().ok_or(Error::Malformed)?;
+                let split = rest.split_at_checked(u16::from_be_bytes(*length).into());
+                let (extras, content) = split.ok_or(Error::Malformed)?;
+                // As below.
+                if content.first() == Some(&EXTENDED) {
+                    return Err(Error::Malformed);
+                }
+                let (extras, content) = (Extras::decode(extras)?, Self::decode(content)?);
+                match content.is_said() {
+                    true => Ok(Self::With(extras, Box::new(content))),
+                    false => Err(Error::Malformed),
+                }
+            }
             REPLY => {
                 let (id, body) = data.split_first_chunk().ok_or(Error::Malformed)?;
                 // Before reading it: one inside the other they could fill the stack.
-                if body.first() == Some(&REPLY) {
+                if let Some(&(REPLY | EXTENDED)) = body.first() {
                     return Err(Error::Malformed);
                 }
                 match Self::decode(body)? {
@@ -443,9 +502,11 @@ const OPENED: u8 = 7;
 const RESTRICTED: u8 = 8;
 const DEVICE_ADDED: u8 = 9;
 const DEVICE_REMOVED: u8 = 10;
+const TIMED: u8 = 11;
 
 impl Note {
     fn encode(&self) -> Vec<u8> {
+        let seconds;
         let (kind, data) = match self {
             Self::Created => (CREATED, &[][..]),
             Self::Added(who) => (ADDED, who.as_bytes()),
@@ -458,6 +519,10 @@ impl Note {
             Self::Open(false) => (RESTRICTED, &[][..]),
             Self::Device(who, true) => (DEVICE_ADDED, who.as_bytes()),
             Self::Device(who, false) => (DEVICE_REMOVED, who.as_bytes()),
+            Self::Lasting(lasting) => {
+                seconds = lasting.to_be_bytes();
+                (TIMED, &seconds[..])
+            }
         };
         [&[kind], data].concat()
     }
@@ -476,9 +541,20 @@ impl Note {
             RESTRICTED => Self::Open(false),
             DEVICE_ADDED => Self::Device(Identity::from_bytes(data), true),
             DEVICE_REMOVED => Self::Device(Identity::from_bytes(data), false),
+            TIMED => {
+                let seconds = data.try_into().map_err(|_| Error::Malformed)?;
+                Self::Lasting(u32::from_be_bytes(seconds))
+            }
             _ => return Err(Error::Unsupported),
         })
     }
+}
+
+/// The extras, preceded by their length in two bytes, and then the rest.
+fn encode_extended(extras: &Extras, content: &Content) -> Vec<u8> {
+    let extras = extras.encode();
+    let length = u16::try_from(extras.len()).expect("they are few and short");
+    [&length.to_be_bytes()[..], &extras, &content.encode()].concat()
 }
 
 fn about_group(group: &ConversationId, data: &[u8]) -> Vec<u8> {
@@ -569,8 +645,15 @@ mod tests {
         ];
         for body in bodies {
             check(body.clone());
-            check(Content::Reply(ids[0], Box::new(body)));
+            let answer = Content::Reply(ids[0], Box::new(body.clone()));
+            check(answer.clone());
+            let lasting = std::num::NonZeroU32::new(60);
+            let more = answer.with_extras(|extras| extras.lasting = lasting);
+            assert!(more.body() == &body && more.answers() == Some(ids[0]));
+            assert!(more.is_said());
+            check(more);
         }
+        check(Content::Lasting(60));
         check(Content::Later);
         check(Content::Deleted);
         check(Content::Act(ids[0], Act::React("🌊".into())));
@@ -602,6 +685,7 @@ mod tests {
             Note::Admin(who, false),
             Note::Open(true),
             Note::Open(false),
+            Note::Lasting(60),
         ] {
             check(Content::Note(note));
         }
@@ -623,10 +707,10 @@ mod tests {
     /// What a version from before them does not show, and what it says that it cannot show.
     #[test]
     fn numbers_say_what_older_versions_do() {
-        for kind in [ARRIVED, PICTURE, ACT] {
+        for kind in [ARRIVED, PICTURE, ACT, LASTING] {
             assert!(kind < 64);
         }
-        for kind in [REPLY, ONCE, FIRST_LATER, LAST_LATER] {
+        for kind in [REPLY, ONCE, EXTENDED, FIRST_LATER, LAST_LATER] {
             assert!((64..128).contains(&kind));
         }
         assert!(Content::decode(&[63, 1]).err() == Some(Error::Unsupported));
@@ -650,6 +734,10 @@ mod tests {
         assert_eq!(error(&[MEDIA, 0]), Some(Error::Malformed));
         assert_eq!(error(&[ONCE]), Some(Error::Malformed));
         assert_eq!(error(&[REPLY, 1, 2]), Some(Error::Malformed));
+        assert_eq!(error(&[EXTENDED, 0]), Some(Error::Malformed));
+        assert_eq!(error(&[EXTENDED, 0, 1, TEXT]), Some(Error::Malformed));
+        assert_eq!(error(&[EXTENDED, 0, 0, CLOSED]), Some(Error::Malformed));
+        assert_eq!(error(&[LASTING, 1]), Some(Error::Malformed));
         assert_eq!(error(&[ARRIVED, 1, 2]), Some(Error::Malformed));
         assert_eq!(error(&[SPENT]), Some(Error::Malformed));
         assert_eq!(error(&[DELETED, 1]), Some(Error::Malformed));
@@ -670,11 +758,15 @@ mod tests {
 
     #[test]
     fn answers_inside_answers_do_not_fill_the_stack() {
-        let nested = [&[REPLY][..], &[7; 16]].concat();
-        let bytes = [nested.repeat(4000), Content::Text("a".into()).encode()].concat();
-        // As small as that of some phones.
-        let thread = std::thread::Builder::new().stack_size(512 * 1024);
-        let read = thread.spawn(move || Content::decode(&bytes).err());
-        assert_eq!(read.unwrap().join().unwrap(), Some(Error::Malformed));
+        let reply = [&[REPLY][..], &[7; 16]].concat();
+        let more = vec![EXTENDED, 0, 0];
+        let both = [reply.clone(), more.clone()].concat();
+        for nested in [reply, more, both] {
+            let bytes = [nested.repeat(4000), Content::Text("a".into()).encode()].concat();
+            // As small as that of some phones.
+            let thread = std::thread::Builder::new().stack_size(512 * 1024);
+            let read = thread.spawn(move || Content::decode(&bytes).err());
+            assert_eq!(read.unwrap().join().unwrap(), Some(Error::Malformed));
+        }
     }
 }

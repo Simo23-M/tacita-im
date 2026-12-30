@@ -320,6 +320,42 @@ void main() {
     }, skip: inBrowser);
   });
 
+  group('messages that disappear', () {
+    testWidgets('are chosen for a chat', (tester) async {
+      final tacita = await talk(tester, [
+        event(GroupEventKind.timed, sent: false, lasting: 3600),
+        event(GroupEventKind.timed, sent: true),
+        'hi'.from(outgoing: false, lasting: 60),
+      ]);
+      expect(
+        find.text('Bob made the next messages disappear after 1 hour'),
+        findsOneWidget,
+      );
+      expect(find.text('You made the next messages stay'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Disappears 1 minute after')),
+        findsOneWidget,
+      );
+      await tap(tester, find.byTooltip('Details'));
+      await tap(tester, find.text('Messages that disappear'));
+      await tap(tester, find.text('1 week'));
+      expect(tacita.lasting, {'Bob': 604800});
+      expect(find.text('1 week'), findsOneWidget);
+    });
+
+    testWidgets('are for administrators in a group', (tester) async {
+      final tacita = await start(
+        tester,
+        prepare: (it) => it.addGroup('Trip', groupOf()),
+      );
+      await tap(tester, find.text('Trip'));
+      await tap(tester, find.byTooltip('Details'));
+      await tap(tester, find.text('Messages that disappear'));
+      expect(find.text('1 week'), findsNothing);
+      expect(tacita.lasting, isEmpty);
+    });
+  });
+
   group('a document', () {
     testWidgets('is sent as it is', (tester) async {
       final tacita = await talk(tester, []);

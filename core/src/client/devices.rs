@@ -12,7 +12,7 @@ use rusqlite::{OptionalExtension as _, params};
 use super::groups::{self, Kind, Membership, let_in, new_mailbox};
 use super::{
     Client, Event, Origin, acts, calls, circles, company, files, handle, nickname, now, profile,
-    record_by_us, relay_of, relays, trust,
+    record_by_us, relay_of, relays, timer, trust,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -576,6 +576,9 @@ pub(super) fn share_chat(db: &Transaction, device: &Device, chat: &ConversationI
         })
     })?;
     tell(db, &Sync::Chat(shared))?;
+    if let Some(lasting) = timer::of(db, chat)? {
+        tell(db, &Sync::Lasting(chat.clone(), lasting.get()))?;
+    }
     if let Some(picture) = profile::picture(db, chat)? {
         // It has no id, because nobody answers a picture.
         let nothing = MessageId::from_bytes([0; 16]);
@@ -697,7 +700,8 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
     | Sync::Called(chat, ..)
     | Sync::Dropped(chat, _)
     | Sync::Removed(chat, _)
-    | Sync::Muted(chat, _)) = &sync
+    | Sync::Muted(chat, _)
+    | Sync::Lasting(chat, _)) = &sync
     else {
         return Err(Error::Rejected);
     };
@@ -724,6 +728,10 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
         }
         Sync::Muted(_, until) => {
             super::set_muted(db, queue(db)?, until)?;
+            synced
+        }
+        Sync::Lasting(_, seconds) => {
+            timer::set(db, &chat, seconds.min(timer::MAX_LASTING))?;
             synced
         }
         Sync::Deleted(_) => {
@@ -764,6 +772,7 @@ fn about_message(db: &Transaction, chat: &ConversationId, sync: Sync) -> Result<
             let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";
             let queue = super::queue_of(db, chat)?;
             db.sql.execute(sql, params![queue.to_bytes(), number])?;
+            timer::start(db, chat)?;
             Event::Seen(chat.clone())
         }
         Sync::Opened(..) => {
@@ -943,11 +952,14 @@ fn adopt_past(db: &Transaction, chat: &ConversationId, messages: Vec<PastMessage
         {
             continue;
         }
+        // Nobody knows here when it was read. Whoever does still has it.
+        let (lasting, expires) = timer::columns(&content, true, message.time);
         let sql = "UPDATE numbering SET first = first - 1 RETURNING first";
         let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
         let sql = "INSERT INTO messages (number, conversation, outgoing, sender, note, arrived,
-                                         time, id, content, delivered)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)";
+                                         time, id, content, lasting, expires,
+                                         delivered)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)";
         db.sql.execute(
             sql,
             params![
@@ -959,7 +971,9 @@ fn adopt_past(db: &Transaction, chat: &ConversationId, messages: Vec<PastMessage
                 message.arrived,
                 message.time,
                 message.id.map(MessageId::to_bytes),
-                content.encode()
+                content.encode(),
+                lasting,
+                expires
             ],
         )?;
         let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";

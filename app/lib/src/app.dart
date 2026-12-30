@@ -11,6 +11,7 @@ import 'problem.dart';
 import 'rust/api.dart';
 import 'screens/call.dart';
 import 'screens/chats.dart';
+import 'screens/lock.dart';
 import 'screens/notifications.dart';
 import 'screens/report.dart';
 import 'screens/requests.dart';
@@ -35,6 +36,7 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   AppModel? _model;
   StreamSubscription<SystemEvent>? _events;
   Object? _error;
+  bool _ready = false;
   bool _asking = false;
   final _navigator = GlobalKey<NavigatorState>();
   final _opened = OpenedChat();
@@ -51,7 +53,12 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   @override
   Future<bool> didPopRoute() async {
     final calls = _model?.calls;
-    if (calls == null || !calls.shown) return false;
+    if (calls == null || !calls.shown) {
+      if (!(_model?.gate.locked ?? false)) return false;
+      // Nothing below can be seen, so nothing there must change.
+      await SystemNavigator.pop();
+      return true;
+    }
     if (!calls.incoming) await calls.hide();
     return true;
   }
@@ -71,8 +78,11 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
         widget.system,
         onUnlinked: () => unawaited(_leave()),
       );
+      _model = model;
+      await model.gate.open();
+      if (!mounted) return;
       model.addListener(_askBackground);
-      setState(() => _model = model);
+      setState(() => _ready = true);
       _events = widget.system?.events.listen((event) {
         if (event == SystemEvent.opened) unawaited(_openChat(model));
       });
@@ -92,7 +102,10 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
     if (model == null || widget.erase == null) return;
     model.removeListener(_askBackground);
     _navigator.currentState?.popUntil((it) => it.isFirst);
-    setState(() => _model = null);
+    setState(() {
+      _model = null;
+      _ready = false;
+    });
     unawaited(_events?.cancel());
     // Once the screens no longer use it.
     await WidgetsBinding.instance.endOfFrame;
@@ -189,17 +202,19 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
     supportedLocales: Strings.supportedLocales,
     // Above the navigator, so that every screen finds the model.
     builder: (context, child) => switch (_model) {
-      final model? => ModelScope(
+      final model? when _ready => ModelScope(
         model: model,
         child: CallLayer(
-          child: AppLayout(
-            navigator: _navigator,
-            opened: _opened,
-            child: child!,
+          child: LockLayer(
+            child: AppLayout(
+              navigator: _navigator,
+              opened: _opened,
+              child: child!,
+            ),
           ),
         ),
       ),
-      null => _Opening(error: _error, system: widget.system, onRetry: _open),
+      _ => _Opening(error: _error, system: widget.system, onRetry: _open),
     },
     home: const _Home(),
   );

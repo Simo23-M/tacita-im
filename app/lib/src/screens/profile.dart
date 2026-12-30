@@ -15,6 +15,7 @@ import '../system.dart';
 import '../theme.dart';
 import 'company.dart';
 import 'devices.dart';
+import 'lock.dart';
 import 'name_editor.dart';
 import 'nickname.dart';
 import 'notifications.dart';
@@ -147,9 +148,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   for (final (label, screen) in [
                     if (system?.canNotify ?? false)
                       (strings.notifications, const NotificationsScreen()),
-                    // They are linked from one another, not from a page.
-                    if (model.tacita is! RemoteTacita)
+                    // They are of the device, and not of a page.
+                    if (model.tacita is! RemoteTacita) ...[
+                      (strings.lockTitle, const AppLockScreen()),
                       (strings.devices, const DevicesScreen()),
+                    ],
                     (strings.relays, const RelaysScreen()),
                     (strings.companyMode, const CompanyScreen()),
                   ])

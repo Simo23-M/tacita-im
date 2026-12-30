@@ -85,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AppLock dco_decode_app_lock(dynamic raw);
+
+  @protected
   AppUpdate dco_decode_app_update(dynamic raw);
 
   @protected
@@ -95,6 +98,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     dynamic raw,
   );
+
+  @protected
+  AppLock dco_decode_box_autoadd_app_lock(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -179,6 +185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatSummary dco_decode_chat_summary(dynamic raw);
+
+  @protected
+  CodeAnswer dco_decode_code_answer(dynamic raw);
 
   @protected
   CodeInfo dco_decode_code_info(dynamic raw);
@@ -317,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     dynamic raw,
   );
+
+  @protected
+  AppLock? dco_decode_opt_box_autoadd_app_lock(dynamic raw);
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
@@ -488,6 +500,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AppLock sse_decode_app_lock(SseDeserializer deserializer);
+
+  @protected
   AppUpdate sse_decode_app_update(SseDeserializer deserializer);
 
   @protected
@@ -498,6 +513,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     SseDeserializer deserializer,
   );
+
+  @protected
+  AppLock sse_decode_box_autoadd_app_lock(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -584,6 +602,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatSummary sse_decode_chat_summary(SseDeserializer deserializer);
+
+  @protected
+  CodeAnswer sse_decode_code_answer(SseDeserializer deserializer);
 
   @protected
   CodeInfo sse_decode_code_info(SseDeserializer deserializer);
@@ -724,6 +745,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     SseDeserializer deserializer,
   );
+
+  @protected
+  AppLock? sse_decode_opt_box_autoadd_app_lock(SseDeserializer deserializer);
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
@@ -918,6 +942,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_lock(AppLock self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_update(AppUpdate self, SseSerializer serializer);
 
   @protected
@@ -929,6 +956,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Animation self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_app_lock(AppLock self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
@@ -1043,6 +1073,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_chat_summary(ChatSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_code_answer(CodeAnswer self, SseSerializer serializer);
 
   @protected
   void sse_encode_code_info(CodeInfo self, SseSerializer serializer);
@@ -1222,6 +1255,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnimation(
     Animation? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_app_lock(
+    AppLock? self,
     SseSerializer serializer,
   );
 

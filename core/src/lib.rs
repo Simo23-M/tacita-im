@@ -11,6 +11,7 @@
 //! | [`device`] | Encrypted conversations (the only module that uses MLS) |
 //! | [`content`] | What a decrypted message means |
 //! | [`act`] | What is done with a message that is already there |
+//! | [`extras`] | What a message says besides its text or its file |
 //! | [`media`] | Files too large for a message, in encrypted parts |
 //! | [`call`] | What protects a call |
 //! | [`group_call`] | What protects a call in a group |
@@ -28,6 +29,7 @@ pub mod delivery;
 pub mod device;
 pub mod domain;
 mod error;
+pub mod extras;
 pub mod group_call;
 mod hash;
 mod hex;

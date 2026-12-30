@@ -175,6 +175,8 @@ pub(crate) enum Sync {
     Acts(Identity, ConversationId, Vec<PastAct>),
     /// Until when not to tell of what arrives in a chat, in seconds since 1970.
     Muted(ConversationId, u64),
+    /// How many seconds the next messages of a chat between two people last.
+    Lasting(ConversationId, u32),
 }
 
 impl Sync {
@@ -292,6 +294,10 @@ impl Sync {
                 out.about(20, id);
                 out.number(*until);
             }
+            Self::Lasting(id, seconds) => {
+                out.about(21, id);
+                out.number((*seconds).into());
+            }
         }
         out.0
     }
@@ -383,6 +389,10 @@ impl Sync {
                 Self::Acts(device, id, acts)
             }
             20 => Self::Muted(data.id()?, data.number()?),
+            21 => {
+                let (id, seconds) = (data.id()?, data.number()?);
+                Self::Lasting(id, seconds.try_into().map_err(|_| Error::Malformed)?)
+            }
             _ => return Err(Error::Unsupported),
         };
         data.end()?;

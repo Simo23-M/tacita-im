@@ -3,14 +3,17 @@ resolver = "3"
 members = ["app/rust", "browser", "cli", "core", "media", "net", "qr", "server", "voice"]
 exclude = ["spikes"]
 
-# Checks RSA signatures, which takes half a second without optimizations. Pictures have
-# millions of pixels, and voices thousands of samples that cannot wait.
+# Checks RSA signatures, which takes half a second without optimizations, as does finding out
+# whether a code is right. Pictures have millions of pixels, and voices thousands of samples
+# that cannot wait.
 [profile.dev.package]
 "dnssec-prover".opt-level = 3
 "gif".opt-level = 3
 "image".opt-level = 3
 "image-webp".opt-level = 3
+"pbkdf2".opt-level = 3
 "png".opt-level = 3
+"sha2".opt-level = 3
 "sonora".opt-level = 3
 "sonora-aec3".opt-level = 3
 "sonora-agc2".opt-level = 3

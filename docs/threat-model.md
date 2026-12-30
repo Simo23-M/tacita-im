@@ -56,6 +56,10 @@ can be looked for, and each address can do it 100 times an hour.
 **A thief with a locked device.** Must not read local history without unlocking it.
 Where a passphrase protects it, a weak one can be guessed offline.
 
+**Someone who picks up an unlocked device.** Must not see the chats if its owner has chosen a
+[code for the app](adr/0044-disappearing-and-locking.md), nor find it by trying. This does not stop
+whoever can read the app's memory or files.
+
 Whoever keeps a stolen device offline keeps what is on it, also after its owner has removed
 it from their devices ([ADR 0039](adr/0039-devices.md)). It receives nothing more.
 
@@ -70,9 +74,9 @@ renews its keys, which happens as people write, if the attacker only listened
 - **A global adversary** correlating traffic across the network.
 - **Hiding a device's IP address from its own relay.** People who need that can
   use a VPN, or Tor through the app's SOCKS5 proxy setting.
-- **An unlocked or malware-infected device.**
+- **An unlocked device without a code for the app, or an infected one.**
 - **Recipients** who screenshot, copy or forward, or whose app has been modified to ignore
-  that a message was [deleted](adr/0043-acts.md).
+  that a message was [deleted](adr/0043-acts.md) or [should disappear](adr/0044-disappearing-and-locking.md).
 - **Legal or physical coercion** to unlock a device.
 - **Availability:** a hostile server can refuse to deliver. It cannot do so
   without the missing messages eventually being noticeable.

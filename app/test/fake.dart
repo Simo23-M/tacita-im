@@ -137,6 +137,7 @@ class FakeTacita implements Tacita {
         last: messageLists[name]?.firstOrNull,
         unread: unread[name] ?? 0,
         answered: true,
+        lasting: 0,
       );
 
   void setState(String chat, ChatState state) {
@@ -154,6 +155,7 @@ class FakeTacita implements Tacita {
       state: state,
       unread: 0,
       answered: true,
+      lasting: 0,
     );
   }
 
@@ -187,6 +189,7 @@ class FakeTacita implements Tacita {
         unread: unread[chat.id] ?? 0,
         answered: !unanswered.contains(chat.id),
         mutedUntil: muted[chat.id],
+        lasting: lasting[chat.id] ?? 0,
       ),
   ]);
 
@@ -200,6 +203,51 @@ class FakeTacita implements Tacita {
   Future<void> mute({required String chat, int? until}) async {
     _answer(null);
     until == null ? muted.remove(chat) : muted[chat] = until;
+  }
+
+  /// How long the messages of each chat last.
+  final lasting = <String, int>{};
+
+  @override
+  Future<void> setLasting({required String chat, required int seconds}) async {
+    _answer(null);
+    lasting[chat] = seconds;
+  }
+
+  /// The code that opens the app, and how many times it was wrong.
+  String? code;
+  AppLock? codeLock;
+  int wrongCodes = 0;
+
+  @override
+  Future<AppLock?> appLock() async => _answer(code == null ? null : codeLock);
+
+  @override
+  Future<void> setAppCode({required String code, required AppLock lock}) async {
+    _answer(null);
+    if (code.length < 4) throw Problem.invalidCode;
+    this.code = code;
+    codeLock = lock;
+  }
+
+  @override
+  Future<void> setAppLock({required AppLock lock}) async {
+    _answer(null);
+    codeLock = lock;
+  }
+
+  @override
+  Future<void> removeAppLock() async {
+    _answer(null);
+    code = null;
+  }
+
+  @override
+  Future<CodeAnswer> tryAppCode({required String code}) async {
+    _answer(null);
+    if (code == this.code) return const CodeAnswer(right: true);
+    final wait = ++wrongCodes > 4;
+    return CodeAnswer(right: false, waitUntil: wait ? 1767000000 : null);
   }
 
   /// What was asked for messages, in words.
@@ -664,6 +712,7 @@ class FakeTacita implements Tacita {
     state: chat.state,
     unread: 0,
     answered: true,
+    lasting: 0,
   );
 
   @override
@@ -1178,10 +1227,12 @@ extension Texts on String {
     Quote? quote,
     List<Reaction> reactions = const [],
     bool deleted = false,
+    int lasting = 0,
   }) => ChatMessage(
     number: number ?? _next(),
     known: number != null,
     deleted: deleted,
+    lasting: lasting,
     reactions: reactions,
     arrived: arrived,
     quote: quote,
@@ -1225,6 +1276,7 @@ ChatMessage fileMessage(
   number: message,
   known: true,
   deleted: false,
+  lasting: 0,
   reactions: const [],
   spent: false,
   later: false,
@@ -1253,6 +1305,7 @@ ChatMessage spentPhoto({required bool outgoing}) => ChatMessage(
   number: 7,
   known: true,
   deleted: false,
+  lasting: 0,
   reactions: const [],
   text: '',
   spent: true,
@@ -1303,17 +1356,26 @@ ChatMessage event(
   String? person,
   bool aboutYou = false,
   String name = '',
+  bool? sent,
+  int lasting = 0,
 }) => ChatMessage(
   number: _next(),
   known: false,
   deleted: false,
+  lasting: 0,
   reactions: const [],
   spent: false,
   later: false,
   text: '',
   author: author,
-  event: GroupEvent(kind: kind, person: person, aboutYou: aboutYou, name: name),
-  outgoing: author == null,
+  event: GroupEvent(
+    kind: kind,
+    person: person,
+    aboutYou: aboutYou,
+    name: name,
+    lasting: lasting,
+  ),
+  outgoing: sent ?? author == null,
   waiting: false,
   time: 1767000000,
 );
@@ -1323,6 +1385,7 @@ ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
       number: _next(),
       known: false,
       deleted: false,
+      lasting: 0,
       reactions: const [],
       spent: false,
       later: false,
@@ -1341,6 +1404,7 @@ ChatMessage pastCall(
   number: _next(),
   known: false,
   deleted: false,
+  lasting: 0,
   reactions: const [],
   spent: false,
   later: false,
@@ -1359,6 +1423,7 @@ ChatMessage pastGroupCall({
   number: _next(),
   known: false,
   deleted: false,
+  lasting: 0,
   reactions: const [],
   spent: false,
   later: false,

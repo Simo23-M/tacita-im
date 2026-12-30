@@ -8,7 +8,7 @@ use rusqlite::params;
 
 use super::{
     Author, Client, MAX_TEXT, Message, check_writable, company, conversation_on, files, now,
-    record_at, requests, set_id,
+    record_at, requests, set_id, timer,
 };
 use crate::address::QueueId;
 use crate::content::{Content, MessageId};
@@ -30,7 +30,7 @@ impl Client {
                 match check_writable(db, &conversation) {
                     Err(Error::NotConnected) if !is_group(db, queue)? => {}
                     // Groups have no destination, and their own reasons to refuse.
-                    _ => return super::send(db, &conversation, &content),
+                    _ => return super::send(db, &conversation, content),
                 }
             }
             if Mailbox::load(db, queue)?.is_none() || requests::is_public(db, queue)? {
@@ -128,6 +128,10 @@ pub(super) fn leave(db: &Transaction, conversation: &ConversationId) -> Result<(
             break;
         }
         let content = Content::decode(&content).map_err(|_| Error::Damaged)?;
+        let content = match sent {
+            true => content,
+            false => timer::dressed(db, conversation, content)?,
+        };
         let message = record_at(db, conversation, Author::Me, &content, time)?;
         if !sent {
             files::send(db, conversation, message, &content)?;

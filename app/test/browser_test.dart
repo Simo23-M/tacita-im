@@ -43,6 +43,7 @@ void main() {
       number: 5000000001,
       known: true,
       deleted: true,
+      lasting: 60,
       reactions: const [
         Reaction(emoji: '👍', count: 2, yours: true, people: ['Bob']),
       ],
@@ -64,6 +65,7 @@ void main() {
         person: 'Carol',
         aboutYou: true,
         name: 'x',
+        lasting: 61,
       ),
       invite: const GroupInvite(group: 'g', name: 'n', open: true),
       file: file,
@@ -91,6 +93,7 @@ void main() {
         unread: 9,
         answered: true,
         mutedUntil: 5000000002,
+        lasting: 62,
         last: message,
       ),
       const CodeInfo(host: 'h', kind: CodeKind.publicId),

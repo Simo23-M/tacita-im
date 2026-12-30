@@ -48,3 +48,4 @@ add a new record that supersedes the old one.
 | [0041](0041-users.md) | Users and the global relay | Accepted for development |
 | [0042](0042-recovery-keys.md) | Recovery keys | Accepted for development |
 | [0043](0043-acts.md) | Deleting, reacting, muting | Accepted for development |
+| [0044](0044-disappearing-and-locking.md) | Messages that disappear, and locking the app | Accepted for development |

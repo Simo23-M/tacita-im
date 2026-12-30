@@ -4,6 +4,7 @@ mod common;
 
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use common::{User, connect, start_limited_relay, start_relay, start_relay_with};
 use tacita_core::address::RelayAddress;
 use tacita_core::client::{Client, Event};
-use tacita_core::content::Content;
+use tacita_core::content::{Content, Note};
 use tacita_net::messenger::{Error, Update};
 use tacita_net::relay;
 use tacita_relay::limits::{Budget, Limits};
@@ -44,6 +45,32 @@ fn both_names_arrive_on_their_own() {
     for (user, expected) in [(&alice, "Bob"), (&bob, "Alice")] {
         user.wait(|update| matches!(update, Update::Received(Event::Named(_))).then_some(()));
         assert_eq!(user.chats()[0].peer_name, expected);
+    }
+}
+
+#[test]
+fn messages_disappear_by_themselves() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    let queue = alice.chats()[0].queue;
+    let second = NonZeroU32::new(1);
+    alice
+        .messenger
+        .change(|alice| alice.set_lasting(queue, second))
+        .unwrap();
+    alice.send(0, "ciao");
+    assert_eq!(bob.wait_text(), "ciao");
+    let queue = bob.chats()[0].queue;
+    bob.messenger.change(|bob| bob.mark_read(queue)).unwrap();
+    for user in [&alice, &bob] {
+        user.wait_until(|user| {
+            let last = user.chats()[0]
+                .last
+                .as_ref()
+                .map(|last| last.content.clone());
+            matches!(last, Some(Content::Note(Note::Lasting(1))))
+        });
     }
 }
 

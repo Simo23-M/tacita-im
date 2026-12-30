@@ -159,6 +159,15 @@ class System {
   Future<void> hideFromCapture(bool on) =>
       _channel.invokeMethod('hideFromCapture', on);
 
+  /// Whether the system can recognise the person, for example by a fingerprint.
+  Future<bool> canRecognise() async =>
+      !isDesktop &&
+      (await _channel.invokeMethod<bool>('canRecognise') ?? false);
+
+  /// Asks the system to do it, and tells whether it was them.
+  Future<bool> recognise(String reason) async =>
+      await _channel.invokeMethod<bool>('recognise', reason) ?? false;
+
   Future<void> allowBattery() => _channel.invokeMethod('allowBattery');
 
   Future<void> openSettings() => _channel.invokeMethod('notificationSettings');

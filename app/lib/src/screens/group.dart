@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/strings.dart';
 import '../badge.dart';
 import '../confirm.dart';
+import '../lasting.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../mute.dart';
@@ -264,6 +265,8 @@ class _GroupScreenState extends State<GroupScreen> {
                 children: [
                   if (chat != null && !closed) ...[
                     MuteTile(chat),
+                    if (group != null)
+                      LastingTile(chat, allowed: group.youAdmin),
                     const SizedBox(height: 24),
                   ],
                   if (group != null && group.members.isNotEmpty && !closed) ...[

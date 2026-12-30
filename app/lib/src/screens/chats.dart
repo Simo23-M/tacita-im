@@ -340,10 +340,14 @@ class _ChatRow extends StatelessWidget {
     final muted = Palette.of(context).muted;
     final last = chat.last;
     final unread = chat.unread > 0;
+    final title = chatName(chat, strings);
     final preview = switch (chat.state) {
       // What waits to be sent says more than why it waits.
-      ChatState.invited ||
-      ChatState.asked when last != null => describePreview(last, strings),
+      ChatState.invited || ChatState.asked when last != null => describePreview(
+        last,
+        title,
+        strings,
+      ),
       ChatState.invited => strings.stateInvited,
       ChatState.asked => strings.stateAsked,
       ChatState.connecting when chat.group => strings.stateWaitingGroup,
@@ -353,7 +357,7 @@ class _ChatRow extends StatelessWidget {
       ChatState.closed => strings.stateClosed,
       ChatState.ready when last == null =>
         chat.answered ? strings.stateReady : strings.stateUnanswered,
-      ChatState.ready => describePreview(last!, strings),
+      ChatState.ready => describePreview(last!, title, strings),
     };
     final tile = ListTile(
       leading: Avatar.of(chat, ModelScope.read(context).tacita),

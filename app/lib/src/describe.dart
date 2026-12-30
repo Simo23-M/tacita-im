@@ -1,12 +1,18 @@
 import '../l10n/strings.dart';
 import 'file_view.dart';
+import 'lasting.dart';
 import 'playback.dart';
 import 'rust/api.dart';
 
-/// What to write for a message in the list of chats.
-String describePreview(ChatMessage message, Strings strings) {
+/// Who did something, or null if it was this device's owner. Between two people a message
+/// does not say it: it is [other], as this person knows them.
+String? authorOf(ChatMessage message, String other) =>
+    message.outgoing ? null : message.author ?? other;
+
+/// What to write for a message in the list of chats. [other] is as in [authorOf].
+String describePreview(ChatMessage message, String other, Strings strings) {
   if (message.event case final event?) {
-    return describeEvent(event, message.author, strings);
+    return describeEvent(event, authorOf(message, other), strings);
   }
   if (message.invite case final invite?) {
     return describeInvite(invite, strings, sent: message.outgoing);
@@ -83,5 +89,14 @@ String describeEvent(GroupEvent event, String? author, Strings strings) {
     GroupEventKind.restricted => strings.eventRestricted,
     GroupEventKind.deviceAdded => strings.eventDeviceAdded(who, person),
     GroupEventKind.deviceRemoved => strings.eventDeviceRemoved(who, person),
+    GroupEventKind.timed when event.lasting == 0 => strings.eventUntimed(
+      who,
+      actor,
+    ),
+    GroupEventKind.timed => strings.eventTimed(
+      who,
+      actor,
+      describeLasting(event.lasting, strings),
+    ),
   };
 }

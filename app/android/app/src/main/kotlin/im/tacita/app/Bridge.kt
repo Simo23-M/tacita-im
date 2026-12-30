@@ -60,6 +60,9 @@ class Bridge(private val app: App) {
                 data = call.argument<ByteArray>("data")!!,
                 result = result,
             )
+            "canRecognise" -> result.success(canRecognise(app))
+            "recognise" -> app.activity?.recognise(call.arguments()!!, result::success)
+                ?: result.success(false)
             "pickContact" -> app.activity?.pickContact(result::success) ?: result.success(null)
             "takeOpened" -> {
                 result.success(opened)

@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 7;
+const wireVersion = 8;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -132,6 +132,7 @@ final _shapes = <_Shape<Object>>[
       it.unread,
       it.answered,
       it.mutedUntil,
+      it.lasting,
       it.last,
     ],
     (from) => ChatSummary(
@@ -149,6 +150,7 @@ final _shapes = <_Shape<Object>>[
       unread: from.integer(),
       answered: from.next(),
       mutedUntil: from.maybeInteger(),
+      lasting: from.integer(),
       last: from.next(),
     ),
   ),
@@ -165,6 +167,7 @@ final _shapes = <_Shape<Object>>[
       it.spent,
       it.later,
       it.deleted,
+      it.lasting,
       it.reactions,
       it.call,
       it.groupCall,
@@ -185,6 +188,7 @@ final _shapes = <_Shape<Object>>[
       spent: from.next(),
       later: from.next(),
       deleted: from.next(),
+      lasting: from.integer(),
       reactions: from.list(),
       call: from.next(),
       groupCall: from.next(),
@@ -204,12 +208,13 @@ final _shapes = <_Shape<Object>>[
     ),
   ),
   _Shape<GroupEvent>(
-    (it) => [it.kind, it.person, it.aboutYou, it.name],
+    (it) => [it.kind, it.person, it.aboutYou, it.name, it.lasting],
     (from) => GroupEvent(
       kind: from.choice(GroupEventKind.values),
       person: from.next(),
       aboutYou: from.next(),
       name: from.next(),
+      lasting: from.integer(),
     ),
   ),
   _Shape<GroupInvite>(

@@ -2,6 +2,7 @@
 //! run `flutter_rust_bridge_codegen generate` in `app` after changing it.
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
@@ -12,6 +13,7 @@ use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::client::acts;
 use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
+use tacita_core::client::lock::{Answer, Lock};
 use tacita_core::client::nickname::{OwnNickname, User};
 use tacita_core::client::recovery::Recovery;
 use tacita_core::client::stickers::MAX_STICKER;
@@ -19,6 +21,7 @@ use tacita_core::client::{self, Client, Event};
 use tacita_core::content::{self, Content, MessageId, Note, clean_name};
 use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::{Domain, record_value};
+use tacita_core::extras::Extras;
 use tacita_core::invite::{Code, Invite, PublicId};
 use tacita_core::media::{self, Viewing};
 use tacita_core::nickname::Nickname;
@@ -79,6 +82,10 @@ pub enum Problem {
     DnsUnreachable,
     /// A company must wait for the other person to write.
     MustWait,
+    /// Someone in the group has a version of the app that is too old for this.
+    OldMembers,
+    /// The code that opens the app has from 4 to 32 digits.
+    InvalidCode,
     /// There is already a chat with this person, or a request to them.
     AlreadyTalking,
     /// Companies cannot be in groups.
@@ -262,6 +269,8 @@ pub struct ChatSummary {
     pub answered: bool,
     /// Until when not to tell of what arrives, in seconds since 1970, if it is muted.
     pub muted_until: Option<i64>,
+    /// How many seconds the messages written now last, or zero for ever.
+    pub lasting: u32,
     pub last: Option<ChatMessage>,
 }
 
@@ -421,6 +430,30 @@ pub struct NewDevice {
     pub approved: bool,
 }
 
+/// When the app locks, and what opens it besides a code.
+pub struct AppLock {
+    /// After how many seconds without its owner. Zero as soon as they leave.
+    pub after: u32,
+    /// Whether it is enough that the system recognises them, for example by a fingerprint.
+    pub system: bool,
+}
+
+impl From<AppLock> for Lock {
+    fn from(lock: AppLock) -> Self {
+        Self {
+            after: Duration::from_secs(lock.after.into()),
+            system: lock.system,
+        }
+    }
+}
+
+/// What the app answers to a code.
+pub struct CodeAnswer {
+    pub right: bool,
+    /// Too many were wrong: until when none is looked at, in seconds since 1970.
+    pub wait_until: Option<i64>,
+}
+
 pub struct Company {
     /// Checked, unlike the name.
     pub domain: String,
@@ -502,6 +535,8 @@ pub struct ChatMessage {
     pub later: bool,
     /// Its author has deleted it, and this is all that remains.
     pub deleted: bool,
+    /// How many seconds it can be read before it disappears, or zero for ever.
+    pub lasting: u32,
     /// The most frequent first.
     pub reactions: Vec<Reaction>,
     /// A call, instead of a message.
@@ -683,6 +718,8 @@ pub enum GroupEventKind {
     /// Someone reads with one device more, or less.
     DeviceAdded,
     DeviceRemoved,
+    /// The next messages disappear after some time, or no longer.
+    Timed,
 }
 
 /// Its author is that of the message.
@@ -694,6 +731,8 @@ pub struct GroupEvent {
     pub about_you: bool,
     /// The new name, if the group was renamed.
     pub name: String,
+    /// As in [`ChatSummary::lasting`], if this has changed.
+    pub lasting: u32,
 }
 
 pub struct GroupInvite {
@@ -1038,6 +1077,48 @@ impl Tacita {
             SystemTime::UNIX_EPOCH.checked_add(until)
         });
         self.change(|client| client.mute(queue, until.flatten()))
+    }
+
+    /// Chooses how many seconds the next messages of a chat last, for everyone in it, or zero
+    /// for ever. In a group only an administrator can.
+    pub fn set_lasting(&self, chat: String, seconds: u32) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.change(|client| client.set_lasting(queue, NonZeroU32::new(seconds)))
+    }
+
+    /// `None` if the app is never locked.
+    pub fn app_lock(&self) -> Result<Option<AppLock>, Problem> {
+        let lock = self.with_client(Client::lock)?;
+        Ok(lock.map(|lock| AppLock {
+            after: u32::try_from(lock.after.as_secs()).unwrap_or(u32::MAX),
+            system: lock.system,
+        }))
+    }
+
+    /// Chooses the code that opens the app, in place of the one before.
+    pub fn set_app_code(&self, code: String, lock: AppLock) -> Result<(), Problem> {
+        self.with_client(|client| client.set_code(&code, lock.into()))
+    }
+
+    /// Changes the rest, but not the code.
+    pub fn set_app_lock(&self, lock: AppLock) -> Result<(), Problem> {
+        self.with_client(|client| client.set_lock(lock.into()))
+    }
+
+    pub fn remove_app_lock(&self) -> Result<(), Problem> {
+        self.with_client(Client::remove_code)
+    }
+
+    /// Whether this is the code that opens the app.
+    pub fn try_app_code(&self, code: String) -> Result<CodeAnswer, Problem> {
+        let answer = self.with_client(|client| client.try_code(&code))?;
+        Ok(CodeAnswer {
+            right: answer == Answer::Right,
+            wait_until: match answer {
+                Answer::Wait(until) => Some(seconds(until)),
+                Answer::Right | Answer::Wrong => None,
+            },
+        })
     }
 
     /// Opens a photo that can be opened once, at most `side` pixels long. From here on it
@@ -2020,6 +2101,7 @@ impl Tacita {
             unread: chat.unread,
             answered: chat.answered,
             muted_until: chat.muted.map(seconds),
+            lasting: chat.lasting.map_or(0, NonZeroU32::get),
             last,
         })
     }
@@ -2077,6 +2159,7 @@ impl Tacita {
             spent: false,
             later: false,
             deleted: false,
+            lasting: message.content.extras().map_or(0, lasting),
             reactions: reactions(message.reactions, name),
             arrived: message.arrived,
             text: String::new(),
@@ -2090,11 +2173,7 @@ impl Tacita {
             waiting: message.waiting,
             time: seconds(message.time),
         };
-        let content = match message.content {
-            Content::Reply(_, body) => *body,
-            content => content,
-        };
-        match content {
+        match message.content.into_body() {
             Content::Text(text) => shown.text = text,
             Content::Media(media) => {
                 shown.text.clone_from(&media.about.caption);
@@ -2348,6 +2427,10 @@ fn from_media(error: tacita_media::Error) -> Problem {
     }
 }
 
+fn lasting(extras: &Extras) -> u32 {
+    extras.lasting.map_or(0, NonZeroU32::get)
+}
+
 fn event(note: &Note, me: &Identity, name: impl Fn(&Identity) -> String) -> GroupEvent {
     use GroupEventKind::*;
     let (kind, about) = match note {
@@ -2362,6 +2445,7 @@ fn event(note: &Note, me: &Identity, name: impl Fn(&Identity) -> String) -> Grou
         Note::Open(false) => (Restricted, None),
         Note::Device(who, true) => (DeviceAdded, Some(who)),
         Note::Device(who, false) => (DeviceRemoved, Some(who)),
+        Note::Lasting(_) => (Timed, None),
     };
     GroupEvent {
         kind,
@@ -2370,6 +2454,10 @@ fn event(note: &Note, me: &Identity, name: impl Fn(&Identity) -> String) -> Grou
         name: match note {
             Note::Renamed(name) => name.clone(),
             _ => String::new(),
+        },
+        lasting: match note {
+            Note::Lasting(seconds) => *seconds,
+            _ => 0,
         },
     }
 }
@@ -2515,6 +2603,8 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::GroupFull => Problem::GroupFull,
         Error::LastAdmin => Problem::LastAdmin,
         Error::MustWait => Problem::MustWait,
+        Error::OldMembers => Problem::OldMembers,
+        Error::InvalidLockCode => Problem::InvalidCode,
         Error::AlreadyTalking => Problem::AlreadyTalking,
         Error::NoCompanies => Problem::NoCompanies,
         Error::NoCalls | Error::NotConnected => Problem::NoCalls,

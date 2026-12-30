@@ -6,6 +6,7 @@ import '../../l10n/strings.dart';
 import '../badge.dart';
 import '../confirm.dart';
 import '../file_view.dart';
+import '../lasting.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../mute.dart';
@@ -70,6 +71,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
           children: [
             if (chat != null && state != ChatState.closed) ...[
               MuteTile(chat),
+              if (state == ChatState.ready) LastingTile(chat),
               const SizedBox(height: 24),
             ],
             NameEditor(

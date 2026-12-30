@@ -12,6 +12,7 @@ import '../calls.dart';
 import '../delivery.dart';
 import '../describe.dart';
 import '../file_view.dart';
+import '../lasting.dart';
 import '../layout.dart';
 import '../link.dart';
 import '../media_image.dart';
@@ -719,7 +720,9 @@ class _ConversationState extends State<_Conversation> {
                   children: [
                     if (newDay) _Day(_time(message)),
                     if (message.event case final event?)
-                      _Event(describeEvent(event, message.author, strings))
+                      _Event(
+                        describeEvent(event, authorOf(message, other), strings),
+                      )
                     else if (message.call case final call?)
                       _PastCall(message, call)
                     else if (message.groupCall case final call?)
@@ -1522,6 +1525,17 @@ class _Bubble extends StatelessWidget {
                   time,
                   style: TextStyle(color: palette.muted, fontSize: 12),
                 ),
+                if (message.lasting > 0) ...[
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.timer_outlined,
+                    size: 13,
+                    color: palette.muted,
+                    semanticLabel: strings.lastingMark(
+                      describeLasting(message.lasting, strings),
+                    ),
+                  ),
+                ],
                 if (DeliveryMark.isShownFor(message)) ...[
                   const SizedBox(width: 4),
                   DeliveryMark(message),

@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension as _, Row, params};
 use super::groups::Membership;
 use super::{
     Author, Client, Event, answering, check_writable, circles, company, devices, dispatch, record,
-    set_id,
+    set_id, timer,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId};
@@ -178,6 +178,7 @@ impl Client {
             if let Some(number) = manner.answers {
                 content = answering(db, conversation, number, content)?;
             }
+            let content = timer::dressed(db, conversation, content)?;
             let message = record(db, conversation, Author::Me, &content)?;
             let sql = "INSERT INTO files (message, size, key, erase, state)
                        VALUES (?1, ?2, ?3, ?4, ?5)";

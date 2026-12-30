@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::call::{CallSecret, RoomId, Side};
@@ -47,6 +47,10 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// How often a company's device looks whether to prove its domain again.
 const PROVE_POLL: Duration = Duration::from_secs(60 * 60);
+
+/// The longest wait for messages to disappear, and the shortest: times are in seconds.
+const TIME_POLL: Duration = Duration::from_secs(60);
+const SHORTEST: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -164,6 +168,8 @@ impl Messenger {
         thread::spawn(move || shared.keep_proving());
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_nickname());
+        let shared = messenger.0.clone();
+        thread::spawn(move || shared.keep_time());
         for direction in [Direction::Up, Direction::Down] {
             let shared = messenger.0.clone();
             thread::spawn(move || shared.keep_moving(direction));
@@ -675,6 +681,29 @@ impl Shared {
             }
             Err(relay::Error::TooOld) => Err(relay::Error::TooOld.into()),
             Err(_) => Ok(()),
+        }
+    }
+
+    /// Removes the messages whose time is over.
+    fn keep_time(&self) {
+        loop {
+            let rings = self.alarm.rings();
+            let limit = match self.with_client(Client::expire) {
+                Err(Error::Closed) => return,
+                // Perhaps the disk is full.
+                Err(_) => Some(TIME_POLL),
+                Ok(expired) => {
+                    for chat in expired.chats {
+                        (self.on_update)(Update::Received(Event::Changed(chat)));
+                    }
+                    let left = expired
+                        .next
+                        .map(|next| next.duration_since(SystemTime::now()));
+                    // Not for long: while the device sleeps this time does not pass.
+                    left.map(|left| left.unwrap_or_default().clamp(SHORTEST, TIME_POLL))
+                }
+            };
+            self.alarm.wait(rings, limit);
         }
     }
 

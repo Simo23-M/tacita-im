@@ -300,6 +300,10 @@ class RemoteTacita implements Tacita {
       _ask('mute', [chat, until]);
 
   @override
+  Future<void> setLasting({required String chat, required int seconds}) =>
+      _ask('setLasting', [chat, seconds]);
+
+  @override
   Future<void> sendFile({
     required String chat,
     required Draft draft,
@@ -541,6 +545,26 @@ class RemoteTacita implements Tacita {
 
   @override
   Future<void> hangUp() async {}
+
+  // The code is of the device. A page is closed by closing it.
+  @override
+  Future<AppLock?> appLock() async => null;
+
+  @override
+  Future<void> setAppCode({
+    required String code,
+    required AppLock lock,
+  }) async {}
+
+  @override
+  Future<void> setAppLock({required AppLock lock}) async {}
+
+  @override
+  Future<void> removeAppLock() async {}
+
+  @override
+  Future<CodeAnswer> tryAppCode({required String code}) async =>
+      const CodeAnswer(right: true);
 
   @override
   Future<void> muteCall({required bool muted}) async {}

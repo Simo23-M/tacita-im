@@ -85,6 +85,10 @@ pub enum Error {
     NoUser,
 
     /// Companies write only to those who write to them (ADR 0023).
+    #[error("a code has from 4 to 32 digits")]
+    InvalidLockCode,
+    #[error("someone in the group has a version that would not understand")]
+    OldMembers,
     #[error("a company must wait for the other side to write")]
     MustWait,
 
