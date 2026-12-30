@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `called`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `called`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `tally`, `to_format`, `to_kind`, `unhex`, `with_client`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
@@ -423,6 +423,16 @@ abstract class Tacita implements RustOpaqueInterface {
     int? once,
   });
 
+  /// Asks a question to everyone in a chat, with 2 to 12 different answers. `answers` as in
+  /// [`Tacita::send`].
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  });
+
   Future<void> sendSticker({
     required String chat,
     required int id,
@@ -501,6 +511,14 @@ abstract class Tacita implements RustOpaqueInterface {
   Stream<AppUpdate> updates();
 
   Future<UserState> user();
+
+  /// Chooses among the answers of a poll, by their places, instead of what was chosen
+  /// before. None at all takes it back.
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  });
 }
 
 /// When the app locks, and what opens it besides a code.
@@ -827,6 +845,9 @@ class ChatMessage {
   final GroupInvite? invite;
   final ChatFile? file;
 
+  /// The message is a question, and these are the answers to choose from.
+  final Poll? poll;
+
   /// It was a photo that could be opened once, and this is all that remains of it.
   final bool spent;
 
@@ -880,6 +901,7 @@ class ChatMessage {
     this.event,
     this.invite,
     this.file,
+    this.poll,
     required this.spent,
     required this.later,
     required this.deleted,
@@ -907,6 +929,7 @@ class ChatMessage {
       event.hashCode ^
       invite.hashCode ^
       file.hashCode ^
+      poll.hashCode ^
       spent.hashCode ^
       later.hashCode ^
       deleted.hashCode ^
@@ -936,6 +959,7 @@ class ChatMessage {
           event == other.event &&
           invite == other.invite &&
           file == other.file &&
+          poll == other.poll &&
           spent == other.spent &&
           later == other.later &&
           deleted == other.deleted &&
@@ -1882,6 +1906,69 @@ enum PictureUse {
 
 /// Where a chat is in the list.
 enum Place { listed, pinned, archived }
+
+/// The answers to a question. The question is [`ChatMessage::text`].
+class Poll {
+  final List<PollOption> options;
+
+  /// Whether each person can choose more than one.
+  final bool multiple;
+
+  /// How many have chosen something.
+  final int voters;
+
+  const Poll({
+    required this.options,
+    required this.multiple,
+    required this.voters,
+  });
+
+  @override
+  int get hashCode => options.hashCode ^ multiple.hashCode ^ voters.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Poll &&
+          runtimeType == other.runtimeType &&
+          options == other.options &&
+          multiple == other.multiple &&
+          voters == other.voters;
+}
+
+class PollOption {
+  final String text;
+
+  /// How many have chosen it.
+  final int count;
+
+  /// Whether this device's owner has.
+  final bool yours;
+
+  /// In a group, who the others are.
+  final List<String> people;
+
+  const PollOption({
+    required this.text,
+    required this.count,
+    required this.yours,
+    required this.people,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^ count.hashCode ^ yours.hashCode ^ people.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PollOption &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          count == other.count &&
+          yours == other.yours &&
+          people == other.people;
+}
 
 /// What went wrong, in the terms of someone using the app.
 enum Problem {

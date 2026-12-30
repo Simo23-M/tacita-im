@@ -27,6 +27,7 @@ use tacita_core::domain::Domain;
 use tacita_core::invite::{Invite, LinkCode, PublicId};
 use tacita_core::mailbox::Mailbox;
 use tacita_core::media::About;
+use tacita_core::poll::Poll;
 
 use crate::call::{self, Call, Ending, Phase, State};
 use crate::dns;
@@ -414,6 +415,16 @@ impl Messenger {
         mentions: &[Identity],
     ) -> Result<()> {
         self.change(|client| client.say(conversation, text, answers, mentions))
+    }
+
+    /// Asks a question to a chat. See [`Client::ask`].
+    pub fn ask(
+        &self,
+        conversation: &ConversationId,
+        poll: Poll,
+        answers: Option<i64>,
+    ) -> Result<()> {
+        self.change(|client| client.ask(conversation, poll, answers))
     }
 
     /// Sends a message again in other chats. See [`Client::forward`].

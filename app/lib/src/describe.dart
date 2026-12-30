@@ -28,6 +28,7 @@ String describePreview(ChatMessage message, String other, Strings strings) {
     ChatMessage(deleted: true) => strings.deletedMessage,
     ChatMessage(spent: true) ||
     ChatMessage(file: ChatFile(once: _?)) => strings.oncePhoto,
+    ChatMessage(poll: _?) => strings.pollPreview(message.text),
     ChatMessage(file: ChatFile(name: final name && != ''), text: '') => name,
     ChatMessage(:final file?, text: '') => describeFile(file.kind, strings),
     _ => message.text,

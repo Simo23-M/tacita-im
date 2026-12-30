@@ -133,7 +133,8 @@ there before anything else, which makes them a *user*, and there they are looked
 
 Delivery is at least once, so the core must discard duplicates.
 
-What is done later with a message, such as deleting or [editing](adr/0045-finding-and-keeping.md) it, travels in the same way: an *act* that
+What is done later with a message, such as deleting it, [editing](adr/0045-finding-and-keeping.md) it
+or [voting](adr/0046-polls.md), travels in the same way: an *act* that
 names it, and that each device checks before obeying ([ADR 0043](adr/0043-acts.md)). Facts about a message, such as how long it lasts, travel around
 its content ([ADR 0044](adr/0044-disappearing-and-locking.md)).
 

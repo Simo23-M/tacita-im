@@ -159,6 +159,22 @@ final _methods = <String, _Method>{
       mentions: from.list(),
     ),
   ),
+  'sendPoll': _changes(
+    (tacita, from) => tacita.sendPoll(
+      chat: from.next(),
+      question: from.next(),
+      options: from.list(),
+      multiple: from.next(),
+      answers: from.maybeInteger(),
+    ),
+  ),
+  'vote': _changes(
+    (tacita, from) => tacita.vote(
+      chat: from.next(),
+      message: from.integer(),
+      choices: from.integers(),
+    ),
+  ),
   'edit': _changes(
     (tacita, from) => tacita.edit(
       chat: from.next(),

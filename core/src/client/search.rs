@@ -66,6 +66,7 @@ fn words_of(content: &Content) -> Option<String> {
     match content.body() {
         Content::Text(text) => Some(text.clone()),
         Content::Media(media) => Some(format!("{} {}", media.about.caption, media.about.name)),
+        Content::Poll(poll) => Some(format!("{} {}", poll.question(), poll.options().join(" "))),
         _ => None,
     }
 }

@@ -108,6 +108,7 @@ pub(super) fn read(db: &Transaction, queue: QueueId) -> Result<Vec<Message>> {
                 edited: false,
                 file: None,
                 reactions: Vec::new(),
+                votes: Vec::new(),
             })
         })
         .collect()

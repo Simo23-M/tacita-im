@@ -28,6 +28,7 @@ use tacita_core::extras::Extras;
 use tacita_core::invite::{Code, Invite, PublicId};
 use tacita_core::media::{self, Viewing};
 use tacita_core::nickname::Nickname;
+use tacita_core::poll::{self, Choices};
 use tacita_core::store::{Secret, Store};
 use tacita_media::{Frames, Size};
 use tacita_net::browser::{self as link, BrowserLink};
@@ -547,6 +548,25 @@ pub struct Reaction {
     pub people: Vec<String>,
 }
 
+/// The answers to a question. The question is [`ChatMessage::text`].
+pub struct Poll {
+    pub options: Vec<PollOption>,
+    /// Whether each person can choose more than one.
+    pub multiple: bool,
+    /// How many have chosen something.
+    pub voters: u32,
+}
+
+pub struct PollOption {
+    pub text: String,
+    /// How many have chosen it.
+    pub count: u32,
+    /// Whether this device's owner has.
+    pub yours: bool,
+    /// In a group, who the others are.
+    pub people: Vec<String>,
+}
+
 pub struct ChatMessage {
     /// Identifies it on this device. Negative if it waits for the other person to join.
     pub number: i64,
@@ -563,6 +583,8 @@ pub struct ChatMessage {
     /// An invite to a group, instead of a message.
     pub invite: Option<GroupInvite>,
     pub file: Option<ChatFile>,
+    /// The message is a question, and these are the answers to choose from.
+    pub poll: Option<Poll>,
     /// It was a photo that could be opened once, and this is all that remains of it.
     pub spent: bool,
     /// It comes from a later version of the app, and this one cannot show it.
@@ -967,6 +989,34 @@ impl Tacita {
             _ => self.messenger.write(chat.queue, &text),
         };
         sent.map_err(from_messenger)
+    }
+
+    /// Asks a question to everyone in a chat, with 2 to 12 different answers. `answers` as in
+    /// [`Tacita::send`].
+    pub fn send_poll(
+        &self,
+        chat: String,
+        question: String,
+        options: Vec<String>,
+        multiple: bool,
+        answers: Option<i64>,
+    ) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation;
+        let conversation = conversation.ok_or(Problem::CannotAnswer)?;
+        let poll = poll::Poll::new(&question, &options, multiple).map_err(from_core)?;
+        self.messenger
+            .ask(&conversation, poll, answers)
+            .map_err(from_messenger)
+    }
+
+    /// Chooses among the answers of a poll, by their places, instead of what was chosen
+    /// before. None at all takes it back.
+    pub fn vote(&self, chat: String, message: i64, choices: Vec<u32>) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation;
+        let conversation = conversation.ok_or(Problem::CannotAnswer)?;
+        let places: Vec<_> = choices.into_iter().map(|place| place as usize).collect();
+        let choices = Choices::new(&places).map_err(from_core)?;
+        self.change(|client| client.vote(&conversation, message, choices))
     }
 
     /// Writes again a message of this device's owner, or what is below its file, for everyone.
@@ -2349,6 +2399,7 @@ impl Tacita {
             event: None,
             invite: None,
             file: None,
+            poll: None,
             call: None,
             group_call: None,
             outgoing: message.outgoing,
@@ -2378,6 +2429,10 @@ impl Tacita {
                 });
             }
             Content::Spent(_) => shown.spent = true,
+            Content::Poll(poll) => {
+                poll.question().clone_into(&mut shown.text);
+                shown.poll = Some(tally(&poll, &message.votes, name));
+            }
             Content::Later => shown.later = true,
             Content::Deleted => shown.deleted = true,
             Content::GroupInvite(group, name) => {
@@ -2495,6 +2550,31 @@ fn reactions(all: Vec<acts::Reaction>, name: impl Fn(&Identity) -> String) -> Ve
     }
     shown.sort_by_key(|reaction| std::cmp::Reverse(reaction.count));
     shown
+}
+
+/// What everyone has chosen.
+fn tally(poll: &poll::Poll, votes: &[acts::Vote], name: impl Fn(&Identity) -> String) -> Poll {
+    let count = |chosen: &dyn Fn(&acts::Vote) -> bool| {
+        let count = votes.iter().filter(|vote| chosen(vote)).count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    };
+    let option = |(place, text): (usize, &String)| {
+        let those = votes.iter().filter(|vote| vote.choices.has(place));
+        PollOption {
+            text: text.clone(),
+            count: count(&|vote| vote.choices.has(place)),
+            yours: those.clone().any(|vote| vote.ours),
+            people: those
+                .filter_map(|vote| vote.sender.as_ref())
+                .map(&name)
+                .collect(),
+        }
+    };
+    Poll {
+        options: poll.options().iter().enumerate().map(option).collect(),
+        multiple: poll.multiple(),
+        voters: count(&|vote| vote.choices != Choices::default()),
+    }
 }
 
 fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> ChatFile {

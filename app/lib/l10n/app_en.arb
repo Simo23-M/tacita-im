@@ -1169,5 +1169,50 @@
         "type": "int"
       }
     }
+  },
+  "poll": "Poll",
+  "pollQuestion": "Question",
+  "pollOptions": "Answers",
+  "pollOptionHint": "Answer {number}",
+  "pollRepeated": "Two answers are the same.",
+  "pollMultiple": "More than one answer each",
+  "pollOpen": "Everyone in the chat sees who chose what. The question cannot be changed later.",
+  "pollOne": "Choose one",
+  "pollMany": "Choose one or more",
+  "pollNobody": "Nobody has voted yet",
+  "pollVoters": "{count, plural, one{1 person has voted} other{{count} people have voted}}",
+  "pollVotes": "Votes",
+  "pollOption": "{count, plural, one{{text}: 1 vote} other{{text}: {count} votes}}",
+  "pollPreview": "Poll: {question}",
+  "@pollOptionHint": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "@pollVoters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@pollOption": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@pollPreview": {
+    "placeholders": {
+      "question": {
+        "type": "String"
+      }
+    }
   }
 }

@@ -291,6 +291,13 @@ fn show_received(content: &Content) {
         Content::Once(..) | Content::Spent(_) => {
             println!("* Sent you a photo to open once, which only the app can show");
         }
+        Content::Poll(poll) => {
+            println!("* Asks, and only the app can answer:");
+            println!("> {}", printable(poll.question()));
+            for option in poll.options() {
+                println!("  - {}", printable(option));
+            }
+        }
         Content::Later => println!("* Sent you something that only a later version can show"),
         Content::CallRecord(_) | Content::GroupCallRecord(_) => show_call(),
         _ => {}

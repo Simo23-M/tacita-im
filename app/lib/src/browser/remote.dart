@@ -277,6 +277,22 @@ class RemoteTacita implements Tacita {
   }) => _ask('send', [chat, text, answers, mentions]);
 
   @override
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  }) => _ask('sendPoll', [chat, question, options, multiple, answers]);
+
+  @override
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  }) => _ask('vote', [chat, message, choices]);
+
+  @override
   Future<void> edit({
     required String chat,
     required int message,

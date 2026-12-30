@@ -47,6 +47,13 @@ void main() {
       forwarded: true,
       mentions: const ['Dan', 'Eve'],
       mentionsYou: true,
+      poll: const Poll(
+        options: [
+          PollOption(text: 'a', count: 3, yours: true, people: ['Dan']),
+        ],
+        multiple: true,
+        voters: 4,
+      ),
       lasting: 60,
       reactions: const [
         Reaction(emoji: '👍', count: 2, yours: true, people: ['Bob']),

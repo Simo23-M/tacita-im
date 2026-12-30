@@ -36,6 +36,7 @@ There are no dates. A phase ends when its exit criterion is met.
   [deleted and reacted to](adr/0043-acts.md), or [disappear](adr/0044-disappearing-and-locking.md)
   by themselves, and a code can close the app. They can be
   [edited, forwarded, searched and copied to a file](adr/0045-finding-and-keeping.md).
+  A chat can also [vote](adr/0046-polls.md).
 - **Phase 5, in advance:** the chats of a phone in a [browser](adr/0033-browser.md).
 
 Until the audit is complete, Tacita is experimental and must say so in the app.

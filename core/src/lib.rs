@@ -39,6 +39,7 @@ pub mod invite;
 pub mod mailbox;
 pub mod media;
 pub mod nickname;
+pub mod poll;
 mod random;
 pub mod recovery;
 mod request;

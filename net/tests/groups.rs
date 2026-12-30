@@ -9,6 +9,7 @@ use tacita_core::client::groups::{Group, GroupChange};
 use tacita_core::client::{Chat, Client};
 use tacita_core::content::Content;
 use tacita_core::device::ConversationId;
+use tacita_core::poll::{Choices, Poll};
 use tacita_net::messenger::Error;
 use tacita_net::relay;
 use tacita_relay::tls::RelayKey;
@@ -156,7 +157,7 @@ fn a_relay_without_slots_is_recognised() {
 }
 
 #[test]
-fn a_text_is_corrected_and_calls_someone() {
+fn a_group_corrects_calls_and_votes() {
     let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
     let (alice, bob) = (User::new(), User::new());
     connect(&relay, &alice, &bob);
@@ -187,6 +188,27 @@ fn a_text_is_corrected_and_calls_someone() {
         .unwrap();
     until("the correction", || {
         texts(&bob, &id) == ["@Bob a che ora domani?"]
+    });
+
+    let options = ["7".into(), "8".into()];
+    let poll = Poll::new("A che ora?", &options, false).unwrap();
+    alice.messenger.ask(&id, poll, None).unwrap();
+    let poll_of = |user: &User| {
+        let last = entry(user).unwrap().last;
+        last.filter(|it| matches!(it.content.body(), Content::Poll(_)))
+    };
+    until("the question", || poll_of(&bob).is_some());
+    let asked = poll_of(&bob).unwrap().number;
+    let choice = Choices::new(&[1]).unwrap();
+    bob.messenger
+        .change(|client| client.vote(&id, asked, choice))
+        .unwrap();
+    until("Bob's vote", || {
+        poll_of(&alice)
+            .unwrap()
+            .votes
+            .iter()
+            .any(|vote| vote.choices == choice && vote.sender.as_ref() == Some(&called.identity))
     });
 
     // It goes also to the chat that they have without the others.

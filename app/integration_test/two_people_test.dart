@@ -438,6 +438,21 @@ void main() {
     expect(found.map((it) => it.chat), unorderedEquals([group, chat]));
     expect(found.where((it) => it.message.forwarded).single.chat, chat);
 
+    // He asks something, and Alice answers with a touch.
+    await bob.sendPoll(
+      chat: group,
+      question: 'dove?',
+      options: ['mare', 'monti'],
+      multiple: false,
+    );
+    await waitFor(find.text('monti'));
+    await tester.tap(find.text('monti'));
+    await untilBob(() async {
+      final asked = await bob.messages(chat: group, limit: 1);
+      final options = asked.single.poll!.options;
+      return options.map((it) => it.count).join() == '01' ? true : null;
+    });
+
     // His chats can be read again somewhere else, with the key of the copy.
     final copy = '${Directory.systemTemp.createTempSync().path}/copy';
     final key = await bob.backUp(path: copy, withFiles: true);

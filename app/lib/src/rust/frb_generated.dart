@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2106757397;
+  int get rustContentHash => -1497269066;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -567,6 +567,15 @@ abstract class RustLibApi extends BaseApi {
     int? once,
   });
 
+  Future<void> crateApiTacitaSendPoll({
+    required Tacita that,
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  });
+
   Future<void> crateApiTacitaSendSticker({
     required Tacita that,
     required String chat,
@@ -674,6 +683,13 @@ abstract class RustLibApi extends BaseApi {
   Stream<AppUpdate> crateApiTacitaUpdates({required Tacita that});
 
   Future<UserState> crateApiTacitaUser({required Tacita that});
+
+  Future<void> crateApiTacitaVote({
+    required Tacita that,
+    required String chat,
+    required int message,
+    required List<int> choices,
+  });
 
   List<String> crateApiCoreTroubles();
 
@@ -4497,6 +4513,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaSendPoll({
+    required Tacita that,
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          sse_encode_String(question, serializer);
+          sse_encode_list_String(options, serializer);
+          sse_encode_bool(multiple, serializer);
+          sse_encode_opt_CastedPrimitive_i_64(answers, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 104,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaSendPollConstMeta,
+        argValues: [that, chat, question, options, multiple, answers],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaSendPollConstMeta => const TaskConstMeta(
+    debugName: "Tacita_send_poll",
+    argNames: ["that", "chat", "question", "options", "multiple", "answers"],
+  );
+
+  @override
   Future<void> crateApiTacitaSendSticker({
     required Tacita that,
     required String chat,
@@ -4517,7 +4578,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 105,
             port: port_,
           );
         },
@@ -4556,7 +4617,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 106,
             port: port_,
           );
         },
@@ -4593,7 +4654,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 107,
             port: port_,
           );
         },
@@ -4630,7 +4691,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 108,
             port: port_,
           );
         },
@@ -4672,7 +4733,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 108,
+            funcId: 109,
             port: port_,
           );
         },
@@ -4710,7 +4771,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 109,
+            funcId: 110,
             port: port_,
           );
         },
@@ -4749,7 +4810,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 110,
+            funcId: 111,
             port: port_,
           );
         },
@@ -4788,7 +4849,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 111,
+            funcId: 112,
             port: port_,
           );
         },
@@ -4825,7 +4886,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 112,
+            funcId: 113,
             port: port_,
           );
         },
@@ -4863,7 +4924,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 113,
+            funcId: 114,
             port: port_,
           );
         },
@@ -4901,7 +4962,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 114,
+            funcId: 115,
             port: port_,
           );
         },
@@ -4940,7 +5001,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 115,
+            funcId: 116,
             port: port_,
           );
         },
@@ -4973,7 +5034,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 116,
+            funcId: 117,
           )!;
         },
         codec: SseCodec(
@@ -5009,7 +5070,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 118,
             port: port_,
           );
         },
@@ -5046,7 +5107,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 119,
             port: port_,
           );
         },
@@ -5079,7 +5140,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 120,
             port: port_,
           );
         },
@@ -5116,7 +5177,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 120,
+            funcId: 121,
             port: port_,
           );
         },
@@ -5153,7 +5214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 122,
           )!;
         },
         codec: SseCodec(
@@ -5189,7 +5250,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 123,
             port: port_,
           );
         },
@@ -5226,7 +5287,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 124,
             port: port_,
           );
         },
@@ -5262,7 +5323,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 124,
+              funcId: 125,
               port: port_,
             );
           },
@@ -5297,7 +5358,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 125,
+            funcId: 126,
             port: port_,
           );
         },
@@ -5316,6 +5377,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Tacita_user", argNames: ["that"]);
 
   @override
+  Future<void> crateApiTacitaVote({
+    required Tacita that,
+    required String chat,
+    required int message,
+    required List<int> choices,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          sse_encode_CastedPrimitive_i_64(message, serializer);
+          sse_encode_list_prim_u_32_loose(choices, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 127,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaVoteConstMeta,
+        argValues: [that, chat, message, choices],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaVoteConstMeta => const TaskConstMeta(
+    debugName: "Tacita_vote",
+    argNames: ["that", "chat", "message", "choices"],
+  );
+
+  @override
   List<String> crateApiCoreTroubles() {
     return handler.executeSync(
       SyncTask(
@@ -5324,7 +5426,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 126,
+            funcId: 128,
           )!;
         },
         codec: SseCodec(
@@ -5350,7 +5452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 127,
+            funcId: 129,
             port: port_,
           );
         },
@@ -5592,6 +5694,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Poll dco_decode_box_autoadd_poll(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_poll(raw);
+  }
+
+  @protected
   Problem dco_decode_box_autoadd_problem(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_problem(raw);
@@ -5713,8 +5821,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessage dco_decode_chat_message(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 23)
-      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
+    if (arr.length != 24)
+      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
     return ChatMessage(
       number: dco_decode_CastedPrimitive_i_64(arr[0]),
       known: dco_decode_bool(arr[1]),
@@ -5724,21 +5832,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       event: dco_decode_opt_box_autoadd_group_event(arr[5]),
       invite: dco_decode_opt_box_autoadd_group_invite(arr[6]),
       file: dco_decode_opt_box_autoadd_chat_file(arr[7]),
-      spent: dco_decode_bool(arr[8]),
-      later: dco_decode_bool(arr[9]),
-      deleted: dco_decode_bool(arr[10]),
-      edited: dco_decode_bool(arr[11]),
-      forwarded: dco_decode_bool(arr[12]),
-      mentions: dco_decode_list_String(arr[13]),
-      mentionsYou: dco_decode_bool(arr[14]),
-      lasting: dco_decode_u_32(arr[15]),
-      reactions: dco_decode_list_reaction(arr[16]),
-      call: dco_decode_opt_box_autoadd_past_call(arr[17]),
-      groupCall: dco_decode_opt_box_autoadd_past_group_call(arr[18]),
-      outgoing: dco_decode_bool(arr[19]),
-      waiting: dco_decode_bool(arr[20]),
-      arrived: dco_decode_opt_box_autoadd_bool(arr[21]),
-      time: dco_decode_CastedPrimitive_i_64(arr[22]),
+      poll: dco_decode_opt_box_autoadd_poll(arr[8]),
+      spent: dco_decode_bool(arr[9]),
+      later: dco_decode_bool(arr[10]),
+      deleted: dco_decode_bool(arr[11]),
+      edited: dco_decode_bool(arr[12]),
+      forwarded: dco_decode_bool(arr[13]),
+      mentions: dco_decode_list_String(arr[14]),
+      mentionsYou: dco_decode_bool(arr[15]),
+      lasting: dco_decode_u_32(arr[16]),
+      reactions: dco_decode_list_reaction(arr[17]),
+      call: dco_decode_opt_box_autoadd_past_call(arr[18]),
+      groupCall: dco_decode_opt_box_autoadd_past_group_call(arr[19]),
+      outgoing: dco_decode_bool(arr[20]),
+      waiting: dco_decode_bool(arr[21]),
+      arrived: dco_decode_opt_box_autoadd_bool(arr[22]),
+      time: dco_decode_CastedPrimitive_i_64(arr[23]),
     );
   }
 
@@ -6131,6 +6240,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PollOption> dco_decode_list_poll_option(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_poll_option).toList();
+  }
+
+  @protected
+  List<int> dco_decode_list_prim_u_32_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<int>;
+  }
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint32List;
+  }
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<int>;
@@ -6298,6 +6425,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Poll? dco_decode_opt_box_autoadd_poll(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_poll(raw);
+  }
+
+  @protected
   Problem? dco_decode_opt_box_autoadd_problem(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_problem(raw);
@@ -6394,6 +6527,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Place dco_decode_place(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return Place.values[raw as int];
+  }
+
+  @protected
+  Poll dco_decode_poll(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return Poll(
+      options: dco_decode_list_poll_option(arr[0]),
+      multiple: dco_decode_bool(arr[1]),
+      voters: dco_decode_u_32(arr[2]),
+    );
+  }
+
+  @protected
+  PollOption dco_decode_poll_option(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return PollOption(
+      text: dco_decode_String(arr[0]),
+      count: dco_decode_u_32(arr[1]),
+      yours: dco_decode_bool(arr[2]),
+      people: dco_decode_list_String(arr[3]),
+    );
   }
 
   @protected
@@ -6789,6 +6949,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Poll sse_decode_box_autoadd_poll(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_poll(deserializer));
+  }
+
+  @protected
   Problem sse_decode_box_autoadd_problem(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_problem(deserializer));
@@ -6940,6 +7106,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_event = sse_decode_opt_box_autoadd_group_event(deserializer);
     var var_invite = sse_decode_opt_box_autoadd_group_invite(deserializer);
     var var_file = sse_decode_opt_box_autoadd_chat_file(deserializer);
+    var var_poll = sse_decode_opt_box_autoadd_poll(deserializer);
     var var_spent = sse_decode_bool(deserializer);
     var var_later = sse_decode_bool(deserializer);
     var var_deleted = sse_decode_bool(deserializer);
@@ -6966,6 +7133,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       event: var_event,
       invite: var_invite,
       file: var_file,
+      poll: var_poll,
       spent: var_spent,
       later: var_later,
       deleted: var_deleted,
@@ -7452,6 +7620,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PollOption> sse_decode_list_poll_option(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PollOption>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_poll_option(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint32List(len_);
+  }
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint32List(len_);
+  }
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -7728,6 +7922,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Poll? sse_decode_opt_box_autoadd_poll(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_poll(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Problem? sse_decode_opt_box_autoadd_problem(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -7849,6 +8054,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return Place.values[inner];
+  }
+
+  @protected
+  Poll sse_decode_poll(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_options = sse_decode_list_poll_option(deserializer);
+    var var_multiple = sse_decode_bool(deserializer);
+    var var_voters = sse_decode_u_32(deserializer);
+    return Poll(
+      options: var_options,
+      multiple: var_multiple,
+      voters: var_voters,
+    );
+  }
+
+  @protected
+  PollOption sse_decode_poll_option(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_count = sse_decode_u_32(deserializer);
+    var var_yours = sse_decode_bool(deserializer);
+    var var_people = sse_decode_list_String(deserializer);
+    return PollOption(
+      text: var_text,
+      count: var_count,
+      yours: var_yours,
+      people: var_people,
+    );
   }
 
   @protected
@@ -8275,6 +8508,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_poll(Poll self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_poll(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_problem(Problem self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_problem(self, serializer);
@@ -8386,6 +8625,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_group_event(self.event, serializer);
     sse_encode_opt_box_autoadd_group_invite(self.invite, serializer);
     sse_encode_opt_box_autoadd_chat_file(self.file, serializer);
+    sse_encode_opt_box_autoadd_poll(self.poll, serializer);
     sse_encode_bool(self.spent, serializer);
     sse_encode_bool(self.later, serializer);
     sse_encode_bool(self.deleted, serializer);
@@ -8777,6 +9017,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_poll_option(
+    List<PollOption> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_poll_option(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_prim_u_32_loose(
+    List<int> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint32List(
+      self is Uint32List ? self : Uint32List.fromList(self),
+    );
+  }
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_loose(
     List<int> self,
     SseSerializer serializer,
@@ -9059,6 +9333,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_poll(Poll? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_poll(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_problem(
     Problem? self,
     SseSerializer serializer,
@@ -9174,6 +9458,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_place(Place self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_poll(Poll self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_poll_option(self.options, serializer);
+    sse_encode_bool(self.multiple, serializer);
+    sse_encode_u_32(self.voters, serializer);
+  }
+
+  @protected
+  void sse_encode_poll_option(PollOption self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_u_32(self.count, serializer);
+    sse_encode_bool(self.yours, serializer);
+    sse_encode_list_String(self.people, serializer);
   }
 
   @protected
@@ -9986,6 +10287,23 @@ class TacitaImpl extends RustOpaque implements Tacita {
     once: once,
   );
 
+  /// Asks a question to everyone in a chat, with 2 to 12 different answers. `answers` as in
+  /// [`Tacita::send`].
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  }) => RustLib.instance.api.crateApiTacitaSendPoll(
+    that: this,
+    chat: chat,
+    question: question,
+    options: options,
+    multiple: multiple,
+    answers: answers,
+  );
+
   Future<void> sendSticker({
     required String chat,
     required int id,
@@ -10116,4 +10434,17 @@ class TacitaImpl extends RustOpaque implements Tacita {
 
   Future<UserState> user() =>
       RustLib.instance.api.crateApiTacitaUser(that: this);
+
+  /// Chooses among the answers of a poll, by their places, instead of what was chosen
+  /// before. None at all takes it back.
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  }) => RustLib.instance.api.crateApiTacitaVote(
+    that: this,
+    chat: chat,
+    message: message,
+    choices: choices,
+  );
 }

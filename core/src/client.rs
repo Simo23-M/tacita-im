@@ -47,11 +47,12 @@ use crate::domain::{self, Verify};
 use crate::extras::{Extras, MAX_MENTIONS};
 use crate::invite::Invite;
 use crate::mailbox::{Destination, Mailbox, RetiredQueue};
+use crate::poll::Poll;
 use crate::store::{Store, Transaction};
 use crate::sync::Sync;
 use crate::{Error, Result};
 
-use acts::Reaction;
+use acts::{Reaction, Vote};
 use calls::{IncomingCall, OpenCall};
 use company::Company;
 use files::FileState;
@@ -136,6 +137,8 @@ pub struct Message {
     pub file: Option<FileState>,
     /// At most one for each person.
     pub reactions: Vec<Reaction>,
+    /// The same, if it is a poll.
+    pub votes: Vec<Vote>,
 }
 
 /// One entry in the list of chats. It starts as an invite that nobody has used, or as a
@@ -495,6 +498,22 @@ impl Client {
             let mentions = present(db, conversation, mentions)?;
             if !mentions.is_empty() {
                 content = content.with_extras(|extras| extras.mentions = mentions);
+            }
+            send(db, conversation, content)
+        })
+    }
+
+    /// Asks a question to everyone in a chat, perhaps in answer to a message. Like texts.
+    pub fn ask(
+        &mut self,
+        conversation: &ConversationId,
+        poll: Poll,
+        answers: Option<i64>,
+    ) -> Result<()> {
+        self.store.transaction(|db| {
+            let mut content = Content::Poll(poll);
+            if let Some(number) = answers {
+                content = answering(db, conversation, number, content)?;
             }
             send(db, conversation, content)
         })
@@ -909,6 +928,7 @@ fn handle_unless_wrong(
         | Content::Reply(..)
         | Content::With(..)
         | Content::Once(..)
+        | Content::Poll(_)
         | Content::Later
         | Content::GroupInvite(..)
             if !company::may_write(db, &conversation)? =>
@@ -946,6 +966,7 @@ fn handle_unless_wrong(
         | Content::Reply(..)
         | Content::With(..)
         | Content::Once(..)
+        | Content::Poll(_)
         | Content::Later => {
             let there = keep(db, &conversation, Author::Peer, &content, id)?;
             receipts::owe(db, &conversation, id)?;
@@ -981,6 +1002,7 @@ fn record_by_us(
         | Content::Reply(..)
         | Content::With(..)
         | Content::Once(..)
+        | Content::Poll(_)
         | Content::Later
         | Content::GroupInvite(..)) => {
             // Whoever sends it has no reason to look at it again.
@@ -1065,17 +1087,24 @@ fn read_until(
                 edited,
                 file: file.transpose()?,
                 reactions: Vec::new(),
+                votes: Vec::new(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
     messages.reverse();
     if let [first, .., last] | [first @ last] = &messages[..] {
         let (first, last) = (first.number, last.number);
-        for (number, reaction) in acts::reactions(db, conversation, first, last)? {
+        let place = |messages: &[Message], number| {
             let place = messages.binary_search_by_key(&number, |message| message.number);
-            messages[place.map_err(|_| Error::Damaged)?]
-                .reactions
-                .push(reaction);
+            place.map_err(|_| Error::Damaged)
+        };
+        for (number, reaction) in acts::reactions(db, conversation, first, last)? {
+            let place = place(&messages, number)?;
+            messages[place].reactions.push(reaction);
+        }
+        for (number, vote) in acts::votes(db, conversation, first, last)? {
+            let place = place(&messages, number)?;
+            messages[place].votes.push(vote);
         }
     }
     Ok(messages)
@@ -1173,9 +1202,7 @@ fn delete_conversation(
     device.delete_conversation(conversation)?;
     files::forget(db, conversation)?;
     profile::forget(db, conversation)?;
-    let sql = "DELETE FROM reactions WHERE message IN
-               (SELECT number FROM messages WHERE conversation = ?1)";
-    db.sql.execute(sql, [id])?;
+    acts::forget_all_answers(db, conversation)?;
     db.sql
         .execute("DELETE FROM early_acts WHERE conversation = ?1", [id])?;
     db.sql
@@ -1297,6 +1324,7 @@ fn enqueue(db: &Transaction, conversation: &ConversationId, content: &Content) -
         Content::Text(_)
             | Content::Media(_)
             | Content::Once(..)
+            | Content::Poll(_)
             | Content::GroupInvite(..)
             | Content::Call(_)
             | Content::Act(..)

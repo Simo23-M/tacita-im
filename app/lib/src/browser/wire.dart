@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 9;
+const wireVersion = 10;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -55,6 +55,7 @@ class Fields {
 
   /// JavaScript has one kind of number only.
   int integer() => next<num>().toInt();
+  List<int> integers() => [for (final item in list<num>()) item.toInt()];
   int? maybeInteger() => next<num?>()?.toInt();
 
   List<T> list<T>() => [for (final item in next<List<Object?>>()) item as T];
@@ -170,6 +171,7 @@ final _shapes = <_Shape<Object>>[
       it.event,
       it.invite,
       it.file,
+      it.poll,
       it.spent,
       it.later,
       it.deleted,
@@ -195,6 +197,7 @@ final _shapes = <_Shape<Object>>[
       event: from.next(),
       invite: from.next(),
       file: from.next(),
+      poll: from.next(),
       spent: from.next(),
       later: from.next(),
       deleted: from.next(),
@@ -210,6 +213,23 @@ final _shapes = <_Shape<Object>>[
       waiting: from.next(),
       arrived: from.next(),
       time: from.integer(),
+    ),
+  ),
+  _Shape<Poll>(
+    (it) => [it.options, it.multiple, it.voters],
+    (from) => Poll(
+      options: from.list(),
+      multiple: from.next(),
+      voters: from.integer(),
+    ),
+  ),
+  _Shape<PollOption>(
+    (it) => [it.text, it.count, it.yours, it.people],
+    (from) => PollOption(
+      text: from.next(),
+      count: from.integer(),
+      yours: from.next(),
+      people: from.list(),
     ),
   ),
   _Shape<Reaction>(

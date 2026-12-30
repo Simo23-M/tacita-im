@@ -1,5 +1,5 @@
-//! What people do with messages that are already in a chat: deleting them, reacting to them.
-//! See ADR 0043.
+//! What people do with messages that are already in a chat: deleting them, reacting to them,
+//! voting. See ADR 0043.
 //!
 //! An act travels like a message, and names the one it is about by its [`MessageId`]. It can
 //! come before that message, if they are from different devices: then it waits.
@@ -11,6 +11,7 @@ use super::{Author, Client, Event, check_writable, devices, dispatch, files, num
 use crate::act::{Act, check_reaction};
 use crate::content::{Content, MessageId};
 use crate::device::{ConversationId, Device, Identity};
+use crate::poll::Choices;
 use crate::store::Transaction;
 use crate::sync::{PastAct, Sync};
 use crate::{Error, Result};
@@ -33,6 +34,16 @@ pub struct Reaction {
     /// In a group, by which other member.
     pub sender: Option<Identity>,
     pub emoji: String,
+}
+
+/// What someone has chosen in a poll, which can be nothing any more.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Vote {
+    /// As in [`Reaction`].
+    pub ours: bool,
+    /// As in [`Reaction`].
+    pub sender: Option<Identity>,
+    pub choices: Choices,
 }
 
 impl<'a> Author<'a> {
@@ -102,6 +113,22 @@ impl Client {
             }
             let version = row.edits.checked_add(1).ok_or(Error::CannotAnswer)?;
             act(db, chat, number, Act::Edit(version, text.to_owned()))
+        })
+    }
+
+    /// Chooses among the answers of a poll, instead of what was chosen before. If there are
+    /// none, takes it back.
+    pub fn vote(&mut self, chat: &ConversationId, number: i64, choices: Choices) -> Result<()> {
+        self.store.transaction(|db| {
+            if !matches!(Row::load(db, number)?.content.body(), Content::Poll(_)) {
+                return Err(Error::CannotAnswer);
+            }
+            let (version, now) = vote_of(db, number, Author::Me)?;
+            if choices == now {
+                return Ok(());
+            }
+            let version = version.checked_add(1).ok_or(Error::CannotAnswer)?;
+            act(db, chat, number, Act::Vote(version, choices))
         })
     }
 }
@@ -238,8 +265,7 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
                 return Err(Error::Rejected);
             }
             files::discard(db, number)?;
-            db.sql
-                .execute("DELETE FROM reactions WHERE message = ?1", [number])?;
+            forget_answers(db, number)?;
             let sql = "UPDATE messages SET content = ?2 WHERE number = ?1";
             db.sql
                 .execute(sql, params![number, Content::Deleted.encode()])?;
@@ -280,6 +306,54 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
             db.sql
                 .execute(sql, params![number, content.encode(), version])?;
         }
+        Act::Vote(version, choices) => {
+            let poll = match row.content.body() {
+                Content::Poll(poll) => poll,
+                Content::Deleted => return Ok(()),
+                _ => return Err(Error::Rejected),
+            };
+            poll.check(*choices)?;
+            // As above, for two devices of whoever votes.
+            if (*version, *choices) <= vote_of(db, number, author)? {
+                return Ok(());
+            }
+            let sql = "INSERT OR REPLACE INTO votes (message, author, version, choices)
+                       VALUES (?1, ?2, ?3, ?4)";
+            db.sql
+                .execute(sql, params![number, author.code(), version, choices.bits()])?;
+        }
+    }
+    Ok(())
+}
+
+/// What someone has chosen in a poll, and for the how manieth time: zero if never.
+fn vote_of(db: &Transaction, number: i64, author: Author) -> Result<(u32, Choices)> {
+    let sql = "SELECT version, choices FROM votes WHERE message = ?1 AND author = ?2";
+    let row = |row: &rusqlite::Row| Ok((row.get(0)?, Choices::from_bits(row.get(1)?)));
+    let vote = db.sql.query_row(sql, params![number, author.code()], row);
+    Ok(vote.optional()?.unwrap_or_default())
+}
+
+/// Removes what people have added to a message.
+fn forget_answers(db: &Transaction, number: i64) -> Result<()> {
+    for sql in [
+        "DELETE FROM reactions WHERE message = ?1",
+        "DELETE FROM votes WHERE message = ?1",
+    ] {
+        db.sql.execute(sql, [number])?;
+    }
+    Ok(())
+}
+
+/// The same for all the messages of a chat.
+pub(super) fn forget_all_answers(db: &Transaction, chat: &ConversationId) -> Result<()> {
+    for sql in [
+        "DELETE FROM reactions WHERE message IN
+         (SELECT number FROM messages WHERE conversation = ?1)",
+        "DELETE FROM votes WHERE message IN
+         (SELECT number FROM messages WHERE conversation = ?1)",
+    ] {
+        db.sql.execute(sql, [chat.as_bytes()])?;
     }
     Ok(())
 }
@@ -314,9 +388,9 @@ pub(super) fn remove(db: &Transaction, number: i64) -> Result<()> {
                    SELECT 1 FROM messages JOIN conversations ON conversation = conversations.id
                    WHERE messages.number = ?1 AND closed)";
     db.sql.execute(sql, [number])?;
+    forget_answers(db, number)?;
     for sql in [
         "UPDATE outbox SET message = NULL WHERE message = ?1",
-        "DELETE FROM reactions WHERE message = ?1",
         "UPDATE conversations SET gone_ours = gone_ours + outgoing,
                                   gone_theirs = gone_theirs + NOT outgoing
          FROM messages WHERE number = ?1 AND conversation = conversations.id",
@@ -339,19 +413,51 @@ pub(super) fn reactions(
     let mut statement = db.sql.prepare(sql)?;
     let rows = statement.query_map(params![chat.as_bytes(), first, last], |row| {
         let author: Vec<u8> = row.get(1)?;
-        let reaction = with_author(&author, |author| {
-            Ok::<_, rusqlite::Error>(Reaction {
-                ours: matches!(author, Author::Me),
-                sender: match author {
-                    Author::Member(identity) => Some(identity.clone()),
-                    Author::Me | Author::Peer => None,
-                },
-                emoji: row.get(2)?,
-            })
-        })?;
-        Ok((row.get(0)?, reaction))
+        let (ours, sender) = who(&author);
+        let emoji = row.get(2)?;
+        Ok((
+            row.get(0)?,
+            Reaction {
+                ours,
+                sender,
+                emoji,
+            },
+        ))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The votes in the polls of a chat between two numbers of messages, the oldest first.
+pub(super) fn votes(
+    db: &Transaction,
+    chat: &ConversationId,
+    first: i64,
+    last: i64,
+) -> Result<Vec<(i64, Vote)>> {
+    let sql = "SELECT message, author, choices FROM votes JOIN messages ON number = message
+               WHERE conversation = ?1 AND number BETWEEN ?2 AND ?3 ORDER BY message, author";
+    let mut statement = db.sql.prepare(sql)?;
+    let rows = statement.query_map(params![chat.as_bytes(), first, last], |row| {
+        let author: Vec<u8> = row.get(1)?;
+        let (ours, sender) = who(&author);
+        let choices = Choices::from_bits(row.get(2)?);
+        let vote = Vote {
+            ours,
+            sender,
+            choices,
+        };
+        Ok((row.get(0)?, vote))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether it is this person, or which member of a group.
+fn who(author: &[u8]) -> (bool, Option<Identity>) {
+    with_author(author, |author| match author {
+        Author::Me => (true, None),
+        Author::Peer => (false, None),
+        Author::Member(identity) => (false, Some(identity.clone())),
+    })
 }
 
 /// Sends what has been done with the messages of a chat to a device that has just had them.
@@ -393,6 +499,20 @@ pub(super) fn each_past(
             message: MessageId::from_bytes(row.get(0)?),
             author: row.get(1)?,
             act: Act::React(row.get(2)?),
+        })?;
+    }
+    let sql = "SELECT messages.id, author, version, choices
+               FROM votes JOIN messages ON number = message
+               WHERE conversation = ?1 AND messages.id IS NOT NULL
+                     AND (?2 OR lasting = 0)
+               ORDER BY message DESC, author";
+    let mut statement = db.sql.prepare(sql)?;
+    let mut rows = statement.query(params![chat.as_bytes(), lasting])?;
+    while let Some(row) = rows.next()? {
+        work(PastAct {
+            message: MessageId::from_bytes(row.get(0)?),
+            author: row.get(1)?,
+            act: Act::Vote(row.get(2)?, Choices::from_bits(row.get(3)?)),
         })?;
     }
     // The message has its last text already. This tells which one it is.

@@ -16,6 +16,7 @@ use crate::extras::Extras;
 use crate::hash::sha256;
 use crate::mailbox::Destination;
 use crate::media::{Kind, MAX_CAPTION, Media, Viewing};
+use crate::poll::Poll;
 use crate::{Error, Result};
 
 const TEXT: u8 = 0;
@@ -37,8 +38,9 @@ const LASTING: u8 = 15;
 const REPLY: u8 = 64;
 const ONCE: u8 = 65;
 const EXTENDED: u8 = 66;
+const POLL: u8 = 67;
 /// Those still free for messages of later versions.
-const FIRST_LATER: u8 = 67;
+const FIRST_LATER: u8 = 68;
 const LAST_LATER: u8 = 127;
 /// Kept in the history of this device. Refused if it arrives from outside.
 const NOTE: u8 = 128;
@@ -132,6 +134,8 @@ pub enum Content {
     Reply(MessageId, Box<Content>),
     /// A photo that can be opened once, and for how long. See ADR 0038.
     Once(Media, Viewing),
+    /// A question for whoever is in the chat, who answer with an act. See ADR 0046.
+    Poll(Poll),
     /// A message from a later version, which this one cannot read. Never sent.
     Later,
     /// What remains of a file that could be opened once. Never sent: each device writes its
@@ -255,7 +259,12 @@ impl Content {
     pub fn is_said(&self) -> bool {
         matches!(
             self.body(),
-            Self::Text(_) | Self::Media(_) | Self::Once(..) | Self::Spent(_) | Self::Later
+            Self::Text(_)
+                | Self::Media(_)
+                | Self::Once(..)
+                | Self::Poll(_)
+                | Self::Spent(_)
+                | Self::Later
         )
     }
 
@@ -353,6 +362,7 @@ impl Content {
                 ONCE,
                 [&[viewing.seconds()], media.encode().as_slice()].concat(),
             ),
+            Self::Poll(poll) => (POLL, poll.encode()),
             Self::Later => (LATER, Vec::new()),
             Self::Spent(kind) => (SPENT, vec![kind.number()]),
             Self::Deleted => (DELETED, Vec::new()),
@@ -449,9 +459,11 @@ impl Content {
                 match Self::decode(body)? {
                     // Without its body there is nothing to answer with.
                     Self::Later => Ok(Self::Later),
-                    body @ (Self::Text(_) | Self::Media(_) | Self::Once(..) | Self::Spent(_)) => {
-                        Ok(Self::Reply(MessageId(*id), Box::new(body)))
-                    }
+                    body @ (Self::Text(_)
+                    | Self::Media(_)
+                    | Self::Once(..)
+                    | Self::Poll(_)
+                    | Self::Spent(_)) => Ok(Self::Reply(MessageId(*id), Box::new(body))),
                     _ => Err(Error::Malformed),
                 }
             }
@@ -469,6 +481,10 @@ impl Content {
                     }
                 }
             }
+            POLL => match Poll::decode(data) {
+                Err(Error::Unsupported) => Ok(Self::Later),
+                poll => poll.map(Self::Poll),
+            },
             LATER | FIRST_LATER..=LAST_LATER => Ok(Self::Later),
             SPENT => match data {
                 &[kind] => Kind::from_number(kind)
@@ -662,6 +678,7 @@ mod tests {
             Content::Text("sì".into()),
             Content::Once(media.clone(), Viewing::UntilClosed),
             Content::Once(media, Viewing::from_seconds(10)),
+            Content::Poll(Poll::new("?", &["a".into(), "b".into()], true).unwrap()),
             Content::Spent(Kind::Photo),
         ];
         for body in bodies {
@@ -731,7 +748,7 @@ mod tests {
         for kind in [ARRIVED, PICTURE, ACT, LASTING] {
             assert!(kind < 64);
         }
-        for kind in [REPLY, ONCE, EXTENDED, FIRST_LATER, LAST_LATER] {
+        for kind in [REPLY, ONCE, EXTENDED, POLL, FIRST_LATER, LAST_LATER] {
             assert!((64..128).contains(&kind));
         }
         assert!(Content::decode(&[63, 1]).err() == Some(Error::Unsupported));

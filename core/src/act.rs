@@ -3,11 +3,13 @@
 //! To add an act, add a variant to [`Act`] and a number below, and then what it does in
 //! `client/acts.rs`. Never reuse a number. Older versions ignore those that they do not know.
 
+use crate::poll::Choices;
 use crate::{Error, Result};
 
 const DELETE: u8 = 0;
 const REACT: u8 = 1;
 const EDIT: u8 = 2;
+const VOTE: u8 = 3;
 
 /// Longest reaction, in bytes. A family with everyone's skin tone takes 41.
 const MAX_REACTION: usize = 64;
@@ -22,6 +24,9 @@ pub enum Act {
     /// Its author writes it again, for the n-th time: the last version wins, in whatever
     /// order they arrive.
     Edit(u32, String),
+    /// The author of the act chooses among the answers of a poll, for the n-th time: as with
+    /// edits, the last version wins. No choice takes it back.
+    Vote(u32, Choices),
 }
 
 impl Act {
@@ -32,6 +37,12 @@ impl Act {
             Self::Edit(version, text) => {
                 [&[EDIT], &version.to_be_bytes()[..], text.as_bytes()].concat()
             }
+            Self::Vote(version, choices) => [
+                &[VOTE],
+                &version.to_be_bytes()[..],
+                &choices.bits().to_be_bytes(),
+            ]
+            .concat(),
         }
     }
 
@@ -53,6 +64,18 @@ impl Act {
                     // That is how it was at first.
                     0 => Err(Error::Malformed),
                     _ => Ok(Self::Edit(version, text.to_owned())),
+                }
+            }
+            VOTE => {
+                let (version, choices) = data.split_first_chunk().ok_or(Error::Malformed)?;
+                let version = u32::from_be_bytes(*version);
+                let choices = choices.try_into().map_err(|_| Error::Malformed)?;
+                match version {
+                    0 => Err(Error::Malformed),
+                    _ => {
+                        let choices = Choices::from_bits(u32::from_be_bytes(choices));
+                        Ok(Self::Vote(version, choices))
+                    }
                 }
             }
             _ => Err(Error::Unsupported),
@@ -92,6 +115,7 @@ mod tests {
             Act::React("👍🏽".into()),
             Act::React("".into()),
             Act::Edit(7, "così".into()),
+            Act::Vote(2, Choices::new(&[0, 11]).unwrap()),
         ] {
             assert!(Act::decode(&act.encode()) == Ok(act));
         }
@@ -100,6 +124,8 @@ mod tests {
         assert!(Act::decode(&[REACT, 0xff]).err() == Some(Error::Malformed));
         assert!(Act::decode(&[EDIT, 0, 0, 0]).err() == Some(Error::Malformed));
         assert!(Act::decode(&[EDIT, 0, 0, 0, 0, 65]).err() == Some(Error::Malformed));
+        assert!(Act::decode(&[VOTE, 0, 0, 0, 0, 0, 0, 0, 1]).err() == Some(Error::Malformed));
+        assert!(Act::decode(&[VOTE, 0, 0, 0, 1, 1]).err() == Some(Error::Malformed));
         assert!(Act::decode(&[99]).err() == Some(Error::Unsupported));
     }
 

@@ -20,6 +20,7 @@ import '../mention.dart';
 import '../message_menu.dart';
 import '../model.dart';
 import '../playback.dart';
+import '../poll_view.dart';
 import '../player.dart';
 import '../reactions.dart';
 import '../readable_text.dart';
@@ -32,6 +33,7 @@ import '../system.dart';
 import '../theme.dart';
 import 'chats.dart';
 import 'details.dart';
+import 'new_poll.dart';
 import 'group.dart';
 import 'once.dart';
 import 'send_file.dart';
@@ -967,6 +969,19 @@ class _ConversationState extends State<_Conversation> {
                       onSticker: _sending
                           ? null
                           : () => unawaited(_sendSticker()),
+                      onPoll: _sending
+                          ? null
+                          : () => unawaited(
+                              _review(
+                                Navigator.of(context),
+                                MaterialPageRoute<bool>(
+                                  builder: (_) => NewPollScreen(
+                                    chat: widget.id,
+                                    answers: _answering?.number,
+                                  ),
+                                ),
+                              ),
+                            ),
                     ),
                   Expanded(
                     child: Focus(
@@ -1127,6 +1142,7 @@ class _Attach extends StatelessWidget {
     required this.onVideoNote,
     required this.onFile,
     required this.onSticker,
+    required this.onPoll,
   });
 
   final VoidCallback? onPicture;
@@ -1135,6 +1151,7 @@ class _Attach extends StatelessWidget {
   /// Missing where there is no camera to use.
   final VoidCallback? onVideoNote;
   final VoidCallback? onSticker;
+  final VoidCallback? onPoll;
 
   @override
   Widget build(BuildContext context) {
@@ -1161,6 +1178,11 @@ class _Attach extends StatelessWidget {
           leadingIcon: const Icon(Icons.emoji_emotions_outlined),
           onPressed: onSticker,
           child: Text(strings.sticker),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.ballot_outlined),
+          onPressed: onPoll,
+          child: Text(strings.poll),
         ),
       ],
       builder: (context, menu, _) => IconButton(
@@ -1666,6 +1688,12 @@ class _Bubble extends StatelessWidget {
                       );
                     },
                   ),
+                ),
+              if (message.poll case final poll?)
+                PollView(
+                  poll,
+                  other: other,
+                  onVote: actions.vote(context, message),
                 ),
             ],
           ),

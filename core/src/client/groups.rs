@@ -709,6 +709,7 @@ impl Membership {
             | Content::Reply(..)
             | Content::With(..)
             | Content::Once(..)
+            | Content::Poll(_)
             | Content::Later => {
                 let there = keep(db, &self.id, Author::Member(&author), &content, id)?;
                 arrival(self.id.clone(), content, there)

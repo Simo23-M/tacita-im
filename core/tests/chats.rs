@@ -16,6 +16,7 @@ use tacita_core::client::{Chat, Client, Event, Message};
 use tacita_core::content::Content;
 use tacita_core::device::ConversationId;
 use tacita_core::media::{About, Format, Kind};
+use tacita_core::poll::{Choices, Poll};
 use world::{World, relay};
 
 const ANN: usize = 0;
@@ -512,4 +513,143 @@ fn a_copy_without_files_says_that_they_are_not_there() {
     world.write(BOB, CARL, "ti leggo");
     world.run();
     assert_eq!(world.with(BOB, CARL), ["nuova", ">ti leggo"]);
+}
+
+fn poll(multiple: bool) -> Poll {
+    let options = ["Mare", "Montagna", "Città"].map(str::to_owned);
+    Poll::new("Dove andiamo?", &options, multiple).unwrap()
+}
+
+/// Some of what happens is written in the chat after it.
+fn last_poll(world: &mut World, device: usize, chat: &Chat) -> Message {
+    let history = world.history(device, chat).into_iter();
+    let mut polls = history.filter(|it| matches!(it.content.body(), Content::Poll(_)));
+    polls.next_back().unwrap()
+}
+
+/// What each has chosen in the last poll of a chat, in order: `>` before one's own.
+fn tally(world: &mut World, device: usize, chat: &Chat) -> Vec<String> {
+    let message = last_poll(world, device, chat);
+    let Content::Poll(poll) = message.content.body() else {
+        panic!("not a poll");
+    };
+    let mut votes: Vec<_> = message
+        .votes
+        .iter()
+        .map(|vote| {
+            let chosen = (0..poll.options().len()).filter(|place| vote.choices.has(*place));
+            let chosen: Vec<_> = chosen.map(|place| poll.options()[place].as_str()).collect();
+            format!("{}{}", if vote.ours { ">" } else { "" }, chosen.join("+"))
+        })
+        .collect();
+    votes.sort();
+    votes
+}
+
+fn vote(world: &mut World, device: usize, chat: &Chat, places: &[usize]) -> Result<(), Error> {
+    let number = last_poll(world, device, chat).number;
+    world.clients[device].vote(id(chat), number, Choices::new(places)?)
+}
+
+#[test]
+fn a_group_votes_and_everyone_counts_the_same() {
+    let mut world = friends();
+    let group = world.group(ANN);
+    world.clients[ANN]
+        .ask(id(&group), poll(false), None)
+        .unwrap();
+    world.run();
+    for (device, place) in [(ANN, 0), (BOB, 1), (CARL, 1)] {
+        vote(&mut world, device, &group, &[place]).unwrap();
+    }
+    world.run();
+    assert_eq!(
+        tally(&mut world, ANN, &group),
+        [">Mare", "Montagna", "Montagna"]
+    );
+    // Bob changes his mind, and Carl takes it back.
+    vote(&mut world, BOB, &group, &[2]).unwrap();
+    vote(&mut world, CARL, &group, &[]).unwrap();
+    world.run();
+    assert_eq!(tally(&mut world, ANN, &group), ["", ">Mare", "Città"]);
+    assert_eq!(tally(&mut world, CARL, &group), [">", "Città", "Mare"]);
+    let voters = last(&mut world, CARL, &group).votes;
+    assert_eq!(voters.iter().filter(|it| it.sender.is_some()).count(), 2);
+
+    for wrong in [&[0, 1][..], &[3]] {
+        let refused = vote(&mut world, ANN, &group, wrong);
+        assert_eq!(refused, Err(Error::CannotAnswer));
+    }
+    // The question stays the one that they have answered.
+    let number = last(&mut world, ANN, &group).number;
+    let refused = world.clients[ANN].edit(id(&group), number, "Quando?");
+    assert_eq!(refused, Err(Error::CannotAnswer));
+    let bob = world.chat(ANN, BOB).queue;
+    assert!(world.clients[ANN].forward(number, &[bob]).is_err());
+    assert_eq!(
+        world.clients[CARL].search("citta", None, 9).unwrap().len(),
+        1
+    );
+
+    world.clients[ANN]
+        .delete_message(id(&group), number)
+        .unwrap();
+    world.run();
+    let left = last(&mut world, BOB, &group);
+    assert!(left.content == Content::Deleted && left.votes.is_empty());
+    let late = world.clients[BOB].vote(id(&group), left.number, Choices::new(&[0]).unwrap());
+    assert_eq!(late, Err(Error::CannotAnswer));
+}
+
+#[test]
+fn votes_follow_a_person_on_every_device_and_in_a_copy() {
+    let mut world = World::new(3);
+    world.connect(ANN, BOB);
+    let (ann, bob) = (world.chat(ANN, BOB), world.chat(BOB, ANN));
+    world.write(BOB, ANN, "che si fa?");
+    world.run();
+    let asked = last(&mut world, ANN, &ann).number;
+    world.clients[ANN]
+        .ask(id(&ann), poll(true), Some(asked))
+        .unwrap();
+    world.run();
+    assert!(last(&mut world, BOB, &bob).content.answers().is_some());
+    vote(&mut world, ANN, &ann, &[0, 2]).unwrap();
+    vote(&mut world, BOB, &bob, &[1]).unwrap();
+    world.run();
+    let all = [">Mare+Città", "Montagna"];
+    assert_eq!(tally(&mut world, ANN, &ann), all);
+
+    // A new device knows them, and those that it gives come after.
+    let pc = CARL;
+    world.link(ANN, pc);
+    // With it the chat goes on in a group of devices.
+    let (ann, bob) = (world.chat(ANN, BOB), world.chat(BOB, ANN));
+    let there = world.chat(pc, BOB);
+    assert_eq!(tally(&mut world, pc, &there), all);
+    vote(&mut world, pc, &there, &[2]).unwrap();
+    world.run();
+    for (device, chat) in [(ANN, &ann), (pc, &there)] {
+        assert_eq!(tally(&mut world, device, chat), [">Città", "Montagna"]);
+    }
+    assert_eq!(tally(&mut world, BOB, &bob), [">Montagna", "Città"]);
+
+    // Both at once: they agree on one.
+    vote(&mut world, pc, &there, &[0]).unwrap();
+    vote(&mut world, ANN, &ann, &[1]).unwrap();
+    world.run();
+    let agreed = tally(&mut world, ANN, &ann);
+    assert_eq!(tally(&mut world, pc, &there), agreed);
+
+    let (file, key) = copy(&mut world.clients[ANN], false);
+    let mut reader = World::new(1);
+    let found = reader.clients[ANN].restore(&file[..], &key);
+    assert_eq!(found, restored(1, 0));
+    let chat = reader.clients[ANN].chats().unwrap().remove(0);
+    assert_eq!(tally(&mut reader, ANN, &chat), agreed);
+    let refused = vote(&mut reader, ANN, &chat, &[2]);
+    assert_eq!(refused, Err(Error::Closed));
+    assert_eq!(tally(&mut reader, ANN, &chat), agreed);
+    let queue = chat.queue;
+    reader.clients[ANN].delete_chat(queue).unwrap();
 }

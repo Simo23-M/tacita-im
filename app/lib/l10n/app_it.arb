@@ -611,5 +611,19 @@
   "restoredNotice": "Questa chat viene da una copia e si può solo leggere. Per scrivere, inizia una chat nuova.",
   "problemWrongBackupKey": "Questa chiave non apre questo file. Controlla che siano giusti tutti e due.",
   "problemDamagedBackup": "Questa copia è rovinata: una parte del file manca o è cambiata. Non è tornato nulla.",
-  "problemNewerBackup": "Questa copia viene da una versione più nuova di Tacita. Prima aggiorna l'app."
+  "problemNewerBackup": "Questa copia viene da una versione più nuova di Tacita. Prima aggiorna l'app.",
+  "poll": "Sondaggio",
+  "pollQuestion": "Domanda",
+  "pollOptions": "Risposte",
+  "pollOptionHint": "Risposta {number}",
+  "pollRepeated": "Due risposte sono uguali.",
+  "pollMultiple": "Più di una risposta a testa",
+  "pollOpen": "Tutti nella chat vedono chi ha scelto cosa. La domanda poi non si può cambiare.",
+  "pollOne": "Scegline una",
+  "pollMany": "Scegline una o più",
+  "pollNobody": "Nessuno ha ancora votato",
+  "pollVoters": "{count, plural, one{Ha votato 1 persona} other{Hanno votato {count} persone}}",
+  "pollVotes": "Voti",
+  "pollOption": "{count, plural, one{{text}: 1 voto} other{{text}: {count} voti}}",
+  "pollPreview": "Sondaggio: {question}"
 }

@@ -140,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Picture dco_decode_box_autoadd_picture(dynamic raw);
 
   @protected
+  Poll dco_decode_box_autoadd_poll(dynamic raw);
+
+  @protected
   Problem dco_decode_box_autoadd_problem(dynamic raw);
 
   @protected
@@ -296,6 +299,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OwnDevice> dco_decode_list_own_device(dynamic raw);
 
   @protected
+  List<PollOption> dco_decode_list_poll_option(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -371,6 +383,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Picture? dco_decode_opt_box_autoadd_picture(dynamic raw);
 
   @protected
+  Poll? dco_decode_opt_box_autoadd_poll(dynamic raw);
+
+  @protected
   Problem? dco_decode_opt_box_autoadd_problem(dynamic raw);
 
   @protected
@@ -405,6 +420,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Place dco_decode_place(dynamic raw);
+
+  @protected
+  Poll dco_decode_poll(dynamic raw);
+
+  @protected
+  PollOption dco_decode_poll_option(dynamic raw);
 
   @protected
   Problem dco_decode_problem(dynamic raw);
@@ -569,6 +590,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Picture sse_decode_box_autoadd_picture(SseDeserializer deserializer);
 
   @protected
+  Poll sse_decode_box_autoadd_poll(SseDeserializer deserializer);
+
+  @protected
   Problem sse_decode_box_autoadd_problem(SseDeserializer deserializer);
 
   @protected
@@ -729,6 +753,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OwnDevice> sse_decode_list_own_device(SseDeserializer deserializer);
 
   @protected
+  List<PollOption> sse_decode_list_poll_option(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer);
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -812,6 +845,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Picture? sse_decode_opt_box_autoadd_picture(SseDeserializer deserializer);
 
   @protected
+  Poll? sse_decode_opt_box_autoadd_poll(SseDeserializer deserializer);
+
+  @protected
   Problem? sse_decode_opt_box_autoadd_problem(SseDeserializer deserializer);
 
   @protected
@@ -850,6 +886,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Place sse_decode_place(SseDeserializer deserializer);
+
+  @protected
+  Poll sse_decode_poll(SseDeserializer deserializer);
+
+  @protected
+  PollOption sse_decode_poll_option(SseDeserializer deserializer);
 
   @protected
   Problem sse_decode_problem(SseDeserializer deserializer);
@@ -1051,6 +1093,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_picture(Picture self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_poll(Poll self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_problem(Problem self, SseSerializer serializer);
 
   @protected
@@ -1249,6 +1294,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_poll_option(
+    List<PollOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_32_loose(
+    List<int> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -1367,6 +1430,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_poll(Poll? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_problem(
     Problem? self,
     SseSerializer serializer,
@@ -1413,6 +1479,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_place(Place self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_poll(Poll self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_poll_option(PollOption self, SseSerializer serializer);
 
   @protected
   void sse_encode_problem(Problem self, SseSerializer serializer);

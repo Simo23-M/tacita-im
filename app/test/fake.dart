@@ -226,6 +226,32 @@ class FakeTacita implements Tacita {
     places[chat] = place;
   }
 
+  /// The questions asked, with their answers and whether many can be chosen.
+  final polls = <(String, List<String>, bool)>[];
+
+  @override
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  }) async {
+    _answer(null);
+    polls.add((question, options, multiple));
+    answered.add(answers);
+  }
+
+  @override
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  }) async {
+    _answer(null);
+    acts.add('vote $message ${choices.join(' ')}'.trim());
+  }
+
   @override
   Future<void> edit({
     required String chat,
@@ -1312,7 +1338,9 @@ extension Texts on String {
     bool forwarded = false,
     List<String> mentions = const [],
     bool mentionsYou = false,
+    Poll? poll,
   }) => ChatMessage(
+    poll: poll,
     edited: edited,
     forwarded: forwarded,
     mentions: mentions,

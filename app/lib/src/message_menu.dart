@@ -53,6 +53,8 @@ class MessageActions {
   bool _canEdit(ChatMessage message) =>
       message.outgoing &&
       _shared(message) &&
+      // Those who have voted have answered the question as it was.
+      message.poll == null &&
       switch (message.file) {
         null => message.text.isNotEmpty,
         ChatFile(once: _?) => false,
@@ -68,6 +70,7 @@ class MessageActions {
   /// Also where nothing can be sent any more: it goes elsewhere.
   bool _canForward(ChatMessage message) =>
       message.known &&
+      message.poll == null &&
       switch (message.file) {
         null => message.text.isNotEmpty,
         ChatFile(once: _?) => false,
@@ -91,6 +94,20 @@ class MessageActions {
     context,
     (tacita) => tacita.react(chat: chat, message: message.number, emoji: emoji),
   );
+
+  Future<void> Function(List<int>)? vote(
+    BuildContext context,
+    ChatMessage message,
+  ) => _shared(message)
+      ? (choices) => _change(
+          context,
+          (tacita) => tacita.vote(
+            chat: chat,
+            message: message.number,
+            choices: choices,
+          ),
+        )
+      : null;
 
   Future<void> _change(
     BuildContext context,
