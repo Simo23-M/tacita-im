@@ -156,7 +156,26 @@ final _methods = <String, _Method>{
       chat: from.next(),
       text: from.next(),
       answers: from.maybeInteger(),
+      mentions: from.list(),
     ),
+  ),
+  'edit': _changes(
+    (tacita, from) => tacita.edit(
+      chat: from.next(),
+      message: from.integer(),
+      text: from.next(),
+    ),
+  ),
+  'forward': _changes(
+    (tacita, from) =>
+        tacita.forward(message: from.integer(), chats: from.list()),
+  ),
+  'findMessages': _reads(
+    (tacita, from) => tacita.findMessages(text: from.next(), chat: from.next()),
+  ),
+  'setPlace': _changes(
+    (tacita, from) =>
+        tacita.setPlace(chat: from.next(), place: from.choice(Place.values)),
   ),
   'prepareDocument': _reads(
     (tacita, from) =>

@@ -39,6 +39,8 @@ class FakeSystem {
   /// Whether the person chooses where to put a file, or changes their mind.
   bool saves = true;
   final saved = <String, Uint8List>{};
+  final savedCopies = <String>[];
+  int droppedCopies = 0;
 
   /// Whether the phone can recognise who holds it, and whether it is its owner.
   bool recognises = false;
@@ -118,6 +120,16 @@ class FakeSystem {
               call.arguments['data'] as Uint8List;
         }
         return saves;
+      case 'copyPath':
+        return '/copy';
+      case 'saveCopy':
+        if (saves) savedCopies.add(call.arguments as String);
+        return saves;
+      case 'pickCopy':
+        return saves;
+      case 'dropCopy':
+        droppedCopies++;
+        return null;
       case 'takeOpened':
         final chat = opened;
         opened = null;

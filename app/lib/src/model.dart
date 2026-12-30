@@ -113,6 +113,9 @@ class AppModel extends ChangeNotifier {
 
   /// How many unread messages of each chat the person already knows about.
   final _known = <String, int>{};
+
+  /// The chats where they know that someone has called them by name.
+  final _calledIn = <String>{};
   int? _knownRequests;
 
   /// Whether someone is looking at the chats, so that what they show has been read.
@@ -272,13 +275,16 @@ class AppModel extends ChangeNotifier {
       if (calls.incoming && calls.info?.chat == chat.id) continue;
       final known = _known[chat.id];
       _known[chat.id] = chat.unread;
+      final called = chat.mentioned && !_calledIn.contains(chat.id);
+      chat.mentioned ? _calledIn.add(chat.id) : _calledIn.remove(chat.id);
       if (chat.unread == 0) {
         // At the start there may be one left from the last time.
         if (known != 0) await system.cancel(chat.id);
       } else if (!_present && chat.unread > (known ?? 0)) {
         final missedCall = chat.last?.isMissedCall ?? false;
         // Calls ring in any case, and those missed are told.
-        if (chat.muted != null && !missedCall) continue;
+        // Nor does someone who calls by name wait.
+        if (chat.muted != null && !missedCall && !called) continue;
         final status = background ?? await system.status();
         // On a computer the switch is about running without a window.
         if (!status.on && !isDesktop) continue;

@@ -223,6 +223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileState dco_decode_file_state(dynamic raw);
 
   @protected
+  FoundMessage dco_decode_found_message(dynamic raw);
+
+  @protected
   FoundPerson dco_decode_found_person(dynamic raw);
 
   @protected
@@ -272,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ContactRequest> dco_decode_list_contact_request(dynamic raw);
+
+  @protected
+  List<FoundMessage> dco_decode_list_found_message(dynamic raw);
 
   @protected
   List<FoundPerson> dco_decode_list_found_person(dynamic raw);
@@ -400,6 +406,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PictureUse dco_decode_picture_use(dynamic raw);
 
   @protected
+  Place dco_decode_place(dynamic raw);
+
+  @protected
   Problem dco_decode_problem(dynamic raw);
 
   @protected
@@ -416,6 +425,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecoveryState dco_decode_recovery_state(dynamic raw);
+
+  @protected
+  Restored dco_decode_restored(dynamic raw);
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
@@ -640,6 +652,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileState sse_decode_file_state(SseDeserializer deserializer);
 
   @protected
+  FoundMessage sse_decode_found_message(SseDeserializer deserializer);
+
+  @protected
   FoundPerson sse_decode_found_person(SseDeserializer deserializer);
 
   @protected
@@ -689,6 +704,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ContactRequest> sse_decode_list_contact_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FoundMessage> sse_decode_list_found_message(
     SseDeserializer deserializer,
   );
 
@@ -831,6 +851,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PictureUse sse_decode_picture_use(SseDeserializer deserializer);
 
   @protected
+  Place sse_decode_place(SseDeserializer deserializer);
+
+  @protected
   Problem sse_decode_problem(SseDeserializer deserializer);
 
   @protected
@@ -847,6 +870,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecoveryState sse_decode_recovery_state(SseDeserializer deserializer);
+
+  @protected
+  Restored sse_decode_restored(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
@@ -1114,6 +1140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_state(FileState self, SseSerializer serializer);
 
   @protected
+  void sse_encode_found_message(FoundMessage self, SseSerializer serializer);
+
+  @protected
   void sse_encode_found_person(FoundPerson self, SseSerializer serializer);
 
   @protected
@@ -1176,6 +1205,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_contact_request(
     List<ContactRequest> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_found_message(
+    List<FoundMessage> self,
     SseSerializer serializer,
   );
 
@@ -1379,6 +1414,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_picture_use(PictureUse self, SseSerializer serializer);
 
   @protected
+  void sse_encode_place(Place self, SseSerializer serializer);
+
+  @protected
   void sse_encode_problem(Problem self, SseSerializer serializer);
 
   @protected
@@ -1395,6 +1433,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_recovery_state(RecoveryState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_restored(Restored self, SseSerializer serializer);
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);

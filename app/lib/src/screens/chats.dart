@@ -8,6 +8,7 @@ import '../avatar.dart';
 import '../badge.dart';
 import '../browser/remote.dart';
 import '../describe.dart';
+import '../file_view.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../mute.dart';
@@ -44,7 +45,7 @@ class ChatsScreen extends StatelessWidget {
       : const ChatList();
 }
 
-/// Every chat, the most recent first.
+/// Every chat, the most recent first. Those that were put away are behind a row.
 class ChatList extends StatelessWidget {
   const ChatList({this.navigator, this.selected, super.key});
 
@@ -58,7 +59,9 @@ class ChatList extends StatelessWidget {
   Widget build(BuildContext context) {
     final model = ModelScope.of(context);
     final strings = Strings.of(context);
-    final chats = model.chats;
+    final all = model.chats;
+    final chats = all?.where((it) => it.place != Place.archived).toList();
+    final archived = [...?all?.where((it) => it.place == Place.archived)];
     // This is itself in a browser.
     final page = switch (model.tacita) {
       final RemoteTacita page => page,
@@ -93,7 +96,7 @@ class ChatList extends StatelessWidget {
               ),
               onPressed: () => navigate().open(const NotificationsScreen()),
             ),
-          if (chats != null && chats.isNotEmpty)
+          if (all != null && all.isNotEmpty)
             IconButton(
               tooltip: strings.newChat,
               icon: const Icon(Icons.add),
@@ -149,7 +152,7 @@ class ChatList extends StatelessWidget {
             Expanded(
               child: switch (chats) {
                 null => const SizedBox.shrink(),
-                [] => const _Empty(),
+                [] when archived.isEmpty => const _Empty(),
                 _ => ListView(
                   children: [
                     for (final chat in chats)
@@ -159,6 +162,11 @@ class ChatList extends StatelessWidget {
                         onTap: () => navigate().openChat(chat.id),
                         onMenu: (at) =>
                             unawaited(_showMenu(navigate(), chat, at)),
+                      ),
+                    if (archived.isNotEmpty)
+                      _ArchivedRow(
+                        archived,
+                        onTap: () => navigate().open(const ArchivedScreen()),
                       ),
                     Padding(
                       padding: const EdgeInsets.all(24),
@@ -173,6 +181,61 @@ class ChatList extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The chats that were put away.
+class ArchivedScreen extends StatelessWidget {
+  const ArchivedScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    final navigator = Navigator.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(strings.archived)),
+      body: SafeArea(
+        child: ListView(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+              child: Text(
+                strings.archivedBody,
+                style: TextStyle(color: Palette.of(context).muted),
+              ),
+            ),
+            for (final chat
+                in ModelScope.of(context).chats ?? const <ChatSummary>[])
+              if (chat.place == Place.archived)
+                _ChatRow(
+                  chat,
+                  selected: false,
+                  onTap: () => navigator.openChat(chat.id),
+                  onMenu: (at) => unawaited(_showMenu(navigator, chat, at)),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ArchivedRow extends StatelessWidget {
+  const _ArchivedRow(this.chats, {required this.onTap});
+
+  final List<ChatSummary> chats;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+    leading: const Icon(Icons.archive_outlined),
+    title: Text(Strings.of(context).archived),
+    trailing: Text(
+      '${chats.length}',
+      style: TextStyle(color: Palette.of(context).muted, fontSize: 15),
+    ),
+    onTap: onTap,
+  );
 }
 
 /// What can be done with a chat without opening it. In the navigator, because this list can
@@ -190,30 +253,68 @@ Future<void> _showMenu(
     context: context,
     position: RelativeRect.fromRect(place, Offset.zero & overlay.size),
     items: [
-      PopupMenuItem(value: _ChatAction.details, child: Text(strings.details)),
+      PopupMenuItem(value: const _Details(), child: Text(strings.details)),
+      for (final (place, label) in [
+        if (chat.place == Place.pinned)
+          (Place.listed, strings.unpin)
+        else
+          (Place.pinned, strings.pin),
+        if (chat.place == Place.archived)
+          (Place.listed, strings.unarchive)
+        else
+          (Place.archived, strings.archive),
+      ])
+        PopupMenuItem(value: _Put(place), child: Text(label)),
       if (chat.state != ChatState.closed)
-        PopupMenuItem(value: _ChatAction.mute, child: Text(strings.muteTitle)),
+        PopupMenuItem(value: const _Mute(), child: Text(strings.muteTitle)),
       PopupMenuItem(
-        value: _ChatAction.delete,
+        value: const _Delete(),
         child: Text(deleteLabel(chat, strings)),
       ),
     ],
   );
   if (action == null || !context.mounted) return;
   switch (action) {
-    case _ChatAction.details:
+    case _Details():
       navigator.open(
         chat.group ? GroupScreen(id: chat.id) : DetailsScreen(id: chat.id),
       );
-    case _ChatAction.mute:
+    case _Mute():
       await muteChat(context, chat);
-    case _ChatAction.delete:
+    case _Put(:final place):
+      final model = ModelScope.read(context);
+      final done = await attempt(
+        context,
+        () => model.tacita.setPlace(chat: chat.id, place: place),
+      );
+      if (done) await model.reload();
+    case _Delete():
       // Its own screens may be the ones beside the list.
       await deleteChat(context, chat);
   }
 }
 
-enum _ChatAction { details, mute, delete }
+sealed class _ChatAction {
+  const _ChatAction();
+}
+
+class _Details extends _ChatAction {
+  const _Details();
+}
+
+class _Mute extends _ChatAction {
+  const _Mute();
+}
+
+class _Delete extends _ChatAction {
+  const _Delete();
+}
+
+class _Put extends _ChatAction {
+  const _Put(this.place);
+
+  final Place place;
+}
 
 class _Empty extends StatelessWidget {
   const _Empty();
@@ -352,6 +453,7 @@ class _ChatRow extends StatelessWidget {
       ChatState.asked => strings.stateAsked,
       ChatState.connecting when chat.group => strings.stateWaitingGroup,
       ChatState.connecting => strings.stateConnecting,
+      ChatState.closed when chat.restored => strings.stateRestored,
       ChatState.closed when chat.group => strings.stateRemoved,
       ChatState.closed when chat.blocked => strings.stateBlocked,
       ChatState.closed => strings.stateClosed,
@@ -375,15 +477,15 @@ class _ChatRow extends StatelessWidget {
             ),
           ),
           ChatBadge(chat),
-          if (chat.muted != null)
+          for (final (icon, label) in [
+            if (chat.place == Place.pinned)
+              (Icons.push_pin_outlined, strings.pinned),
+            if (chat.muted != null)
+              (Icons.notifications_off_outlined, strings.muted),
+          ])
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 6),
-              child: Icon(
-                Icons.notifications_off_outlined,
-                size: 15,
-                color: muted,
-                semanticLabel: strings.muted,
-              ),
+              child: Icon(icon, size: 15, color: muted, semanticLabel: label),
             ),
         ],
       ),
@@ -406,7 +508,7 @@ class _ChatRow extends StatelessWidget {
                   _when(last.time, Localizations.localeOf(context).toString()),
                   style: TextStyle(color: muted, fontSize: 13),
                 ),
-                if (unread) _Unread(chat.unread),
+                if (unread) _Unread(chat.unread, called: chat.mentioned),
               ],
             ),
       onTap: onTap,
@@ -420,14 +522,19 @@ class _ChatRow extends StatelessWidget {
 }
 
 class _Unread extends StatelessWidget {
-  const _Unread(this.count);
+  const _Unread(this.count, {required this.called});
 
   final int count;
 
+  /// Someone has called this person by name.
+  final bool called;
+
   @override
   Widget build(BuildContext context) => Text(
-    count > 99 ? '99+' : '$count',
-    semanticsLabel: Strings.of(context).unread(count),
+    '${called ? '@ ' : ''}${count > 99 ? '99+' : '$count'}',
+    semanticsLabel: called
+        ? Strings.of(context).unreadCalled(count)
+        : Strings.of(context).unread(count),
     style: TextStyle(
       color: Theme.of(context).colorScheme.primary,
       fontSize: 15,

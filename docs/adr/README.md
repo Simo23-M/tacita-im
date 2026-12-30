@@ -49,3 +49,4 @@ add a new record that supersedes the old one.
 | [0042](0042-recovery-keys.md) | Recovery keys | Accepted for development |
 | [0043](0043-acts.md) | Deleting, reacting, muting | Accepted for development |
 | [0044](0044-disappearing-and-locking.md) | Messages that disappear, and locking the app | Accepted for development |
+| [0045](0045-finding-and-keeping.md) | Editing, forwarding, mentioning, finding and keeping chats | Accepted for development |

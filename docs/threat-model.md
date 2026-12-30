@@ -63,6 +63,10 @@ whoever can read the app's memory or files.
 Whoever keeps a stolen device offline keeps what is on it, also after its owner has removed
 it from their devices ([ADR 0039](adr/0039-devices.md)). It receives nothing more.
 
+**Someone who finds a [copy of the chats](adr/0045-finding-and-keeping.md).** Must not read it without
+its key, nor change it without being noticed. With the key they read everything in it, but cannot
+write in anyone's name.
+
 **A temporary compromise of device keys.** Past messages already deleted from the
 device stay protected (forward secrecy), except for the first text sent to a public id
 ([ADR 0027](adr/0027-public-ids.md)). Security recovers once the device
@@ -76,7 +80,7 @@ renews its keys, which happens as people write, if the attacker only listened
   use a VPN, or Tor through the app's SOCKS5 proxy setting.
 - **An unlocked device without a code for the app, or an infected one.**
 - **Recipients** who screenshot, copy or forward, or whose app has been modified to ignore
-  that a message was [deleted](adr/0043-acts.md) or [should disappear](adr/0044-disappearing-and-locking.md).
+  that a message was [deleted](adr/0043-acts.md), [edited](adr/0045-finding-and-keeping.md) or [should disappear](adr/0044-disappearing-and-locking.md).
 - **Legal or physical coercion** to unlock a device.
 - **Availability:** a hostile server can refuse to deliver. It cannot do so
   without the missing messages eventually being noticeable.

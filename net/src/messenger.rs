@@ -405,6 +405,29 @@ impl Messenger {
         Ok(())
     }
 
+    /// Writes with an answer or mentions. See [`Client::say`].
+    pub fn say(
+        &self,
+        conversation: &ConversationId,
+        text: &str,
+        answers: Option<i64>,
+        mentions: &[Identity],
+    ) -> Result<()> {
+        self.change(|client| client.say(conversation, text, answers, mentions))
+    }
+
+    /// Sends a message again in other chats. See [`Client::forward`].
+    pub fn forward(&self, message: i64, to: &[QueueId]) -> Result<()> {
+        if self.with_client(|client| client.has_file(message))? {
+            let chats = self.with_client(Client::chats)?;
+            let chosen = chats.iter().filter(|chat| to.contains(&chat.queue));
+            for conversation in chosen.filter_map(|chat| chat.conversation.as_ref()) {
+                self.0.check_files(conversation)?;
+            }
+        }
+        self.change(|client| client.forward(message, to))
+    }
+
     /// Answers a message. See [`Client::reply`].
     pub fn reply(&self, conversation: &ConversationId, to: i64, text: &str) -> Result<()> {
         self.with_client(|client| client.reply(conversation, to, text))?;

@@ -38,12 +38,12 @@ void main() {
 
   Future<void> search(WidgetTester tester, String text) async {
     await tester.enterText(find.byType(TextField), text);
-    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
+    await tap(tester, find.textContaining('among people'));
   }
 
   Future<void> openSearch(WidgetTester tester) =>
-      tap(tester, find.bySemanticsLabel('Search a nickname'));
+      tap(tester, find.bySemanticsLabel('Search').first);
 
   group('the search', () {
     testWidgets('finds someone, and the first message begins a chat', (
@@ -111,7 +111,9 @@ void main() {
       await tap(tester, find.byType(BackButton));
       tacita.relayList.clear();
       await openSearch(tester);
-      expect(find.byType(TextField), findsNothing);
+      await tester.enterText(find.byType(TextField), 'nobody');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('among people'), findsNothing);
       expect(find.textContaining('do not know any relay'), findsOneWidget);
     });
   });

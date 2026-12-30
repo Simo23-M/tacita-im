@@ -3,12 +3,16 @@
 //! It travels in the group that only they are in. Everything about a chat names it by its
 //! conversation, which is the same on all of them, and a message by its [`MessageId`].
 
+use rusqlite::Row;
+
 use crate::act::Act;
 use crate::address::RelayAddress;
+use crate::client::place::Place;
 use crate::content::{CallOutcome, Content, MessageId};
 use crate::device::{ConversationId, Identity, SIGNATURE_LEN};
 use crate::mailbox::Destination;
 use crate::nickname::{NameKey, Nickname};
+use crate::wire::{Reader, Writer, read_id};
 use crate::{Error, Result};
 
 /// First byte of what a new device and the first one say before they share a group.
@@ -30,7 +34,7 @@ pub(crate) enum Linking {
 
 impl Linking {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Writer(Vec::new());
+        let mut out = Writer::default();
         match self {
             Self::Hello(identity, destination, name) => {
                 out.byte(HELLO);
@@ -119,6 +123,43 @@ pub(crate) struct PastMessage {
 }
 
 impl PastMessage {
+    /// From a row that begins with outgoing, sender, note, arrived, time, id and content.
+    pub fn load(row: &Row) -> Result<Self> {
+        let sender: Option<Vec<u8>> = row.get(1)?;
+        Ok(Self {
+            outgoing: row.get(0)?,
+            sender: sender.map(|sender| Identity::from_bytes(&sender)),
+            note: row.get(2)?,
+            arrived: row.get(3)?,
+            time: row.get(4)?,
+            id: row.get::<_, Option<_>>(5)?.map(MessageId::from_bytes),
+            content: row.get(6)?,
+        })
+    }
+
+    pub fn write(&self, out: &mut Writer) {
+        out.flag(self.outgoing);
+        out.optional(self.sender.as_ref().map(Identity::as_bytes));
+        out.flag(self.note);
+        out.flag(self.arrived);
+        out.number(self.time);
+        let id = self.id.map(MessageId::to_bytes);
+        out.optional(id.as_ref().map(|id| &id[..]));
+        out.bytes(&self.content);
+    }
+
+    pub fn read(data: &mut Reader) -> Result<Self> {
+        Ok(Self {
+            outgoing: data.flag()?,
+            sender: data.optional()?.map(Identity::from_bytes),
+            note: data.flag()?,
+            arrived: data.flag()?,
+            time: data.number()?,
+            id: data.optional()?.map(read_id).transpose()?,
+            content: data.bytes()?.to_vec(),
+        })
+    }
+
     /// About how much room it takes.
     pub fn len(&self) -> usize {
         self.content.len() + 80
@@ -132,6 +173,27 @@ pub(crate) struct PastAct {
     /// As in the table `reactions`, which is the same on all the devices of a person.
     pub author: Vec<u8>,
     pub act: Act,
+}
+
+impl PastAct {
+    /// About how much room it takes.
+    pub fn len(&self) -> usize {
+        self.act.encode().len() + 80
+    }
+
+    pub fn write(&self, out: &mut Writer) {
+        out.bytes(&self.message.to_bytes());
+        out.bytes(&self.author);
+        out.bytes(&self.act.encode());
+    }
+
+    pub fn read(data: &mut Reader) -> Result<Self> {
+        Ok(Self {
+            message: data.message()?,
+            author: data.bytes()?.to_vec(),
+            act: Act::decode(data.bytes()?)?,
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -177,11 +239,13 @@ pub(crate) enum Sync {
     Muted(ConversationId, u64),
     /// How many seconds the next messages of a chat between two people last.
     Lasting(ConversationId, u32),
+    /// Where this person keeps a chat.
+    Placed(ConversationId, Place),
 }
 
 impl Sync {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Writer(Vec::new());
+        let mut out = Writer::default();
         match self {
             Self::Chat(chat) => {
                 out.about(0, &chat.id);
@@ -217,19 +281,7 @@ impl Sync {
                 out.about(3, id);
                 out.bytes(device.as_bytes());
                 for message in messages {
-                    out.flag(message.outgoing);
-                    out.optional(message.sender.as_ref().map(Identity::as_bytes));
-                    out.flag(message.note);
-                    out.flag(message.arrived);
-                    out.number(message.time);
-                    out.optional(
-                        message
-                            .id
-                            .map(MessageId::to_bytes)
-                            .as_ref()
-                            .map(|id| &id[..]),
-                    );
-                    out.bytes(&message.content);
+                    message.write(&mut out);
                 }
             }
             Self::Told(id, message, content) => {
@@ -285,9 +337,7 @@ impl Sync {
                 out.about(19, id);
                 out.bytes(device.as_bytes());
                 for past in acts {
-                    out.bytes(&past.message.to_bytes());
-                    out.bytes(&past.author);
-                    out.bytes(&past.act.encode());
+                    past.write(&mut out);
                 }
             }
             Self::Muted(id, until) => {
@@ -297,6 +347,10 @@ impl Sync {
             Self::Lasting(id, seconds) => {
                 out.about(21, id);
                 out.number((*seconds).into());
+            }
+            Self::Placed(id, place) => {
+                out.about(22, id);
+                out.byte(place.number());
             }
         }
         out.0
@@ -332,15 +386,7 @@ impl Sync {
                 let (id, device) = (data.id()?, data.identity()?);
                 let mut messages = Vec::new();
                 while !data.0.is_empty() {
-                    messages.push(PastMessage {
-                        outgoing: data.flag()?,
-                        sender: data.optional()?.map(Identity::from_bytes),
-                        note: data.flag()?,
-                        arrived: data.flag()?,
-                        time: data.number()?,
-                        id: data.optional()?.map(read_id).transpose()?,
-                        content: data.bytes()?.to_vec(),
-                    });
+                    messages.push(PastMessage::read(&mut data)?);
                 }
                 Self::Past(device, id, messages)
             }
@@ -380,11 +426,7 @@ impl Sync {
                 let (id, device) = (data.id()?, data.identity()?);
                 let mut acts = Vec::new();
                 while !data.0.is_empty() {
-                    acts.push(PastAct {
-                        message: data.message()?,
-                        author: data.bytes()?.to_vec(),
-                        act: Act::decode(data.bytes()?)?,
-                    });
+                    acts.push(PastAct::read(&mut data)?);
                 }
                 Self::Acts(device, id, acts)
             }
@@ -393,6 +435,7 @@ impl Sync {
                 let (id, seconds) = (data.id()?, data.number()?);
                 Self::Lasting(id, seconds.try_into().map_err(|_| Error::Malformed)?)
             }
+            22 => Self::Placed(data.id()?, Place::read(data.byte()?)?),
             _ => return Err(Error::Unsupported),
         };
         data.end()?;
@@ -400,117 +443,7 @@ impl Sync {
     }
 }
 
-fn read_id(bytes: &[u8]) -> Result<MessageId> {
-    let bytes = bytes.try_into().map_err(|_| Error::Malformed)?;
-    Ok(MessageId::from_bytes(bytes))
-}
-
 /// Whatever has no fixed length is preceded by it, as a big-endian `u32`.
-struct Writer(Vec<u8>);
-
-impl Writer {
-    fn byte(&mut self, byte: u8) {
-        self.0.push(byte);
-    }
-
-    fn flag(&mut self, flag: bool) {
-        self.byte(u8::from(flag));
-    }
-
-    fn number(&mut self, number: u64) {
-        self.0.extend(number.to_be_bytes());
-    }
-
-    fn bytes(&mut self, bytes: &[u8]) {
-        let length = u32::try_from(bytes.len()).expect("it fits in an envelope");
-        self.0.extend(length.to_be_bytes());
-        self.0.extend(bytes);
-    }
-
-    fn optional(&mut self, bytes: Option<&[u8]>) {
-        self.flag(bytes.is_some());
-        if let Some(bytes) = bytes {
-            self.bytes(bytes);
-        }
-    }
-
-    fn about(&mut self, kind: u8, id: &ConversationId) {
-        self.byte(kind);
-        self.bytes(id.as_bytes());
-    }
-
-    fn message(&mut self, kind: u8, id: &ConversationId, message: MessageId) {
-        self.about(kind, id);
-        self.bytes(&message.to_bytes());
-    }
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn byte(&mut self) -> Result<u8> {
-        let (&byte, rest) = self.0.split_first().ok_or(Error::Malformed)?;
-        self.0 = rest;
-        Ok(byte)
-    }
-
-    fn flag(&mut self) -> Result<bool> {
-        match self.byte()? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(Error::Malformed),
-        }
-    }
-
-    fn number(&mut self) -> Result<u64> {
-        let (number, rest) = self.0.split_first_chunk().ok_or(Error::Malformed)?;
-        self.0 = rest;
-        Ok(u64::from_be_bytes(*number))
-    }
-
-    fn bytes(&mut self) -> Result<&'a [u8]> {
-        let (length, rest) = self.0.split_first_chunk().ok_or(Error::Malformed)?;
-        let length = usize::try_from(u32::from_be_bytes(*length)).map_err(|_| Error::Malformed)?;
-        let (bytes, rest) = rest.split_at_checked(length).ok_or(Error::Malformed)?;
-        self.0 = rest;
-        Ok(bytes)
-    }
-
-    fn optional(&mut self) -> Result<Option<&'a [u8]>> {
-        match self.flag()? {
-            true => self.bytes().map(Some),
-            false => Ok(None),
-        }
-    }
-
-    fn text(&mut self) -> Result<&'a str> {
-        std::str::from_utf8(self.bytes()?).map_err(|_| Error::Malformed)
-    }
-
-    fn owned_text(&mut self) -> Result<String> {
-        self.text().map(str::to_owned)
-    }
-
-    fn id(&mut self) -> Result<ConversationId> {
-        Ok(ConversationId::from_bytes(self.bytes()?.to_vec()))
-    }
-
-    fn identity(&mut self) -> Result<Identity> {
-        Ok(Identity::from_bytes(self.bytes()?))
-    }
-
-    fn message(&mut self) -> Result<MessageId> {
-        read_id(self.bytes()?)
-    }
-
-    fn end(&self) -> Result<()> {
-        match self.0 {
-            [] => Ok(()),
-            _ => Err(Error::Malformed),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

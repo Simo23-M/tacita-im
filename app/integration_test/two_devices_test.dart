@@ -55,7 +55,11 @@ void main() {
       yourName: 'Bob',
       invite: (await phone.inviteText(chat: invited))!,
     );
-    await phone.send(chat: invited, text: 'ciao dal telefono');
+    await phone.send(
+      chat: invited,
+      mentions: const [],
+      text: 'ciao dal telefono',
+    );
     await waitUntil(
       () async => (await texts(bob, withAlice)).isNotEmpty,
       'the first message',
@@ -108,7 +112,11 @@ void main() {
           (await texts(phone, invited)).contains('e dal computer'),
       'the message from the computer',
     );
-    await bob.send(chat: withAlice, text: 'vi leggo entrambi');
+    await bob.send(
+      chat: withAlice,
+      mentions: const [],
+      text: 'vi leggo entrambi',
+    );
     await waitFor(find.text('vi leggo entrambi'));
     // Read here, read there.
     await waitUntil(() async {
@@ -139,7 +147,11 @@ void main() {
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
     expect(find.text('Bob'), findsNothing);
-    await bob.send(chat: withAlice, text: 'solo al telefono');
+    await bob.send(
+      chat: withAlice,
+      mentions: const [],
+      text: 'solo al telefono',
+    );
     await waitUntil(
       () async => (await texts(phone, invited)).contains('solo al telefono'),
       'the phone goes on',

@@ -84,11 +84,13 @@ pub enum Error {
     #[error("there is no user on the global relay")]
     NoUser,
 
-    /// Companies write only to those who write to them (ADR 0023).
     #[error("a code has from 4 to 32 digits")]
     InvalidLockCode,
+
     #[error("someone in the group has a version that would not understand")]
     OldMembers,
+
+    /// Companies write only to those who write to them (ADR 0023).
     #[error("a company must wait for the other side to write")]
     MustWait,
 
@@ -138,6 +140,18 @@ pub enum Error {
     )]
     OldConversation,
 
+    /// The key is not the one of this file, or it is not a copy of the chats.
+    #[error("the key does not open this file")]
+    WrongBackupKey,
+
+    /// It opens, but something in it is missing or has changed.
+    #[error("the copy of the chats is damaged")]
+    DamagedBackup,
+
+    /// Reading or writing a file outside of the database.
+    #[error("the file cannot be read or written ({0})")]
+    File(std::io::ErrorKind),
+
     /// What was read from the database does not make sense.
     #[error("the database is damaged")]
     Damaged,
@@ -178,6 +192,12 @@ impl From<rusqlite::Error> for Error {
             // A missing row or a value of the wrong type or length.
             _ => Self::Damaged,
         }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::File(error.kind())
     }
 }
 

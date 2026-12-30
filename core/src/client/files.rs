@@ -9,8 +9,8 @@ use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::groups::Membership;
 use super::{
-    Author, Client, Event, answering, check_writable, circles, company, devices, dispatch, record,
-    set_id, timer,
+    Author, Client, Event, answering, check_writable, circles, company, conversation_on, devices,
+    dispatch, drafts, queue_of, record, set_id, timer,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId};
@@ -139,6 +139,8 @@ pub struct Manner {
     pub answers: Option<i64>,
     /// If set, it can be opened only once. Only a photo, without preview and caption.
     pub once: Option<Viewing>,
+    /// It comes from another chat.
+    pub forwarded: bool,
 }
 
 impl Client {
@@ -153,39 +155,44 @@ impl Client {
         if manner.once.is_some() {
             about.check_once()?;
         }
+        self.store
+            .transaction(|db| start(db, conversation, about, data, manner))
+    }
+
+    pub fn has_file(&mut self, message: i64) -> Result<bool> {
+        self.store
+            .transaction(|db| Ok(content_of(db, message)?.media().is_some()))
+    }
+
+    /// Sends a message again in other chats, as something that this person has not written.
+    /// Its file must be here. In a chat that nobody has joined only a text can go.
+    pub fn forward(&mut self, message: i64, to: &[QueueId]) -> Result<()> {
         self.store.transaction(|db| {
-            let group = Membership::find(db, conversation)?;
-            // Now, and not when the file is already on the relay.
-            match &group {
-                Some(group) => group.check_active(db, &Device::open(db)?)?,
-                None => {
-                    check_writable(db, conversation)?;
-                    if company::left_to_us(db, conversation)? == Some(0) {
-                        return Err(Error::MustWait);
+            let content = content_of(db, message)?;
+            match content.body() {
+                Content::Text(text) => {
+                    for queue in to {
+                        let text = Content::Text(text.clone());
+                        let text = text.with_extras(|extras| extras.forwarded = true);
+                        drafts::write(db, *queue, text)?;
                     }
                 }
-            }
-            // If it is for more than one device, none of them can erase it.
-            let shared = group.is_some()
-                || circles::ready(db, conversation)?.is_some()
-                || devices::has_others(db, &Device::open(db)?)?;
-            let (media, erase) = Media::new(about, data.len() as u64, shared)?;
-            let (size, key) = (media.size(), media.key);
-            let mut content = match manner.once {
-                Some(viewing) => Content::Once(media, viewing),
-                None => Content::Media(media),
-            };
-            if let Some(number) = manner.answers {
-                content = answering(db, conversation, number, content)?;
-            }
-            let content = timer::dressed(db, conversation, content)?;
-            let message = record(db, conversation, Author::Me, &content)?;
-            let sql = "INSERT INTO files (message, size, key, erase, state)
-                       VALUES (?1, ?2, ?3, ?4, ?5)";
-            db.sql
-                .execute(sql, params![message, size, key.0, erase.0, SENDING])?;
-            for (number, part) in (0..).zip(data.chunks(PART)) {
-                add_part(db, message, number, part)?;
+                Content::Media(media) => {
+                    let file = File::load(db, message)?;
+                    if !matches!(file.state, HERE | SENDING) {
+                        return Err(Error::NoFile);
+                    }
+                    let data = read(db, &file)?;
+                    let manner = Manner {
+                        forwarded: true,
+                        ..Manner::default()
+                    };
+                    for queue in to {
+                        let chat = conversation_on(db, *queue)?.ok_or(Error::NotConnected)?;
+                        start(db, &chat, media.about.clone(), &data, manner)?;
+                    }
+                }
+                _ => return Err(Error::CannotAnswer),
             }
             Ok(())
         })
@@ -297,6 +304,15 @@ impl Client {
     pub fn fetch_file(&mut self, message: i64) -> Result<()> {
         self.store.transaction(|db| {
             let file = File::load(db, message)?;
+            // That relay may be one that this device has never used.
+            let sql = "SELECT restored IS NOT NULL FROM mailboxes WHERE queue = ?1";
+            let queue = queue_of(db, &conversation_of(db, message)?)?;
+            if db
+                .sql
+                .query_row(sql, [queue.to_bytes()], |row| row.get(0))?
+            {
+                return Err(Error::NoFile);
+            }
             match file.state {
                 OFFERED | GONE => file.set(db, FETCHING, 0),
                 _ => Ok(()),
@@ -338,6 +354,53 @@ impl Client {
             Ok(data)
         })
     }
+}
+
+/// Saves a file in the history of a chat, ready to leave.
+fn start(
+    db: &Transaction,
+    conversation: &ConversationId,
+    about: About,
+    data: &[u8],
+    manner: Manner,
+) -> Result<()> {
+    let group = Membership::find(db, conversation)?;
+    // Now, and not when the file is already on the relay.
+    match &group {
+        Some(group) => group.check_active(db, &Device::open(db)?)?,
+        None => {
+            check_writable(db, conversation)?;
+            if company::left_to_us(db, conversation)? == Some(0) {
+                return Err(Error::MustWait);
+            }
+        }
+    }
+    // If it is for more than one device, none of them can erase it.
+    let shared = group.is_some()
+        || circles::ready(db, conversation)?.is_some()
+        || devices::has_others(db, &Device::open(db)?)?;
+    let (media, erase) = Media::new(about, data.len() as u64, shared)?;
+    let (size, key) = (media.size(), media.key);
+    let mut content = match manner.once {
+        Some(viewing) => Content::Once(media, viewing),
+        None => Content::Media(media),
+    };
+    if let Some(number) = manner.answers {
+        content = answering(db, conversation, number, content)?;
+    }
+    if manner.forwarded {
+        content = content.with_extras(|extras| extras.forwarded = true);
+    }
+    let content = timer::dressed(db, conversation, content)?;
+    let message = record(db, conversation, Author::Me, &content)?;
+    let sql = "INSERT INTO files (message, size, key, erase, state)
+                       VALUES (?1, ?2, ?3, ?4, ?5)";
+    db.sql
+        .execute(sql, params![message, size, key.0, erase.0, SENDING])?;
+    for (number, part) in (0..).zip(data.chunks(PART)) {
+        add_part(db, message, number, part)?;
+    }
+    Ok(())
 }
 
 fn read(db: &Transaction, file: &File) -> Result<Vec<u8>> {
@@ -446,6 +509,60 @@ pub(super) fn past(db: &Transaction, message: i64, media: &Media) -> Result<()> 
     let sql = "UPDATE files SET state = ?2 WHERE message = ?1";
     db.sql.execute(sql, params![message, OFFERED])?;
     Ok(())
+}
+
+/// Gives `work` the parts of the file of a message, if it has one and it is here.
+pub(super) fn each_part(
+    db: &Transaction,
+    message: i64,
+    mut work: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let sql = "SELECT data FROM parts JOIN files USING (message)
+               WHERE message = ?1 AND state = ?2 ORDER BY number";
+    let mut statement = db.sql.prepare(sql)?;
+    let mut rows = statement.query([message, HERE.into()])?;
+    while let Some(row) = rows.next()? {
+        work(row.get_ref(0)?.as_blob().map_err(|_| Error::Damaged)?)?;
+    }
+    Ok(())
+}
+
+/// The file of a message that comes from a copy, while its parts are read.
+pub(super) struct Restoring {
+    message: i64,
+    size: u64,
+    /// How much there is, and in how many parts.
+    here: u64,
+    parts: u32,
+}
+
+impl Restoring {
+    /// Until all of it is there, there is none: the relay deleted it long ago, and must not
+    /// know that someone still has its name.
+    pub fn new(db: &Transaction, message: i64, media: &Media) -> Result<Self> {
+        let sql = "UPDATE files SET state = ?2 WHERE message = ?1";
+        db.sql.execute(sql, params![message, GONE])?;
+        Ok(Self {
+            message,
+            size: media.size(),
+            here: 0,
+            parts: 0,
+        })
+    }
+
+    pub fn add(&mut self, db: &Transaction, data: &[u8]) -> Result<()> {
+        self.here += data.len() as u64;
+        if self.here > self.size {
+            return Err(Error::DamagedBackup);
+        }
+        add_part(db, self.message, self.parts, data)?;
+        self.parts += 1;
+        if self.here == self.size {
+            let sql = "UPDATE files SET state = ?2 WHERE message = ?1";
+            db.sql.execute(sql, params![self.message, HERE])?;
+        }
+        Ok(())
+    }
 }
 
 /// This person has opened on another device a photo that can be opened once.

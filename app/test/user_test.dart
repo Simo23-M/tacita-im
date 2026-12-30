@@ -196,11 +196,11 @@ void main() {
 
   testWidgets('people are looked for in one place', (tester) async {
     await start(tester, prepare: registered);
-    await tap(tester, find.bySemanticsLabel('Search a nickname'));
-    expect(find.text('Write the whole nickname.'), findsOneWidget);
+    await tap(tester, find.bySemanticsLabel('Search').first);
     await tester.enterText(find.byType(TextField), 'bob');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
+    expect(find.text('Write the whole nickname.'), findsOneWidget);
+    await tap(tester, find.text('Look for @bob among people'));
     expect(find.text('Nobody is called @bob.'), findsOneWidget);
   });
 

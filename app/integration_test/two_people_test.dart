@@ -141,7 +141,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect((await bob.messages(chat: chat, limit: 10)).single.text, 'ci sei?');
-    await bob.send(chat: chat, text: 'ciao da Bob');
+    await bob.send(chat: chat, mentions: const [], text: 'ciao da Bob');
 
     // The invite gives way to the conversation by itself.
     await waitFor(find.text('ciao da Bob'));
@@ -172,6 +172,7 @@ void main() {
     );
     await bob.send(
       chat: chat,
+      mentions: const [],
       text: 'rispondo',
       answers: messages.first.number,
     );
@@ -190,7 +191,7 @@ void main() {
       caption: '',
     );
     await waitFor(find.text('conto.pdf'));
-    await bob.send(chat: chat, text: 'sbagliato');
+    await bob.send(chat: chat, mentions: const [], text: 'sbagliato');
     await waitFor(find.text('sbagliato'));
     final wrong = (await bob.messages(chat: chat, limit: 1)).single;
     await bob.deleteMessage(
@@ -420,8 +421,35 @@ void main() {
       final chats = (await bob.chats()).where((chat) => chat.id == group);
       return chats.single.state == ChatState.ready ? true : null;
     });
-    await bob.send(chat: group, text: 'ciao a tutti');
+    await bob.send(chat: group, mentions: const [], text: 'ciao a tutti');
     await waitFor(find.text('ciao a tutti'));
+
+    // He corrects it, and sends it also to Alice alone.
+    final written = await bob.messages(chat: group, limit: 1);
+    await bob.edit(
+      chat: group,
+      message: written.single.number,
+      text: 'ciao gente',
+    );
+    await waitFor(find.text('ciao gente'));
+    expect(find.text('ciao a tutti'), findsNothing);
+    await bob.forward(message: written.single.number, chats: [chat]);
+    final found = await bob.findMessages(text: 'GENTE');
+    expect(found.map((it) => it.chat), unorderedEquals([group, chat]));
+    expect(found.where((it) => it.message.forwarded).single.chat, chat);
+
+    // His chats can be read again somewhere else, with the key of the copy.
+    final copy = '${Directory.systemTemp.createTempSync().path}/copy';
+    final key = await bob.backUp(path: copy, withFiles: true);
+    final reader = await open('reader');
+    await expectLater(
+      reader.restore(path: copy, key: '${key.substring(1)}${key[0]}'),
+      throwsA(Problem.wrongBackupKey),
+    );
+    expect((await reader.restore(path: copy, key: key)).chats, 2);
+    final again = await reader.findMessages(text: 'gente');
+    expect(again, hasLength(2));
+    expect((await reader.chats()).every((it) => it.restored), isTrue);
     await tester.tap(find.byIcon(Icons.info_outline));
     await waitFor(inGroup);
 
@@ -486,7 +514,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     await expectLater(
-      bob.send(chat: chat, text: 'hello?'),
+      bob.send(chat: chat, mentions: const [], text: 'hello?'),
       throwsA(Problem.chatClosed),
     );
 

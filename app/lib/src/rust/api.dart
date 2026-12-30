@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `called`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -51,6 +51,10 @@ abstract class Tacita implements RustOpaqueInterface {
   /// it has no name yet.
   Future<void> approveDevice({required int id, required String thisName});
 
+  /// Writes all the chats, encrypted, in a new file. Returns the key that opens it, which
+  /// must be shown now: it is not saved.
+  Future<String> backUp({required String path, required bool withFiles});
+
   /// Makes this the device of a company, if the domain names it. Asks the DNS.
   Future<void> becomeCompany({required String domain});
 
@@ -65,7 +69,7 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The picture of the other person, at most `side` pixels long.
   Future<Picture?> chatPicture({required String chat, required int side});
 
-  /// The most recent first.
+  /// Those above the others first, then the most recent.
   Future<List<ChatSummary>> chats();
 
   /// Finds out whether the calls of a group that seem to be going on are over. If so,
@@ -136,6 +140,13 @@ abstract class Tacita implements RustOpaqueInterface {
   /// there this deletes the user.
   Future<void> dropNickname();
 
+  /// Writes again a message of this device's owner, or what is below its file, for everyone.
+  Future<void> edit({
+    required String chat,
+    required int message,
+    required String text,
+  });
+
   /// Asks for a file that was not fetched alone, or tries again.
   Future<void> fetchFile({required int message});
 
@@ -145,7 +156,14 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Says whether this device's camera is on.
   Future<void> filmCall({required bool filming});
 
+  /// Finds the messages with these words, in one chat or in all: the most recent first, and
+  /// no more than a hundred.
+  Future<List<FoundMessage>> findMessages({required String text, String? chat});
+
   Future<void> forgetSticker({required int id});
+
+  /// Sends a message again in other chats. They are not told where it comes from.
+  Future<void> forward({required int message, required List<String> chats});
 
   Future<GlobalRelay> globalRelay();
 
@@ -369,6 +387,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// first.
   Future<List<ContactRequest>> requests();
 
+  /// Brings back the chats of such a file, to be read.
+  Future<Restored> restore({required String path, required String key});
+
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
   /// brightness byte per pixel, in rows that start every `stride` bytes.
   Future<String?> scan({
@@ -383,8 +404,14 @@ abstract class Tacita implements RustOpaqueInterface {
   Future<SearchResult> search({required String name});
 
   /// If the other person has not joined yet, the text leaves as soon as they do. `answers`
-  /// is the [`ChatMessage::number`] of the message that it answers, if any.
-  Future<void> send({required String chat, required String text, int? answers});
+  /// is the [`ChatMessage::number`] of the message that it answers, if any, and `mentions`
+  /// has the [`GroupMember::id`] of those whom it calls by name.
+  Future<void> send({
+    required String chat,
+    required String text,
+    int? answers,
+    required List<String> mentions,
+  });
 
   /// `answers` is as in [`Tacita::send`], and `once` as in [`ChatFile::once`]: only for a
   /// photo without a caption.
@@ -424,6 +451,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Chooses how many seconds the next messages of a chat last, for everyone in it, or zero
   /// for ever. In a group only an administrator can.
   Future<void> setLasting({required String chat, required int seconds});
+
+  /// Puts a chat above the others, away, or back among them.
+  Future<void> setPlace({required String chat, required Place place});
 
   /// Changes the name, also in the chats that had the one of before.
   Future<void> setProfileName({required String name});
@@ -806,6 +836,18 @@ class ChatMessage {
   /// Its author has deleted it, and this is all that remains.
   final bool deleted;
 
+  /// Its author has changed it.
+  final bool edited;
+
+  /// Whoever sent it had received it in another chat.
+  final bool forwarded;
+
+  /// The names that follow a `@` in the text and are of members of the group.
+  final List<String> mentions;
+
+  /// Whether one of them is this device's owner.
+  final bool mentionsYou;
+
   /// How many seconds it can be read before it disappears, or zero for ever.
   final int lasting;
 
@@ -841,6 +883,10 @@ class ChatMessage {
     required this.spent,
     required this.later,
     required this.deleted,
+    required this.edited,
+    required this.forwarded,
+    required this.mentions,
+    required this.mentionsYou,
     required this.lasting,
     required this.reactions,
     this.call,
@@ -864,6 +910,10 @@ class ChatMessage {
       spent.hashCode ^
       later.hashCode ^
       deleted.hashCode ^
+      edited.hashCode ^
+      forwarded.hashCode ^
+      mentions.hashCode ^
+      mentionsYou.hashCode ^
       lasting.hashCode ^
       reactions.hashCode ^
       call.hashCode ^
@@ -889,6 +939,10 @@ class ChatMessage {
           spent == other.spent &&
           later == other.later &&
           deleted == other.deleted &&
+          edited == other.edited &&
+          forwarded == other.forwarded &&
+          mentions == other.mentions &&
+          mentionsYou == other.mentionsYou &&
           lasting == other.lasting &&
           reactions == other.reactions &&
           call == other.call &&
@@ -959,6 +1013,13 @@ class ChatSummary {
 
   /// How many seconds the messages written now last, or zero for ever.
   final int lasting;
+  final Place place;
+
+  /// Whether something not yet looked at mentions this device's owner.
+  final bool mentioned;
+
+  /// It comes from a copy, and can only be read.
+  final bool restored;
   final ChatMessage? last;
 
   const ChatSummary({
@@ -977,6 +1038,9 @@ class ChatSummary {
     required this.answered,
     this.mutedUntil,
     required this.lasting,
+    required this.place,
+    required this.mentioned,
+    required this.restored,
     this.last,
   });
 
@@ -997,6 +1061,9 @@ class ChatSummary {
       answered.hashCode ^
       mutedUntil.hashCode ^
       lasting.hashCode ^
+      place.hashCode ^
+      mentioned.hashCode ^
+      restored.hashCode ^
       last.hashCode;
 
   @override
@@ -1019,6 +1086,9 @@ class ChatSummary {
           answered == other.answered &&
           mutedUntil == other.mutedUntil &&
           lasting == other.lasting &&
+          place == other.place &&
+          mentioned == other.mentioned &&
+          restored == other.restored &&
           last == other.last;
 }
 
@@ -1260,6 +1330,25 @@ enum FileState {
 
   /// No longer on the relay. It can be asked for again.
   gone,
+}
+
+/// A message found by what it says.
+class FoundMessage {
+  final String chat;
+  final ChatMessage message;
+
+  const FoundMessage({required this.chat, required this.message});
+
+  @override
+  int get hashCode => chat.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundMessage &&
+          runtimeType == other.runtimeType &&
+          chat == other.chat &&
+          message == other.message;
 }
 
 class FoundPerson {
@@ -1512,6 +1601,10 @@ class GroupMember {
   /// How they introduce themselves, if it is not `name`.
   final String? theirName;
 
+  /// What to write after a `@` to call them. Never the name of the chat with them, which
+  /// the others would read.
+  final String mention;
+
   /// Whether there is a chat with them on this device.
   final bool known;
 
@@ -1524,6 +1617,7 @@ class GroupMember {
     required this.id,
     required this.name,
     this.theirName,
+    required this.mention,
     required this.known,
     required this.verified,
     required this.you,
@@ -1535,6 +1629,7 @@ class GroupMember {
       id.hashCode ^
       name.hashCode ^
       theirName.hashCode ^
+      mention.hashCode ^
       known.hashCode ^
       verified.hashCode ^
       you.hashCode ^
@@ -1548,6 +1643,7 @@ class GroupMember {
           id == other.id &&
           name == other.name &&
           theirName == other.theirName &&
+          mention == other.mention &&
           known == other.known &&
           verified == other.verified &&
           you == other.you &&
@@ -1784,6 +1880,9 @@ enum PictureUse {
   profile,
 }
 
+/// Where a chat is in the list.
+enum Place { listed, pinned, archived }
+
 /// What went wrong, in the terms of someone using the app.
 enum Problem {
   invalidRelay,
@@ -1892,6 +1991,15 @@ enum Problem {
 
   /// Written by a later version of the app.
   newerDatabase,
+
+  /// The key is not of this copy of the chats, or the file is something else.
+  wrongBackupKey,
+
+  /// Something is missing in this copy of the chats.
+  damagedBackup,
+
+  /// This copy of the chats was made by a later version of the app.
+  newerBackup,
 
   /// This device could not save or read, for example because its disk is full.
   storage,
@@ -2044,6 +2152,25 @@ enum RecoveryState {
   /// There is no key.
   missing,
   ready,
+}
+
+/// How many chats have come back from a copy, and how many were already here.
+class Restored {
+  final int chats;
+  final int present;
+
+  const Restored({required this.chats, required this.present});
+
+  @override
+  int get hashCode => chats.hashCode ^ present.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Restored &&
+          runtimeType == other.runtimeType &&
+          chats == other.chats &&
+          present == other.present;
 }
 
 /// What two people compare to be sure that nobody is between them.

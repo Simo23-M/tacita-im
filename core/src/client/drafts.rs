@@ -25,25 +25,7 @@ impl Client {
             return Err(Error::TooLong);
         }
         let content = Content::Text(text.to_owned());
-        self.store.transaction(|db| {
-            if let Some(conversation) = conversation_on(db, queue)? {
-                match check_writable(db, &conversation) {
-                    Err(Error::NotConnected) if !is_group(db, queue)? => {}
-                    // Groups have no destination, and their own reasons to refuse.
-                    _ => return super::send(db, &conversation, content),
-                }
-            }
-            if Mailbox::load(db, queue)?.is_none() || requests::is_public(db, queue)? {
-                return Err(Error::UnknownConversation);
-            }
-            if is_group(db, queue)? {
-                return Err(Error::NotConnected);
-            }
-            if company::is_ours(db)? {
-                return Err(Error::MustWait);
-            }
-            add(db, queue, &content, None)
-        })
+        self.store.transaction(|db| write(db, queue, content))
     }
 
     /// Deletes something written in a chat before the other side joined: the number is that
@@ -61,6 +43,27 @@ impl Client {
     pub fn drafts(&mut self, queue: QueueId) -> Result<Vec<Message>> {
         self.store.transaction(|db| read(db, queue))
     }
+}
+
+/// Writes in a chat, or keeps it for when someone has joined.
+pub(super) fn write(db: &Transaction, queue: QueueId, content: Content) -> Result<()> {
+    if let Some(conversation) = conversation_on(db, queue)? {
+        match check_writable(db, &conversation) {
+            Err(Error::NotConnected) if !is_group(db, queue)? => {}
+            // Groups have no destination, and their own reasons to refuse.
+            _ => return super::send(db, &conversation, content),
+        }
+    }
+    if Mailbox::load(db, queue)?.is_none() || requests::is_public(db, queue)? {
+        return Err(Error::UnknownConversation);
+    }
+    if is_group(db, queue)? {
+        return Err(Error::NotConnected);
+    }
+    if company::is_ours(db)? {
+        return Err(Error::MustWait);
+    }
+    add(db, queue, &content, None)
 }
 
 /// Keeps a text. `sent` says what carries it, if it has already left.
@@ -102,6 +105,7 @@ pub(super) fn read(db: &Transaction, queue: QueueId) -> Result<Vec<Message>> {
                 waiting,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content: Content::decode(&content).map_err(|_| Error::Damaged)?,
+                edited: false,
                 file: None,
                 reactions: Vec::new(),
             })

@@ -60,6 +60,13 @@ class Bridge(private val app: App) {
                 data = call.argument<ByteArray>("data")!!,
                 result = result,
             )
+            "copyPath" -> result.success(files.newCopy().path)
+            "saveCopy" -> files.saveCopy(call.arguments as String, result)
+            "pickCopy" -> files.pickCopy(result)
+            "dropCopy" -> {
+                files.newCopy()
+                result.success(null)
+            }
             "canRecognise" -> result.success(canRecognise(app))
             "recognise" -> app.activity?.recognise(call.arguments()!!, result::success)
                 ?: result.success(false)

@@ -15,7 +15,7 @@ use crate::domain::Domain;
 use crate::extras::Extras;
 use crate::hash::sha256;
 use crate::mailbox::Destination;
-use crate::media::{Kind, Media, Viewing};
+use crate::media::{Kind, MAX_CAPTION, Media, Viewing};
 use crate::{Error, Result};
 
 const TEXT: u8 = 0;
@@ -274,6 +274,27 @@ impl Content {
             Self::Media(media) | Self::Once(media, _) => Some(media),
             _ => None,
         }
+    }
+
+    /// What is written in it, or with its file. `None` if there is no place to write.
+    pub(crate) fn words(&self) -> Option<&str> {
+        match self.body() {
+            Self::Text(text) => Some(text),
+            Self::Media(media) => Some(&media.about.caption),
+            _ => None,
+        }
+    }
+
+    /// The same with other words. Fails with [`Error::Rejected`] if it cannot have them.
+    pub(crate) fn with_words(mut self, words: &str) -> Result<Self> {
+        match self.body_mut() {
+            Self::Text(text) if !words.trim().is_empty() => words.clone_into(text),
+            Self::Media(media) if words.len() <= MAX_CAPTION => {
+                words.clone_into(&mut media.about.caption);
+            }
+            _ => return Err(Error::Rejected),
+        }
+        Ok(self)
     }
 
     /// The same for a device that must leave the file on the relay, for others to fetch.

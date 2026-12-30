@@ -100,8 +100,8 @@ impl Client {
     /// The members of a group and its rules.
     pub fn group(&mut self, queue: QueueId) -> Result<Group> {
         self.store.transaction(|db| {
-            let sql = "SELECT id, name, inviter IS NULL FROM groups
-                       WHERE mailbox = ?1 AND kind = 0";
+            let sql = "SELECT id, name, inviter IS NULL AND kind = 0 FROM groups
+                       WHERE mailbox = ?1 AND kind IN (0, 3)";
             let (id, name, joined): (Vec<u8>, String, bool) = db
                 .sql
                 .query_row(sql, [queue.to_bytes()], |row| {
@@ -324,7 +324,8 @@ pub enum GroupChange {
     Remove(Identity),
 }
 
-/// What a group is for: see `groups.kind` in schema_12.sql.
+/// What a group is for: see `groups.kind` in schema_12.sql. There is also 3, for what is
+/// remembered of one that comes from a copy: see [`remember`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Group,
@@ -391,7 +392,7 @@ impl Membership {
 
     /// The same whatever it is for.
     pub fn with_id(db: &Transaction, id: &ConversationId) -> Result<Option<Self>> {
-        let sql = "SELECT mailbox FROM groups WHERE id = ?1 AND inviter IS NULL";
+        let sql = "SELECT mailbox FROM groups WHERE id = ?1 AND inviter IS NULL AND kind != 3";
         let queue = db.sql.query_row(sql, [id.as_bytes()], |row| row.get(0));
         let queue = queue.optional()?.map(QueueId::from_bytes);
         queue.map(|queue| Self::load(db, queue)).transpose()
@@ -1050,7 +1051,7 @@ pub(super) fn offered(
 /// Leaves the group that receives on `queue`, if it is one, and deletes all but the
 /// conversation and the mailbox. The only administrator must first choose another.
 pub(super) fn leave(db: &Transaction, device: &Device, queue: QueueId, told: Told) -> Result<bool> {
-    let sql = "SELECT id FROM groups WHERE mailbox = ?1 AND kind = 0";
+    let sql = "SELECT id FROM groups WHERE mailbox = ?1 AND kind IN (0, 3)";
     let id: Option<Vec<u8>> = db
         .sql
         .query_row(sql, [queue.to_bytes()], |row| row.get(0))
@@ -1123,6 +1124,39 @@ pub(super) fn show_skills(db: &Transaction, device: &Device) -> Result<()> {
         {
             group.change(db, device, &Change::Renew(None))?;
         }
+    }
+    Ok(())
+}
+
+/// Everyone who is or was in a group, and how they introduced themselves.
+pub(super) fn names(db: &Transaction, id: &ConversationId) -> Result<Vec<(Identity, String)>> {
+    let sql = "SELECT identity, name FROM people WHERE group_id = ?1";
+    let mut statement = db.sql.prepare(sql)?;
+    let names = statement.query_map([id.as_bytes()], |row| {
+        Ok((
+            Identity::from_bytes(&row.get::<_, Vec<u8>>(0)?),
+            row.get(1)?,
+        ))
+    })?;
+    Ok(names.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Keeps what must be shown of a group that this device is not in, because it comes from a
+/// copy of the chats.
+pub(super) fn remember(
+    db: &Transaction,
+    id: &ConversationId,
+    queue: QueueId,
+    title: &str,
+    people: &[(Identity, String)],
+) -> Result<()> {
+    let sql = "INSERT INTO groups (id, mailbox, name, kind) VALUES (?1, ?2, ?3, 3)";
+    let params = params![id.as_bytes(), queue.to_bytes(), title];
+    db.sql.execute(sql, params)?;
+    let sql = "INSERT OR IGNORE INTO people (group_id, identity, name) VALUES (?1, ?2, ?3)";
+    for (person, name) in people {
+        let params = params![id.as_bytes(), person.as_bytes(), name];
+        db.sql.execute(sql, params)?;
     }
     Ok(())
 }

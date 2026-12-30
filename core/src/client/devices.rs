@@ -11,8 +11,8 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::{self, Kind, Membership, let_in, new_mailbox};
 use super::{
-    Client, Event, Origin, acts, calls, circles, company, files, handle, nickname, now, profile,
-    record_by_us, relay_of, relays, timer, trust,
+    Client, Event, Origin, acts, calls, circles, company, files, handle, nickname, now, place,
+    place::Place, profile, record_by_us, relay_of, relays, timer, trust,
 };
 use crate::address::{QueueId, RelayAddress};
 use crate::content::{Content, MessageId, clean_name};
@@ -22,6 +22,7 @@ use crate::device::{ConversationId, Device, Identity};
 use crate::hash::sha256;
 use crate::invite::LinkCode;
 use crate::mailbox::{Destination, Mailbox};
+use crate::media::Media;
 use crate::store::Transaction;
 use crate::sync::{Linking, PastMessage, SharedChat, SharedGroup, Sync};
 use crate::{Error, Result};
@@ -314,10 +315,10 @@ impl Client {
     }
 }
 
-/// Whether this device can still become one of someone else: it has no chats, and says to be
-/// nobody.
+/// Whether this device can still become one of someone else: it has no chats, except from a
+/// copy, and says to be nobody.
 pub(super) fn is_unused(db: &Transaction) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes)";
+    let sql = "SELECT EXISTS (SELECT 1 FROM mailboxes WHERE restored IS NULL)";
     let receives: bool = db.sql.query_row(sql, [], |row| row.get(0))?;
     Ok(!receives && Device::open(db)?.owner().is_none() && !company::is_ours(db)?)
 }
@@ -537,7 +538,7 @@ pub(super) fn welcome(db: &Transaction, device: &Device) -> Result<()> {
     Ok(())
 }
 
-fn ids(db: &Transaction, sql: &str) -> Result<Vec<ConversationId>> {
+pub(super) fn ids(db: &Transaction, sql: &str) -> Result<Vec<ConversationId>> {
     let mut statement = db.sql.prepare(sql)?;
     let ids = statement.query_map([], |row| row.get(0).map(ConversationId::from_bytes))?;
     Ok(ids.collect::<rusqlite::Result<_>>()?)
@@ -579,6 +580,7 @@ pub(super) fn share_chat(db: &Transaction, device: &Device, chat: &ConversationI
     if let Some(lasting) = timer::of(db, chat)? {
         tell(db, &Sync::Lasting(chat.clone(), lasting.get()))?;
     }
+    share_choices(db, chat)?;
     if let Some(picture) = profile::picture(db, chat)? {
         // It has no id, because nobody answers a picture.
         let nothing = MessageId::from_bytes([0; 16]);
@@ -603,7 +605,23 @@ pub(super) fn share_group(db: &Transaction, group: &ConversationId) -> Result<()
             own_name: row.get(2)?,
         })
     })?;
-    tell(db, &Sync::Group(shared))
+    tell(db, &Sync::Group(shared))?;
+    share_choices(db, group)
+}
+
+/// What this person has chosen for a chat, if it is not the usual.
+fn share_choices(db: &Transaction, chat: &ConversationId) -> Result<()> {
+    let sql = "SELECT muted, place FROM mailboxes WHERE queue = ?1";
+    let queue = super::queue_of(db, chat)?.to_bytes();
+    let row = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?));
+    let (muted, place): (u64, u8) = db.sql.query_row(sql, [queue], row)?;
+    if muted > now() {
+        tell(db, &Sync::Muted(chat.clone(), muted))?;
+    }
+    match Place::read(place).map_err(|_| Error::Damaged)? {
+        Place::Listed => Ok(()),
+        place => tell(db, &Sync::Placed(chat.clone(), place)),
+    }
 }
 
 /// Sends the messages of a chat to a device that has just been let into it. Of their files
@@ -617,18 +635,9 @@ pub(super) fn send_past(db: &Transaction, chat: &ConversationId, to: &Identity) 
     let send = |messages| tell(db, &Sync::Past(to.clone(), chat.clone(), messages));
     let (mut together, mut size) = (Vec::new(), 0);
     while let Some(row) = rows.next()? {
-        let content: Vec<u8> = row.get(6)?;
-        let content = Content::decode(&content).map_err(|_| Error::Damaged)?;
-        let sender: Option<Vec<u8>> = row.get(1)?;
-        let message = PastMessage {
-            outgoing: row.get(0)?,
-            sender: sender.map(|sender| Identity::from_bytes(&sender)),
-            note: row.get(2)?,
-            arrived: row.get(3)?,
-            time: row.get(4)?,
-            id: row.get::<_, Option<_>>(5)?.map(MessageId::from_bytes),
-            content: content.spent().without_erase().encode(),
-        };
+        let mut message = PastMessage::load(row)?;
+        let content = Content::decode(&message.content).map_err(|_| Error::Damaged)?;
+        message.content = content.spent().without_erase().encode();
         if size > 0 && size + message.len() > TOGETHER {
             send(std::mem::take(&mut together))?;
             size = 0;
@@ -701,7 +710,8 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
     | Sync::Dropped(chat, _)
     | Sync::Removed(chat, _)
     | Sync::Muted(chat, _)
-    | Sync::Lasting(chat, _)) = &sync
+    | Sync::Lasting(chat, _)
+    | Sync::Placed(chat, _)) = &sync
     else {
         return Err(Error::Rejected);
     };
@@ -728,6 +738,10 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
         }
         Sync::Muted(_, until) => {
             super::set_muted(db, queue(db)?, until)?;
+            synced
+        }
+        Sync::Placed(_, place) => {
+            place::set(db, queue(db)?, place)?;
             synced
         }
         Sync::Lasting(_, seconds) => {
@@ -943,47 +957,58 @@ pub(super) fn spare_keys(
 /// Adds messages before those already here, from the newest.
 fn adopt_past(db: &Transaction, chat: &ConversationId, messages: Vec<PastMessage>) -> Result<()> {
     for message in messages {
-        // From a later version, perhaps.
-        let Ok(content) = Content::decode(&message.content) else {
-            continue;
-        };
-        if let Some(id) = message.id
-            && super::number_of(db, chat, id)?.is_some()
-        {
-            continue;
-        }
-        // Nobody knows here when it was read. Whoever does still has it.
-        let (lasting, expires) = timer::columns(&content, true, message.time);
-        let sql = "UPDATE numbering SET first = first - 1 RETURNING first";
-        let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
-        let sql = "INSERT INTO messages (number, conversation, outgoing, sender, note, arrived,
-                                         time, id, content, lasting, expires,
-                                         delivered)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)";
-        db.sql.execute(
-            sql,
-            params![
-                number,
-                chat.as_bytes(),
-                message.outgoing,
-                message.sender.as_ref().map(Identity::as_bytes),
-                message.note,
-                message.arrived,
-                message.time,
-                message.id.map(MessageId::to_bytes),
-                content.encode(),
-                lasting,
-                expires
-            ],
-        )?;
-        let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";
-        let queue = super::queue_of(db, chat)?.to_bytes();
-        db.sql.execute(sql, params![queue, number])?;
-        if let Some(media) = content.media() {
-            files::past(db, number, media)?;
-        }
+        adopt_message(db, chat, message)?;
     }
     Ok(())
+}
+
+/// Adds one, and returns its number and its file. `None` if it is there already, or cannot be
+/// read.
+pub(super) fn adopt_message(
+    db: &Transaction,
+    chat: &ConversationId,
+    message: PastMessage,
+) -> Result<Option<(i64, Option<Media>)>> {
+    // From a later version, perhaps.
+    let Ok(content) = Content::decode(&message.content) else {
+        return Ok(None);
+    };
+    if let Some(id) = message.id
+        && super::number_of(db, chat, id)?.is_some()
+    {
+        return Ok(None);
+    }
+    // Nobody knows here when it was read. Whoever does still has it.
+    let (lasting, expires) = timer::columns(&content, true, message.time);
+    let sql = "UPDATE numbering SET first = first - 1 RETURNING first";
+    let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
+    let sql = "INSERT INTO messages (number, conversation, outgoing, sender, note, arrived,
+                                     time, id, content, lasting, expires, delivered)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)";
+    db.sql.execute(
+        sql,
+        params![
+            number,
+            chat.as_bytes(),
+            message.outgoing,
+            message.sender.as_ref().map(Identity::as_bytes),
+            message.note,
+            message.arrived,
+            message.time,
+            message.id.map(MessageId::to_bytes),
+            content.encode(),
+            lasting,
+            expires
+        ],
+    )?;
+    let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";
+    let queue = super::queue_of(db, chat)?.to_bytes();
+    db.sql.execute(sql, params![queue, number])?;
+    let media = content.media().cloned();
+    if let Some(media) = &media {
+        files::past(db, number, media)?;
+    }
+    Ok(Some((number, media)))
 }
 
 /// Someone has removed one of their devices: what was signed for it no longer counts.

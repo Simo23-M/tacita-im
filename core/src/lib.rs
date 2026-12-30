@@ -16,12 +16,14 @@
 //! | [`call`] | What protects a call |
 //! | [`group_call`] | What protects a call in a group |
 //! | [`invite`] | Starting a conversation from a link or QR code |
+//! | [`backup`] | A copy of the chats in a file |
 //! | [`nickname`], [`recovery`] | What the global relay keeps for a person |
 //! | `request` | What someone without an invite sends to a public id |
 //! | `sync` | What the devices of one person tell each other |
 
 pub mod act;
 pub mod address;
+pub mod backup;
 pub mod call;
 pub mod client;
 pub mod content;
@@ -43,6 +45,7 @@ mod request;
 mod secret_box;
 pub mod store;
 mod sync;
+mod wire;
 
 pub use error::{Error, Result};
 pub use request::MAX_REQUEST;

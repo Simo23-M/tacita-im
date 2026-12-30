@@ -43,6 +43,10 @@ void main() {
       number: 5000000001,
       known: true,
       deleted: true,
+      edited: true,
+      forwarded: true,
+      mentions: const ['Dan', 'Eve'],
+      mentionsYou: true,
       lasting: 60,
       reactions: const [
         Reaction(emoji: '👍', count: 2, yours: true, people: ['Bob']),
@@ -94,8 +98,12 @@ void main() {
         answered: true,
         mutedUntil: 5000000002,
         lasting: 62,
+        place: Place.archived,
+        mentioned: true,
+        restored: true,
         last: message,
       ),
+      FoundMessage(chat: 'c', message: message),
       const CodeInfo(host: 'h', kind: CodeKind.publicId),
       const ContactRequest(id: 1, name: 'n', text: 't', time: 2, seen: true),
       const DnsRecord(name: 'n', value: 'v'),
@@ -207,7 +215,7 @@ void main() {
     }
 
     test('sends a message once, whatever happens to the connection', () async {
-      final sent = remote.send(chat: 'Bob', text: 'one');
+      final sent = remote.send(chat: 'Bob', mentions: const [], text: 'one');
       expect(toHost, isEmpty, reason: 'not linked yet');
       host.greet(AppUpdate.online);
       deliver();
@@ -237,7 +245,7 @@ void main() {
         0,
         0,
         'send',
-        ['Bob', 'two', null],
+        ['Bob', 'two', null, <String>[]],
       ]);
       await host.receive(again);
       expect(tacita.sent, ['one']);
@@ -403,7 +411,7 @@ void main() {
             0,
             0,
             'send',
-            ['Bob', 'from the page', null],
+            ['Bob', 'from the page', null, <String>[]],
           ]),
         );
       await tester.pumpAndSettle();

@@ -2,6 +2,7 @@
 //! run `flutter_rust_bridge_codegen generate` in `app` after changing it.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -10,11 +11,13 @@ use std::time::{Duration, SystemTime};
 use flutter_rust_bridge::frb;
 use tacita_browser as browser;
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::backup::BackupKey;
 use tacita_core::client::acts;
 use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::lock::{Answer, Lock};
 use tacita_core::client::nickname::{OwnNickname, User};
+use tacita_core::client::place;
 use tacita_core::client::recovery::Recovery;
 use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
@@ -113,6 +116,12 @@ pub enum Problem {
     Locked,
     /// Written by a later version of the app.
     NewerDatabase,
+    /// The key is not of this copy of the chats, or the file is something else.
+    WrongBackupKey,
+    /// Something is missing in this copy of the chats.
+    DamagedBackup,
+    /// This copy of the chats was made by a later version of the app.
+    NewerBackup,
     /// This device could not save or read, for example because its disk is full.
     Storage,
 }
@@ -239,6 +248,26 @@ pub enum ChatState {
     Closed,
 }
 
+/// Where a chat is in the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Listed,
+    Pinned,
+    Archived,
+}
+
+/// A message found by what it says.
+pub struct FoundMessage {
+    pub chat: String,
+    pub message: ChatMessage,
+}
+
+/// How many chats have come back from a copy, and how many were already here.
+pub struct Restored {
+    pub chats: u32,
+    pub present: u32,
+}
+
 pub struct ChatSummary {
     /// Identifies the chat on this device.
     pub id: String,
@@ -271,6 +300,11 @@ pub struct ChatSummary {
     pub muted_until: Option<i64>,
     /// How many seconds the messages written now last, or zero for ever.
     pub lasting: u32,
+    pub place: Place,
+    /// Whether something not yet looked at mentions this device's owner.
+    pub mentioned: bool,
+    /// It comes from a copy, and can only be read.
+    pub restored: bool,
     pub last: Option<ChatMessage>,
 }
 
@@ -535,6 +569,14 @@ pub struct ChatMessage {
     pub later: bool,
     /// Its author has deleted it, and this is all that remains.
     pub deleted: bool,
+    /// Its author has changed it.
+    pub edited: bool,
+    /// Whoever sent it had received it in another chat.
+    pub forwarded: bool,
+    /// The names that follow a `@` in the text and are of members of the group.
+    pub mentions: Vec<String>,
+    /// Whether one of them is this device's owner.
+    pub mentions_you: bool,
     /// How many seconds it can be read before it disappears, or zero for ever.
     pub lasting: u32,
     /// The most frequent first.
@@ -750,6 +792,9 @@ pub struct GroupMember {
     pub name: String,
     /// How they introduce themselves, if it is not `name`.
     pub their_name: Option<String>,
+    /// What to write after a `@` to call them. Never the name of the chat with them, which
+    /// the others would read.
+    pub mention: String,
     /// Whether there is a chat with them on this device.
     pub known: bool,
     /// Whether this device's owner has compared the codes with them.
@@ -860,7 +905,7 @@ impl Tacita {
         lock(&self.updates).listen(sink);
     }
 
-    /// The most recent first.
+    /// Those above the others first, then the most recent.
     pub fn chats(&self) -> Result<Vec<ChatSummary>, Problem> {
         let mut chats = self.with_client(Client::chats)?;
         // Those without messages go first: they were just created.
@@ -869,6 +914,7 @@ impl Tacita {
             let time = chat.last.as_ref().map(|message| message.time);
             std::cmp::Reverse(time.unwrap_or(SystemTime::now()))
         });
+        chats.sort_by_key(|chat| chat.place != place::Place::Pinned);
         chats.into_iter().map(|chat| self.summary(chat)).collect()
     }
 
@@ -899,15 +945,124 @@ impl Tacita {
     }
 
     /// If the other person has not joined yet, the text leaves as soon as they do. `answers`
-    /// is the [`ChatMessage::number`] of the message that it answers, if any.
-    pub fn send(&self, chat: String, text: String, answers: Option<i64>) -> Result<(), Problem> {
+    /// is the [`ChatMessage::number`] of the message that it answers, if any, and `mentions`
+    /// has the [`GroupMember::id`] of those whom it calls by name.
+    pub fn send(
+        &self,
+        chat: String,
+        text: String,
+        answers: Option<i64>,
+        mentions: Vec<String>,
+    ) -> Result<(), Problem> {
         let chat = self.find(&chat)?;
-        let sent = match (answers, &chat.conversation) {
-            (Some(number), Some(conversation)) => self.messenger.reply(conversation, number, &text),
-            (Some(_), None) => return Err(Problem::CannotAnswer),
-            (None, _) => self.messenger.write(chat.queue, &text),
+        let mentions = mentions
+            .iter()
+            .map(|id| Ok(Identity::from_bytes(&unhex(id)?)));
+        let mentions = mentions.collect::<Result<Vec<_>, Problem>>()?;
+        let sent = match &chat.conversation {
+            Some(conversation) if answers.is_some() || !mentions.is_empty() => {
+                self.messenger.say(conversation, &text, answers, &mentions)
+            }
+            None if answers.is_some() => return Err(Problem::CannotAnswer),
+            _ => self.messenger.write(chat.queue, &text),
         };
         sent.map_err(from_messenger)
+    }
+
+    /// Writes again a message of this device's owner, or what is below its file, for everyone.
+    pub fn edit(&self, chat: String, message: i64, text: String) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation;
+        let conversation = conversation.ok_or(Problem::CannotAnswer)?;
+        self.change(|client| client.edit(&conversation, message, &text))
+    }
+
+    /// Sends a message again in other chats. They are not told where it comes from.
+    pub fn forward(&self, message: i64, chats: Vec<String>) -> Result<(), Problem> {
+        let queues = chats.iter().map(|chat| Ok(self.find(chat)?.queue));
+        let queues = queues.collect::<Result<Vec<_>, Problem>>()?;
+        self.messenger
+            .forward(message, &queues)
+            .map_err(from_messenger)
+    }
+
+    /// Finds the messages with these words, in one chat or in all: the most recent first, and
+    /// no more than a hundred.
+    pub fn find_messages(
+        &self,
+        text: String,
+        chat: Option<String>,
+    ) -> Result<Vec<FoundMessage>, Problem> {
+        let chat = chat.map(|chat| self.find(&chat)).transpose()?;
+        let only = match &chat {
+            Some(chat) => match &chat.conversation {
+                Some(conversation) => Some(conversation),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+        let found = self.with_client(|client| client.search(&text, only, 100))?;
+        let chats = self.with_client(Client::chats)?;
+        let mut people = HashMap::new();
+        let mut shown = Vec::new();
+        for found in found {
+            let id = found.queue.to_bytes();
+            let Some(chat) = chats.iter().find(|chat| chat.queue == found.queue) else {
+                continue;
+            };
+            let people = match people.entry(id) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(self.people(chat)?),
+            };
+            if let Some(message) = self.message(found.message, people)? {
+                shown.push(FoundMessage {
+                    chat: hex(&id),
+                    message,
+                });
+            }
+        }
+        Ok(shown)
+    }
+
+    /// Puts a chat above the others, away, or back among them.
+    pub fn set_place(&self, chat: String, place: Place) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        let place = match place {
+            Place::Listed => place::Place::Listed,
+            Place::Pinned => place::Place::Pinned,
+            Place::Archived => place::Place::Archived,
+        };
+        self.change(|client| client.set_place(queue, place))
+    }
+
+    /// Writes all the chats, encrypted, in a new file. Returns the key that opens it, which
+    /// must be shown now: it is not saved.
+    pub fn back_up(&self, path: String, with_files: bool) -> Result<String, Problem> {
+        let file = std::fs::File::create(&path).map_err(|_| Problem::Storage)?;
+        let key = self.with_client(|client| client.back_up(file, with_files));
+        if key.is_err() {
+            // Not whole, so of no use.
+            let _ = std::fs::remove_file(&path);
+        }
+        Ok(key?.to_string())
+    }
+
+    /// Brings back the chats of such a file, to be read.
+    pub fn restore(&self, path: String, key: String) -> Result<Restored, Problem> {
+        let key: BackupKey = key.parse().map_err(|_| Problem::WrongBackupKey)?;
+        let file = std::fs::File::open(path).map_err(|_| Problem::Storage)?;
+        let restored = self
+            .messenger
+            .with_client(|client| client.restore(std::io::BufReader::new(file), &key));
+        let restored = match restored {
+            Err(messenger::Error::Core(tacita_core::Error::Unsupported)) => {
+                return Err(Problem::NewerBackup);
+            }
+            restored => restored.map_err(from_messenger)?,
+        };
+        Ok(Restored {
+            chats: restored.chats,
+            present: restored.present,
+        })
     }
 
     /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
@@ -1038,9 +1193,13 @@ impl Tacita {
             name: draft.name,
         };
         let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
-        let once = once.map(Viewing::from_seconds);
+        let manner = Manner {
+            answers,
+            once: once.map(Viewing::from_seconds),
+            forwarded: false,
+        };
         self.messenger
-            .send_file(&conversation, about, &draft.data, Manner { answers, once })
+            .send_file(&conversation, about, &draft.data, manner)
             .map_err(from_messenger)
     }
 
@@ -1883,8 +2042,13 @@ impl Tacita {
     }
 
     pub fn group(&self, group: String) -> Result<GroupInfo, Problem> {
-        let queue = self.find(&group)?.queue;
-        let relay = self.relay_of(queue)?;
+        let group = self.find(&group)?;
+        let queue = group.queue;
+        let relay = match group.restored {
+            // It is on none.
+            true => None,
+            false => Some(self.relay_of(queue)?),
+        };
         let me = self.with_client(Client::person)?;
         let info = self.with_client(|client| client.group(queue))?;
         let admin = |person: &Person| person.identity == me && person.admin;
@@ -1896,7 +2060,10 @@ impl Tacita {
             };
             let person = chat.group.is_none() && chat.company.is_none();
             let ready = person && chat.connected && !chat.closed;
-            if !ready || info.invited.contains(&chat.queue) || self.relay_of(chat.queue)? != relay {
+            if !ready
+                || info.invited.contains(&chat.queue)
+                || Some(self.relay_of(chat.queue)?) != relay
+            {
                 continue;
             }
             let peer = self.with_client(|client| client.peer(conversation))?;
@@ -1915,6 +2082,7 @@ impl Tacita {
                 name: shown(person),
                 their_name: Some(person.name.clone())
                     .filter(|name| !name.is_empty() && *name != shown(person)),
+                mention: called(person),
                 known: person.known_as.is_some(),
                 verified: person.verified,
                 you: person.identity == me,
@@ -2102,6 +2270,13 @@ impl Tacita {
             answered: chat.answered,
             muted_until: chat.muted.map(seconds),
             lasting: chat.lasting.map_or(0, NonZeroU32::get),
+            place: match chat.place {
+                place::Place::Listed => Place::Listed,
+                place::Place::Pinned => Place::Pinned,
+                place::Place::Archived => Place::Archived,
+            },
+            mentioned: chat.mentioned,
+            restored: chat.restored,
             last,
         })
     }
@@ -2159,6 +2334,13 @@ impl Tacita {
             spent: false,
             later: false,
             deleted: false,
+            edited: message.edited,
+            forwarded: message
+                .content
+                .extras()
+                .is_some_and(|extras| extras.forwarded),
+            mentions: Vec::new(),
+            mentions_you: false,
             lasting: message.content.extras().map_or(0, lasting),
             reactions: reactions(message.reactions, name),
             arrived: message.arrived,
@@ -2173,6 +2355,16 @@ impl Tacita {
             waiting: message.waiting,
             time: seconds(message.time),
         };
+        if let Some(Extras { mentions, .. }) = message.content.extras()
+            && !mentions.is_empty()
+        {
+            let me = self.with_client(Client::person)?;
+            shown.mentions_you = mentions.contains(&me);
+            let those = people
+                .iter()
+                .filter(|person| mentions.contains(&person.identity));
+            shown.mentions = those.map(called).collect();
+        }
         match message.content.into_body() {
             Content::Text(text) => shown.text = text,
             Content::Media(media) => {
@@ -2470,6 +2662,14 @@ fn shown(person: &Person) -> String {
         .unwrap_or_else(|| short_code(&person.identity))
 }
 
+/// What everyone in a group can call a member: what they call themselves, or their code.
+fn called(person: &Person) -> String {
+    match person.name.is_empty() {
+        true => short_code(&person.identity),
+        false => person.name.clone(),
+    }
+}
+
 /// How the app knows someone in a call. In Dart a number could lose digits.
 fn call_id(number: u64) -> String {
     format!("{number:016x}")
@@ -2619,6 +2819,8 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::NoUser => Problem::NoUser,
         Error::NotFirst => Problem::NotFirstDevice,
         Error::TooManyDevices => Problem::TooManyDevices,
+        Error::WrongBackupKey => Problem::WrongBackupKey,
+        Error::DamagedBackup => Problem::DamagedBackup,
         Error::InUseAlready => Problem::DeviceInUse,
         _ => Problem::Storage,
     }

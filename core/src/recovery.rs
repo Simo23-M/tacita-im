@@ -39,6 +39,10 @@ impl RecoveryKey {
         random_bytes().map(Self)
     }
 
+    pub(crate) fn secret(&self) -> &[u8] {
+        &self.0
+    }
+
     /// Where a relay keeps the backup.
     pub fn place(&self, relay: &RelayAddress) -> Result<NameId> {
         Ok(self.derive(relay)?.0)

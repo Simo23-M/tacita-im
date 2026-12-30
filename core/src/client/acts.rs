@@ -18,8 +18,9 @@ use crate::{Error, Result};
 /// How many acts of one person in a chat can wait for their message. Of some it will never
 /// come, for example because it was deleted here.
 const MAX_EARLY: u32 = 200;
-/// The most that go in one envelope, where each takes less than 200 bytes.
-const TOGETHER: usize = 200;
+/// Past acts travel together up to about this size, in bytes. With one more, of the largest,
+/// they still fit in what a relay accepts.
+const TOGETHER: usize = 24 * 1024;
 
 /// Stands for the other side of a chat between two people, in the tables.
 const PEER: &[u8] = &[0];
@@ -84,6 +85,24 @@ impl Client {
         check_reaction(emoji)?;
         self.store
             .transaction(|db| act(db, chat, number, Act::React(emoji.to_owned())))
+    }
+
+    /// Changes the text of a message of this person, or what is written with its file, here
+    /// and for everyone. All can see that it was changed.
+    pub fn edit(&mut self, chat: &ConversationId, number: i64, text: &str) -> Result<()> {
+        if text.len() > super::MAX_TEXT {
+            return Err(Error::TooLong);
+        }
+        self.store.transaction(|db| {
+            let row = Row::load(db, number)?;
+            match row.content.words() {
+                None => return Err(Error::CannotAnswer),
+                Some(now) if now == text => return Ok(()),
+                Some(_) => {}
+            }
+            let version = row.edits.checked_add(1).ok_or(Error::CannotAnswer)?;
+            act(db, chat, number, Act::Edit(version, text.to_owned()))
+        })
     }
 }
 
@@ -167,21 +186,30 @@ struct Row {
     outgoing: bool,
     sender: Option<Vec<u8>>,
     delivered: bool,
+    edits: u32,
     content: Content,
 }
 
 impl Row {
     fn load(db: &Transaction, number: i64) -> Result<Self> {
-        let sql = "SELECT outgoing, sender, delivered, content FROM messages WHERE number = ?1";
+        let sql = "SELECT outgoing, sender, delivered, edits, content FROM messages
+                   WHERE number = ?1";
         let row = db.sql.query_row(sql, [number], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
         });
-        let (outgoing, sender, delivered, content): (_, _, _, Vec<u8>) =
+        let (outgoing, sender, delivered, edits, content): (_, _, _, _, Vec<u8>) =
             row.optional()?.ok_or(Error::CannotAnswer)?;
         Ok(Self {
             outgoing,
             sender,
             delivered,
+            edits,
             content: Content::decode(&content).map_err(|_| Error::Damaged)?,
         })
     }
@@ -233,6 +261,24 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
                            VALUES (?1, ?2, ?3)";
                 db.sql.execute(sql, params![number, author, emoji])?;
             }
+        }
+        Act::Edit(version, text) => {
+            if !row.is_by(author) {
+                return Err(Error::Rejected);
+            }
+            if row.content == Content::Deleted {
+                return Ok(());
+            }
+            let now = row.content.words().ok_or(Error::Rejected)?;
+            // Two devices of the author may have written the same version. All must agree on
+            // one of them.
+            if (*version, text.as_str()) <= (row.edits, now) {
+                return Ok(());
+            }
+            let content = row.content.with_words(text)?;
+            let sql = "UPDATE messages SET content = ?2, edits = ?3 WHERE number = ?1";
+            db.sql
+                .execute(sql, params![number, content.encode(), version])?;
         }
     }
     Ok(())
@@ -310,22 +356,68 @@ pub(super) fn reactions(
 
 /// Sends what has been done with the messages of a chat to a device that has just had them.
 pub(super) fn send_past(db: &Transaction, chat: &ConversationId, to: &Identity) -> Result<()> {
-    let sql = "SELECT id, author, emoji FROM reactions JOIN messages ON number = message
-               WHERE conversation = ?1 AND id IS NOT NULL ORDER BY message DESC, author";
-    let acts = db
-        .sql
-        .prepare(sql)?
-        .query_map([chat.as_bytes()], |row| {
-            Ok(PastAct {
-                message: MessageId::from_bytes(row.get(0)?),
-                author: row.get(1)?,
-                act: Act::React(row.get(2)?),
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for acts in acts.chunks(TOGETHER) {
-        let acts = Sync::Acts(to.clone(), chat.clone(), acts.to_vec());
-        devices::tell(db, &acts)?;
+    let send = |acts| devices::tell(db, &Sync::Acts(to.clone(), chat.clone(), acts));
+    let (mut together, mut size) = (Vec::new(), 0);
+    each_past(db, chat, true, |act| {
+        let more = act.len();
+        if size > 0 && size + more > TOGETHER {
+            send(std::mem::take(&mut together))?;
+            size = 0;
+        }
+        size += more;
+        together.push(act);
+        Ok(())
+    })?;
+    match together.is_empty() {
+        true => Ok(()),
+        false => send(together),
+    }
+}
+
+/// What remains of all that has been done with the messages of a chat, also with those that
+/// disappear if they are wanted.
+pub(super) fn each_past(
+    db: &Transaction,
+    chat: &ConversationId,
+    lasting: bool,
+    mut work: impl FnMut(PastAct) -> Result<()>,
+) -> Result<()> {
+    let sql = "SELECT messages.id, author, emoji FROM reactions JOIN messages ON number = message
+               WHERE conversation = ?1 AND messages.id IS NOT NULL
+                     AND (?2 OR lasting = 0)
+               ORDER BY message DESC, author";
+    let mut statement = db.sql.prepare(sql)?;
+    let mut rows = statement.query(params![chat.as_bytes(), lasting])?;
+    while let Some(row) = rows.next()? {
+        work(PastAct {
+            message: MessageId::from_bytes(row.get(0)?),
+            author: row.get(1)?,
+            act: Act::React(row.get(2)?),
+        })?;
+    }
+    // The message has its last text already. This tells which one it is.
+    let sql = "SELECT id, outgoing, sender, edits, content FROM messages
+               WHERE conversation = ?1 AND id IS NOT NULL AND edits > 0
+                     AND (?2 OR lasting = 0)
+               ORDER BY number DESC";
+    let mut statement = db.sql.prepare(sql)?;
+    let mut rows = statement.query(params![chat.as_bytes(), lasting])?;
+    while let Some(row) = rows.next()? {
+        let content = Content::decode(&row.get::<_, Vec<u8>>(4)?).map_err(|_| Error::Damaged)?;
+        let Some(text) = content.words() else {
+            // It was deleted later.
+            continue;
+        };
+        let author = match (row.get(1)?, row.get::<_, Option<Vec<u8>>>(2)?) {
+            (true, _) => Vec::new(),
+            (false, Some(sender)) => sender,
+            (false, None) => PEER.to_vec(),
+        };
+        work(PastAct {
+            message: MessageId::from_bytes(row.get(0)?),
+            author,
+            act: Act::Edit(row.get(3)?, text.to_owned()),
+        })?;
     }
     Ok(())
 }

@@ -129,6 +129,19 @@ class System {
       }) ??
       false;
 
+  /// Where the core can write a copy of the chats, or read one: a file of the app itself,
+  /// which does not exist now. Encrypted, and there only while a screen needs it.
+  Future<String> copyPath() async => (await _files<String>('copyPath'))!;
+
+  /// Writes that copy where the person chooses, and tells whether it did.
+  Future<bool> saveCopy(String name) async =>
+      await _files<bool>('saveCopy', name) ?? false;
+
+  /// Puts there the one that the person chooses, and tells whether they did.
+  Future<bool> pickCopy() async => await _files<bool>('pickCopy') ?? false;
+
+  Future<void> dropCopy() => _channel.invokeMethod('dropCopy');
+
   Future<T?> _files<T>(String method, [Object? arguments]) async {
     try {
       return await _channel.invokeMethod<T>(method, arguments);

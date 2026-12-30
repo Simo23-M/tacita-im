@@ -449,8 +449,17 @@ fn a_photo_can_answer_a_message() {
     deliver(&mut bob, &mut ann);
     let answers = Some(last(&mut ann, &conversation).number);
     for once in [None, Some(Viewing::UntilClosed)] {
-        ann.send_file(&conversation, bare(), b"here", Manner { answers, once })
-            .unwrap();
+        ann.send_file(
+            &conversation,
+            bare(),
+            b"here",
+            Manner {
+                answers,
+                once,
+                ..Manner::default()
+            },
+        )
+        .unwrap();
         relay.up(&mut ann);
         deliver(&mut ann, &mut bob);
         relay.down(&mut bob);

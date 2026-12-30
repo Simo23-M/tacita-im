@@ -16,6 +16,7 @@ import '../rust/api.dart';
 import '../theme.dart';
 import 'chats.dart';
 import 'compare.dart';
+import 'find.dart';
 import 'name_editor.dart';
 
 /// The names of a chat and the codes that prove who is on the other side.
@@ -72,108 +73,115 @@ class _DetailsScreenState extends State<DetailsScreen> {
             if (chat != null && state != ChatState.closed) ...[
               MuteTile(chat),
               if (state == ChatState.ready) LastingTile(chat),
-              const SizedBox(height: 24),
             ],
-            NameEditor(
-              label: strings.nameLabel,
-              help: theirName.isEmpty
-                  ? strings.nameHelp
-                  : strings.nameHelpIntroduced(theirName),
-              hint: theirName,
-              initial: chat?.name ?? '',
-              save: (name) => model.tacita.rename(chat: widget.id, name: name),
-            ),
-            const SizedBox(height: 32),
-            NameEditor(
-              label: strings.yourNameLabel,
-              help: strings.yourNameHelp,
-              initial: chat?.yourName ?? '',
-              save: (name) =>
-                  model.tacita.introduce(chat: widget.id, yourName: name),
-            ),
-            const SizedBox(height: 32),
-            if (chat?.company case final company?) ...[
-              Text(strings.company, style: heading),
-              const SizedBox(height: 8),
-              // All of it, however long: the end says who owns it.
-              Text(
-                company.domain,
-                style: const TextStyle(fontWeight: FontWeight.w600),
+            if (chat != null && chat.last != null) FindTile(chat),
+            if (chat != null) const SizedBox(height: 24),
+            // Of a copy only the words are to be believed: anyone can write one.
+            if (chat?.restored ?? false)
+              Text(strings.restoredNotice, style: TextStyle(color: muted))
+            else ...[
+              NameEditor(
+                label: strings.nameLabel,
+                help: theirName.isEmpty
+                    ? strings.nameHelp
+                    : strings.nameHelpIntroduced(theirName),
+                hint: theirName,
+                initial: chat?.name ?? '',
+                save: (name) =>
+                    model.tacita.rename(chat: widget.id, name: name),
               ),
-              const SizedBox(height: 4),
-              Text(
-                company.proven
-                    ? strings.companyProven
-                    : strings.companyNotProven,
-                style: TextStyle(color: muted),
-              ),
-              const SizedBox(height: 8),
-              Text(strings.companyLimits, style: TextStyle(color: muted)),
               const SizedBox(height: 32),
-            ],
-            Text(strings.codesTitle, style: heading),
-            const SizedBox(height: 8),
-            FutureBuilder(
-              future: _codes,
-              builder: (context, snapshot) {
-                final codes = snapshot.data;
-                if (snapshot.hasError) {
-                  return Text(explain(snapshot.error!, strings));
-                }
-                if (codes == null) {
-                  return Text(
-                    strings.codesLater,
-                    style: TextStyle(color: muted),
-                  );
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(strings.codesBody, style: TextStyle(color: muted)),
-                    const SizedBox(height: 24),
-                    _Code(strings.codeYours, codes.yours),
-                    const SizedBox(height: 16),
-                    _Code(strings.codeTheirs, codes.theirs),
-                    if (codes.devices > 1) ...[
+              NameEditor(
+                label: strings.yourNameLabel,
+                help: strings.yourNameHelp,
+                initial: chat?.yourName ?? '',
+                save: (name) =>
+                    model.tacita.introduce(chat: widget.id, yourName: name),
+              ),
+              const SizedBox(height: 32),
+              if (chat?.company case final company?) ...[
+                Text(strings.company, style: heading),
+                const SizedBox(height: 8),
+                // All of it, however long: the end says who owns it.
+                Text(
+                  company.domain,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  company.proven
+                      ? strings.companyProven
+                      : strings.companyNotProven,
+                  style: TextStyle(color: muted),
+                ),
+                const SizedBox(height: 8),
+                Text(strings.companyLimits, style: TextStyle(color: muted)),
+                const SizedBox(height: 32),
+              ],
+              Text(strings.codesTitle, style: heading),
+              const SizedBox(height: 8),
+              FutureBuilder(
+                future: _codes,
+                builder: (context, snapshot) {
+                  final codes = snapshot.data;
+                  if (snapshot.hasError) {
+                    return Text(explain(snapshot.error!, strings));
+                  }
+                  if (codes == null) {
+                    return Text(
+                      strings.codesLater,
+                      style: TextStyle(color: muted),
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(strings.codesBody, style: TextStyle(color: muted)),
+                      const SizedBox(height: 24),
+                      _Code(strings.codeYours, codes.yours),
                       const SizedBox(height: 16),
-                      Text(
-                        strings.readsFrom(codes.devices),
-                        style: TextStyle(color: muted),
-                      ),
-                    ],
-                    if (chat != null && chat.company == null) ...[
-                      const SizedBox(height: 16),
-                      OutlinedButton(
-                        onPressed: () => unawaited(
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => CompareScreen(id: widget.id),
-                            ),
-                          ),
-                        ),
-                        child: Text(strings.compareWithCamera),
-                      ),
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Row(
-                          children: [
-                            Flexible(child: Text(strings.verified)),
-                            if (chat.verified) const VerifiedBadge(),
-                          ],
-                        ),
-                        subtitle: Text(
-                          strings.verifiedHelp,
+                      _Code(strings.codeTheirs, codes.theirs),
+                      if (codes.devices > 1) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          strings.readsFrom(codes.devices),
                           style: TextStyle(color: muted),
                         ),
-                        value: chat.verified,
-                        onChanged: (on) => unawaited(_verify(on)),
-                      ),
+                      ],
+                      if (chat != null && chat.company == null) ...[
+                        const SizedBox(height: 16),
+                        OutlinedButton(
+                          onPressed: () => unawaited(
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => CompareScreen(id: widget.id),
+                              ),
+                            ),
+                          ),
+                          child: Text(strings.compareWithCamera),
+                        ),
+                        const SizedBox(height: 8),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Row(
+                            children: [
+                              Flexible(child: Text(strings.verified)),
+                              if (chat.verified) const VerifiedBadge(),
+                            ],
+                          ),
+                          subtitle: Text(
+                            strings.verifiedHelp,
+                            style: TextStyle(color: muted),
+                          ),
+                          value: chat.verified,
+                          onChanged: (on) => unawaited(_verify(on)),
+                        ),
+                      ],
                     ],
-                  ],
-                );
-              },
-            ),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 40),
             if (chat != null && state == ChatState.ready) ...[
               OutlinedButton(

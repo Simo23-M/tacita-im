@@ -142,7 +142,7 @@ pub(super) fn picture(db: &Transaction, conversation: &ConversationId) -> Result
 fn change_name(db: &Transaction, name: &str, told: Told) -> Result<()> {
     let before = load(db)?;
     // Not where there are strangers too, and no name was given.
-    let sql = "SELECT queue FROM mailboxes WHERE own_name = ?1
+    let sql = "SELECT queue FROM mailboxes WHERE own_name = ?1 AND restored IS NULL
                AND queue NOT IN (SELECT mailbox FROM inner_mailboxes)
                AND (own_name != ''
                     OR queue NOT IN (SELECT mailbox FROM groups WHERE kind = 0))

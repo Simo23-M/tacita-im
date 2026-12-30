@@ -138,6 +138,9 @@ class FakeTacita implements Tacita {
         unread: unread[name] ?? 0,
         answered: true,
         lasting: 0,
+        place: Place.listed,
+        mentioned: false,
+        restored: false,
       );
 
   void setState(String chat, ChatState state) {
@@ -156,6 +159,9 @@ class FakeTacita implements Tacita {
       unread: 0,
       answered: true,
       lasting: 0,
+      place: Place.listed,
+      mentioned: false,
+      restored: false,
     );
   }
 
@@ -190,6 +196,9 @@ class FakeTacita implements Tacita {
         answered: !unanswered.contains(chat.id),
         mutedUntil: muted[chat.id],
         lasting: lasting[chat.id] ?? 0,
+        place: places[chat.id] ?? Place.listed,
+        mentioned: mentioned.contains(chat.id),
+        restored: restoredChats.contains(chat.id),
       ),
   ]);
 
@@ -203,6 +212,69 @@ class FakeTacita implements Tacita {
   Future<void> mute({required String chat, int? until}) async {
     _answer(null);
     until == null ? muted.remove(chat) : muted[chat] = until;
+  }
+
+  /// Those that are not among the others, those where this person is mentioned, and those from
+  /// a copy.
+  final places = <String, Place>{};
+  final mentioned = <String>{};
+  final restoredChats = <String>{};
+
+  @override
+  Future<void> setPlace({required String chat, required Place place}) async {
+    _answer(null);
+    places[chat] = place;
+  }
+
+  @override
+  Future<void> edit({
+    required String chat,
+    required int message,
+    required String text,
+  }) async {
+    _answer(null);
+    acts.add('edit $message $text');
+  }
+
+  @override
+  Future<void> forward({
+    required int message,
+    required List<String> chats,
+  }) async {
+    _answer(null);
+    acts.add('forward $message to ${chats.join(', ')}');
+  }
+
+  @override
+  Future<List<FoundMessage>> findMessages({
+    required String text,
+    String? chat,
+  }) async => _answer([
+    for (final MapEntry(:key, :value) in messageLists.entries)
+      if (chat == null || chat == key)
+        for (final message in value)
+          if (message.text.contains(text))
+            FoundMessage(chat: key, message: message),
+  ]);
+
+  /// Whether the last copy has the files, and what opens the one that is there.
+  bool? copiedFiles;
+  static const copyKey = 'ABCD EFGH';
+
+  @override
+  Future<String> backUp({required String path, required bool withFiles}) async {
+    _answer(null);
+    copiedFiles = withFiles;
+    return copyKey;
+  }
+
+  @override
+  Future<Restored> restore({required String path, required String key}) async {
+    _answer(null);
+    if (key != copyKey) throw Problem.wrongBackupKey;
+    add('Old', ChatState.closed, ['once'.from(outgoing: false, number: 1)]);
+    restoredChats.add('Old');
+    return const Restored(chats: 1, present: 2);
   }
 
   /// How long the messages of each chat last.
@@ -313,14 +385,19 @@ class FakeTacita implements Tacita {
   Future<void> send({
     required String chat,
     required String text,
+    required List<String> mentions,
     int? answers,
   }) async {
     _answer(null);
     await sending?.future;
     sent.add(text);
+    called.add(mentions);
     answered.add(answers);
     messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
   }
+
+  /// Whom each text calls.
+  final called = <List<String>>[];
 
   /// Holds what is being sent, as a slow device would, until it completes.
   Completer<void>? sending;
@@ -713,6 +790,9 @@ class FakeTacita implements Tacita {
     unread: 0,
     answered: true,
     lasting: 0,
+    place: chat.place,
+    mentioned: chat.mentioned,
+    restored: chat.restored,
   );
 
   @override
@@ -1228,7 +1308,15 @@ extension Texts on String {
     List<Reaction> reactions = const [],
     bool deleted = false,
     int lasting = 0,
+    bool edited = false,
+    bool forwarded = false,
+    List<String> mentions = const [],
+    bool mentionsYou = false,
   }) => ChatMessage(
+    edited: edited,
+    forwarded: forwarded,
+    mentions: mentions,
+    mentionsYou: mentionsYou,
     number: number ?? _next(),
     known: number != null,
     deleted: deleted,
@@ -1276,6 +1364,10 @@ ChatMessage fileMessage(
   number: message,
   known: true,
   deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
   lasting: 0,
   reactions: const [],
   spent: false,
@@ -1305,6 +1397,10 @@ ChatMessage spentPhoto({required bool outgoing}) => ChatMessage(
   number: 7,
   known: true,
   deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
   lasting: 0,
   reactions: const [],
   text: '',
@@ -1340,6 +1436,7 @@ GroupMember member(
   bool verified = false,
   String? theirName,
 }) => GroupMember(
+  mention: theirName ?? name,
   id: name,
   name: name,
   theirName: theirName,
@@ -1362,6 +1459,10 @@ ChatMessage event(
   number: _next(),
   known: false,
   deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
   lasting: 0,
   reactions: const [],
   spent: false,
@@ -1385,6 +1486,10 @@ ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
       number: _next(),
       known: false,
       deleted: false,
+      edited: false,
+      forwarded: false,
+      mentions: const [],
+      mentionsYou: false,
       lasting: 0,
       reactions: const [],
       spent: false,
@@ -1404,6 +1509,10 @@ ChatMessage pastCall(
   number: _next(),
   known: false,
   deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
   lasting: 0,
   reactions: const [],
   spent: false,
@@ -1423,6 +1532,10 @@ ChatMessage pastGroupCall({
   number: _next(),
   known: false,
   deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
   lasting: 0,
   reactions: const [],
   spent: false,

@@ -7,10 +7,13 @@
 //! about writing to someone who has not joined yet in `drafts.rs` and [`requests`], those
 //! about calls in [`calls`], those about presenting oneself in [`profile`], those about the
 //! relays to propose in [`relays`], those about having several devices in [`devices`] and
-//! `circles.rs`, those about messages that disappear in [`timer`], those about keeping
+//! `circles.rs`, those about messages that disappear in [`timer`], those
+//! about where chats are in the list in [`place`], those about finding what was said in
+//! [`search`], those about a copy of the chats in [`backup`], those about keeping
 //! others out of the app in [`lock`], and those about knowing and blocking people in `trust.rs`.
 
 pub mod acts;
+pub mod backup;
 pub mod calls;
 mod circles;
 pub mod company;
@@ -20,11 +23,13 @@ pub mod files;
 pub mod groups;
 pub mod lock;
 pub mod nickname;
+pub mod place;
 pub mod profile;
 mod receipts;
 pub mod recovery;
 pub mod relays;
 pub mod requests;
+pub mod search;
 pub mod stickers;
 pub mod timer;
 mod trust;
@@ -39,6 +44,7 @@ use crate::content::{Content, MessageId, clean_name};
 use crate::delivery::{Envelope, EnvelopeId, Inbox, Outbox};
 use crate::device::{ConversationId, Device, Identity};
 use crate::domain::{self, Verify};
+use crate::extras::{Extras, MAX_MENTIONS};
 use crate::invite::Invite;
 use crate::mailbox::{Destination, Mailbox, RetiredQueue};
 use crate::store::{Store, Transaction};
@@ -50,6 +56,7 @@ use calls::{IncomingCall, OpenCall};
 use company::Company;
 use files::FileState;
 use groups::Membership;
+use place::Place;
 use profile::PictureTag;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
@@ -123,6 +130,8 @@ pub struct Message {
     /// By this device's clock.
     pub time: SystemTime,
     pub content: Content,
+    /// Whether its author has changed it since.
+    pub edited: bool,
     /// Set if `content` has a file.
     pub file: Option<FileState>,
     /// At most one for each person.
@@ -167,6 +176,12 @@ pub struct Chat {
     pub lasting: Option<NonZeroU32>,
     /// Until when its owner does not want to be told of what arrives.
     pub muted: Option<SystemTime>,
+    /// Where its owner keeps it.
+    pub place: Place,
+    /// Whether an unread message mentions its owner.
+    pub mentioned: bool,
+    /// Whether it comes from a copy: see [`Client::restore`].
+    pub restored: bool,
     /// Whether it can only be read, because the other side has deleted it or this one has
     /// blocked it.
     pub closed: bool,
@@ -293,9 +308,12 @@ impl Client {
                               own_name, coalesce(peer_name, ''), groups.name,
                               peer_identity IN (SELECT identity FROM verified),
                               company, believed > ?1, blocked, asked IS NOT NULL, tag,
-                              coalesce(answered, 1), muted, coalesce(lasting, 0)
+                              coalesce(answered, 1), muted, coalesce(lasting, 0), place,
+                              EXISTS (SELECT 1 FROM messages WHERE number > seen AND mentioned
+                                      AND conversation = conversations.id),
+                              restored IS NOT NULL
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
-                       LEFT JOIN groups ON groups.mailbox = queue AND kind = 0
+                       LEFT JOIN groups ON groups.mailbox = queue AND kind IN (0, 3)
                        LEFT JOIN pictures ON pictures.conversation = conversations.id
                        WHERE queue NOT IN (SELECT mailbox FROM inner_mailboxes)
                        ORDER BY mailboxes.rowid";
@@ -305,6 +323,7 @@ impl Client {
                     let id: Option<Vec<u8>> = row.get(2)?;
                     let domain: Option<String> = row.get(10)?;
                     let believed: Option<bool> = row.get(11)?;
+                    let place = Place::read(row.get(18)?).map_err(|_| Error::Damaged);
                     let chat = Chat {
                         queue: QueueId::from_bytes(row.get(0)?),
                         name: row.get(1)?,
@@ -324,12 +343,16 @@ impl Client {
                         answered: row.get(15)?,
                         muted: until(row.get(16)?),
                         lasting: NonZeroU32::new(row.get(17)?),
+                        place: Place::default(),
+                        mentioned: row.get(19)?,
+                        restored: row.get(20)?,
                         last: None,
                     };
-                    Ok((chat, domain, believed.unwrap_or_default()))
+                    Ok((chat, domain, believed.unwrap_or_default(), place))
                 })?
                 .map(|row| {
-                    let (mut chat, domain, proven) = row?;
+                    let (mut chat, domain, proven, place) = row?;
+                    chat.place = place?;
                     if let Some(domain) = domain {
                         let domain = domain.parse().map_err(|_| Error::Damaged)?;
                         chat.company = Some(Company { domain, proven });
@@ -443,21 +466,37 @@ impl Client {
 
     /// Encrypts a text, saves it in the history and queues it for sending.
     pub fn send(&mut self, conversation: &ConversationId, text: &str) -> Result<()> {
-        if text.len() > MAX_TEXT {
-            return Err(Error::TooLong);
-        }
-        let content = Content::Text(text.to_owned());
-        self.store.transaction(|db| send(db, conversation, content))
+        self.say(conversation, text, None, &[])
     }
 
     /// The same, in answer to a message of that conversation: its number.
     pub fn reply(&mut self, conversation: &ConversationId, to: i64, text: &str) -> Result<()> {
+        self.say(conversation, text, Some(to), &[])
+    }
+
+    /// The same with everything that can go with a text: the number of the message that it
+    /// answers and, in a group, the members whose attention it calls. Whoever is not there
+    /// is left out.
+    pub fn say(
+        &mut self,
+        conversation: &ConversationId,
+        text: &str,
+        answers: Option<i64>,
+        mentions: &[Identity],
+    ) -> Result<()> {
         if text.len() > MAX_TEXT {
             return Err(Error::TooLong);
         }
         self.store.transaction(|db| {
-            let body = Content::Text(text.to_owned());
-            send(db, conversation, answering(db, conversation, to, body)?)
+            let mut content = Content::Text(text.to_owned());
+            if let Some(number) = answers {
+                content = answering(db, conversation, number, content)?;
+            }
+            let mentions = present(db, conversation, mentions)?;
+            if !mentions.is_empty() {
+                content = content.with_extras(|extras| extras.mentions = mentions);
+            }
+            send(db, conversation, content)
         })
     }
 
@@ -605,6 +644,30 @@ fn present_device(db: &Transaction, device: &Device, chat: &ConversationId) -> R
         Some(owner) => enqueue(db, chat, &Content::Owner(owner.clone())).map(drop),
         None => Ok(()),
     }
+}
+
+/// Those of these people who are in a group, each once, and without this one.
+fn present(
+    db: &Transaction,
+    conversation: &ConversationId,
+    people: &[Identity],
+) -> Result<Vec<Identity>> {
+    let mut present: Vec<Identity> = Vec::new();
+    if people.is_empty() {
+        return Ok(present);
+    }
+    if let Some(group) = Membership::find(db, conversation)? {
+        let device = Device::open(db)?;
+        let roster = group.roster(db, &device)?;
+        let me = device.person();
+        for person in people {
+            let new = *person != me && !present.contains(person);
+            if new && roster.has(person) && present.len() < MAX_MENTIONS {
+                present.push(person.clone());
+            }
+        }
+    }
+    Ok(present)
 }
 
 /// Saves a new message in the history and queues it for sending.
@@ -960,7 +1023,8 @@ fn read_until(
                       sender, number, state, done, size, id,
                       CASE WHEN outgoing AND id IS NOT NULL
                            AND conversation NOT IN (SELECT id FROM groups)
-                      THEN arrived END
+                      THEN arrived END,
+                      edits > 0
                FROM messages LEFT JOIN files ON files.message = number
                WHERE conversation = ?1 AND number <= ?3 ORDER BY number DESC LIMIT ?2";
     let mut messages = db
@@ -979,11 +1043,12 @@ fn read_until(
                     None => None,
                 },
                 row.get::<_, Option<_>>(9)?,
-                row.get(10)?,
+                (row.get(10)?, row.get(11)?),
             ))
         })?
         .map(|row| {
-            let (outgoing, seconds, content, waiting, sender, number, file, id, arrived) = row?;
+            let (outgoing, seconds, content, waiting, sender, number, file, id, more) = row?;
+            let (arrived, edited) = more;
             let content = Content::decode(&content).map_err(|_| Error::Damaged)?;
             // Of one that was opened, only what the relay must still erase is left.
             let file = file.filter(|_| content.media().is_some());
@@ -997,6 +1062,7 @@ fn read_until(
                 waiting,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content,
+                edited,
                 file: file.transpose()?,
                 reactions: Vec::new(),
             })
@@ -1321,24 +1387,35 @@ fn record_at(
         Author::Me | Author::Peer => None,
     };
     let ours = matches!(author, Author::Me);
+    let note = matches!(content, Content::Note(_));
+    let mentioned = match content.extras() {
+        Some(Extras { mentions, .. }) if !ours && !mentions.is_empty() => {
+            mentions.contains(&Device::open(db)?.person())
+        }
+        _ => false,
+    };
+    if !note {
+        place::bring_back(db, conversation, ours)?;
+    }
     // From now also for what was written earlier: it is leaving now.
     let (lasting, expires) = timer::columns(content, ours, now());
     let sql = "UPDATE numbering SET last = last + 1 RETURNING last";
     let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
     db.sql.execute(
         "INSERT INTO messages (conversation, outgoing, sender, note, time, content, number,
-                               lasting, expires)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                               lasting, expires, mentioned)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             conversation.as_bytes(),
             ours,
             sender,
-            matches!(content, Content::Note(_)),
+            note,
             time,
             content.encode(),
             number,
             lasting,
-            expires
+            expires,
+            mentioned
         ],
     )?;
     Ok(number)

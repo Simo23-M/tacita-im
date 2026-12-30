@@ -132,6 +132,8 @@ void System::OnCall(FlMethodChannel* channel, FlMethodCall* call,
   if (method == "pick") return Pick(window, call);
   if (method == "pickFile") return PickAny(window, call);
   if (method == "saveFile") return SaveFile(window, call);
+  if (method == "saveCopy") return SaveCopy(window, call);
+  if (method == "pickCopy") return PickCopy(window, call);
   g_autoptr(FlMethodResponse) response =
       self->Handle(method, fl_method_call_get_args(call));
   g_autoptr(GError) error = nullptr;
@@ -153,6 +155,10 @@ FlMethodResponse* System::Handle(const std::string& method,
   } else if (method == "takeOpened") {
     if (!opened_.empty()) result = fl_value_new_string(opened_.c_str());
     opened_.clear();
+  } else if (method == "copyPath") {
+    result = fl_value_new_string(NewCopy().c_str());
+  } else if (method == "dropCopy") {
+    NewCopy();
   } else if (method == "openLink") {
     result = fl_value_new_bool(OpenLink(fl_value_get_string(arguments)));
   } else if (method == "describe") {

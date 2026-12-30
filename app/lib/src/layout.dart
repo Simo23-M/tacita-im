@@ -123,8 +123,9 @@ extension Screens on NavigatorState {
     ),
   );
 
-  void openChat(String id) => open(
-    ChatScreen(key: ValueKey(id), id: id),
+  /// With [at] it goes to that message.
+  void openChat(String id, {int? at}) => open(
+    ChatScreen(key: ValueKey(id), id: id, at: at),
     arguments: _ChatId(id),
   );
 }

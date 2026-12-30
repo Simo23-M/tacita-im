@@ -272,8 +272,41 @@ class RemoteTacita implements Tacita {
   Future<void> send({
     required String chat,
     required String text,
+    required List<String> mentions,
     int? answers,
-  }) => _ask('send', [chat, text, answers]);
+  }) => _ask('send', [chat, text, answers, mentions]);
+
+  @override
+  Future<void> edit({
+    required String chat,
+    required int message,
+    required String text,
+  }) => _ask('edit', [chat, message, text]);
+
+  @override
+  Future<void> forward({required int message, required List<String> chats}) =>
+      _ask('forward', [message, chats]);
+
+  @override
+  Future<List<FoundMessage>> findMessages({
+    required String text,
+    String? chat,
+  }) => _askList('findMessages', [text, chat]);
+
+  @override
+  Future<void> setPlace({required String chat, required Place place}) =>
+      _ask('setPlace', [chat, place]);
+
+  // The file would be on the device. A page does not offer it.
+  @override
+  Future<String> backUp({
+    required String path,
+    required bool withFiles,
+  }) async => throw Problem.storage;
+
+  @override
+  Future<Restored> restore({required String path, required String key}) async =>
+      throw Problem.storage;
 
   @override
   Future<Draft> prepareDocument({

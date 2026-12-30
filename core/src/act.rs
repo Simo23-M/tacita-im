@@ -7,6 +7,7 @@ use crate::{Error, Result};
 
 const DELETE: u8 = 0;
 const REACT: u8 = 1;
+const EDIT: u8 = 2;
 
 /// Longest reaction, in bytes. A family with everyone's skin tone takes 41.
 const MAX_REACTION: usize = 64;
@@ -18,6 +19,9 @@ pub enum Act {
     /// The author of the act answers it with an emoji, instead of the one before. Empty to
     /// take it back.
     React(String),
+    /// Its author writes it again, for the n-th time: the last version wins, in whatever
+    /// order they arrive.
+    Edit(u32, String),
 }
 
 impl Act {
@@ -25,6 +29,9 @@ impl Act {
         match self {
             Self::Delete => vec![DELETE],
             Self::React(emoji) => [&[REACT], emoji.as_bytes()].concat(),
+            Self::Edit(version, text) => {
+                [&[EDIT], &version.to_be_bytes()[..], text.as_bytes()].concat()
+            }
         }
     }
 
@@ -37,6 +44,16 @@ impl Act {
                 let emoji = std::str::from_utf8(data).map_err(|_| Error::Malformed)?;
                 check_reaction(emoji)?;
                 Ok(Self::React(emoji.to_owned()))
+            }
+            EDIT => {
+                let (version, text) = data.split_first_chunk().ok_or(Error::Malformed)?;
+                let version = u32::from_be_bytes(*version);
+                let text = std::str::from_utf8(text).map_err(|_| Error::Malformed)?;
+                match version {
+                    // That is how it was at first.
+                    0 => Err(Error::Malformed),
+                    _ => Ok(Self::Edit(version, text.to_owned())),
+                }
             }
             _ => Err(Error::Unsupported),
         }
@@ -70,12 +87,19 @@ mod tests {
 
     #[test]
     fn acts_survive_a_round_trip() {
-        for act in [Act::Delete, Act::React("👍🏽".into()), Act::React("".into())] {
+        for act in [
+            Act::Delete,
+            Act::React("👍🏽".into()),
+            Act::React("".into()),
+            Act::Edit(7, "così".into()),
+        ] {
             assert!(Act::decode(&act.encode()) == Ok(act));
         }
         assert!(Act::decode(&[]).err() == Some(Error::Malformed));
         assert!(Act::decode(&[DELETE, 1]).err() == Some(Error::Malformed));
         assert!(Act::decode(&[REACT, 0xff]).err() == Some(Error::Malformed));
+        assert!(Act::decode(&[EDIT, 0, 0, 0]).err() == Some(Error::Malformed));
+        assert!(Act::decode(&[EDIT, 0, 0, 0, 0, 65]).err() == Some(Error::Malformed));
         assert!(Act::decode(&[99]).err() == Some(Error::Unsupported));
     }
 

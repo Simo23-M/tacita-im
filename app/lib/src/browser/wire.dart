@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 8;
+const wireVersion = 9;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -133,6 +133,9 @@ final _shapes = <_Shape<Object>>[
       it.answered,
       it.mutedUntil,
       it.lasting,
+      it.place,
+      it.mentioned,
+      it.restored,
       it.last,
     ],
     (from) => ChatSummary(
@@ -151,6 +154,9 @@ final _shapes = <_Shape<Object>>[
       answered: from.next(),
       mutedUntil: from.maybeInteger(),
       lasting: from.integer(),
+      place: from.choice(Place.values),
+      mentioned: from.next(),
+      restored: from.next(),
       last: from.next(),
     ),
   ),
@@ -167,6 +173,10 @@ final _shapes = <_Shape<Object>>[
       it.spent,
       it.later,
       it.deleted,
+      it.edited,
+      it.forwarded,
+      it.mentions,
+      it.mentionsYou,
       it.lasting,
       it.reactions,
       it.call,
@@ -188,6 +198,10 @@ final _shapes = <_Shape<Object>>[
       spent: from.next(),
       later: from.next(),
       deleted: from.next(),
+      edited: from.next(),
+      forwarded: from.next(),
+      mentions: from.list(),
+      mentionsYou: from.next(),
       lasting: from.integer(),
       reactions: from.list(),
       call: from.next(),
@@ -334,6 +348,7 @@ final _shapes = <_Shape<Object>>[
       it.id,
       it.name,
       it.theirName,
+      it.mention,
       it.known,
       it.verified,
       it.you,
@@ -343,11 +358,16 @@ final _shapes = <_Shape<Object>>[
       id: from.next(),
       name: from.next(),
       theirName: from.next(),
+      mention: from.next(),
       known: from.next(),
       verified: from.next(),
       you: from.next(),
       admin: from.next(),
     ),
+  ),
+  _Shape<FoundMessage>(
+    (it) => [it.chat, it.message],
+    (from) => FoundMessage(chat: from.next(), message: from.next()),
   ),
   _Shape<GroupGuest>(
     (it) => [it.chat, it.name],

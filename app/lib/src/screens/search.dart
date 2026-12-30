@@ -3,17 +3,20 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../avatar.dart';
+import '../found.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
+import 'chats.dart';
+import 'find.dart';
 import 'new_chat.dart';
 import 'relays.dart';
 
-/// Above the chats. It only opens [SearchScreen]: looking for a nickname tells the relays
-/// that one is looking, so nothing is asked while writing.
+/// Above the chats. It only opens [SearchScreen].
 class SearchBarButton extends StatelessWidget {
   const SearchBarButton({required this.onTap, super.key});
 
@@ -59,7 +62,11 @@ class SearchBarButton extends StatelessWidget {
   }
 }
 
-/// Finds people by their nickname, on the relays that this device knows. See ADR 0040.
+/// Finds chats and messages, which nobody else knows, and people by their nickname, on the
+/// relays that this device knows. See ADR 0040.
+///
+/// Relays learn which nickname one looks for, so they are asked only with a button of its own:
+/// what is written here is most often about the messages.
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
 
@@ -68,7 +75,7 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> with Submitting {
-  final _name = TextEditingController();
+  final _text = TextEditingController();
   SearchResult? _result;
 
   /// Whether there is somewhere to search. Not known at the beginning.
@@ -82,7 +89,7 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
 
   @override
   void dispose() {
-    _name.dispose();
+    _text.dispose();
     super.dispose();
   }
 
@@ -96,8 +103,10 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
   }
 
   Future<void> _search() => submit((model) async {
-    _result = null;
-    _result = await model.tacita.search(name: _name.text);
+    final name = _text.text.trim();
+    final result = await model.tacita.search(name: name);
+    // Something else may have been written in the meantime.
+    if (name == _text.text.trim()) _result = result;
   });
 
   Future<void> _addRelay() async {
@@ -110,47 +119,75 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
   bool get _everyone => ModelScope.of(context).user != UserState.unneeded;
 
   @override
+  void initState() {
+    super.initState();
+    _text.addListener(() {
+      if (_result != null || problem != null) {
+        setState(() => _result = problem = null);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
-    final muted = TextStyle(color: Palette.of(context).muted);
     return Scaffold(
       appBar: AppBar(title: Text(strings.search)),
       body: SafeArea(
         child: PageList(
           children: [
-            if (_somewhere == false) ...[
-              Text(strings.searchNoRelays, style: muted),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () => unawaited(_addRelay()),
-                child: Text(strings.relays),
+            FindField(_text),
+            const SizedBox(height: 16),
+            ValueListenableBuilder(
+              valueListenable: _text,
+              builder: (context, text, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _FoundChats(text.text.trim().toLowerCase()),
+                  ..._people(text.text.trim(), strings),
+                ],
               ),
-            ] else ...[
-              NicknameField(
-                _name,
-                help: _everyone ? strings.searchEveryone : strings.searchBody,
-                action: TextInputAction.search,
-                button: IconButton(
-                  tooltip: strings.search,
-                  icon: const Icon(Icons.search),
-                  onPressed: busy ? null : () => unawaited(_search()),
-                ),
-                onSubmitted: () => unawaited(_search()),
-                onChanged: () {
-                  if (_result == null && problem == null) return;
-                  setState(() => _result = problem = null);
-                },
-              ),
-              const SizedBox(height: 24),
-              if (busy) Text(strings.connecting, style: muted),
-              if (_result case final result?) ..._results(result, strings),
-            ],
-            problemText,
+            ),
+            FoundMessages(_text),
           ],
         ),
       ),
     );
   }
+
+  /// What concerns nicknames, if this can be one.
+  List<Widget> _people(String text, Strings strings) {
+    final muted = TextStyle(color: Palette.of(context).muted);
+    if (text.isEmpty || text.contains(RegExp(r'\s'))) return const [];
+    return [
+      if (_somewhere == false) ...[
+        Text(strings.searchNoRelays, style: muted),
+        TextButton(
+          onPressed: () => unawaited(_addRelay()),
+          child: Text(strings.relays),
+        ),
+      ] else if (_result case final result?)
+        ..._results(result, strings)
+      else ...[
+        OutlinedButton.icon(
+          icon: const Icon(Icons.person_search_outlined),
+          label: Text(
+            busy ? strings.connecting : strings.searchNickname(_bare(text)),
+          ),
+          onPressed: busy ? null : () => unawaited(_search()),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _everyone ? strings.searchEveryone : strings.searchBody,
+          style: muted,
+        ),
+      ],
+      problemText,
+      const SizedBox(height: 24),
+    ];
+  }
+
+  String _bare(String text) => text.startsWith('@') ? text.substring(1) : text;
 
   List<Widget> _results(SearchResult result, Strings strings) {
     final muted = TextStyle(color: Palette.of(context).muted);
@@ -201,6 +238,42 @@ class _SearchScreenState extends State<SearchScreen> with Submitting {
         child: Text(strings.searchWrite),
       ),
     };
+  }
+}
+
+/// The chats with a name that contains a text.
+class _FoundChats extends StatelessWidget {
+  const _FoundChats(this.text);
+
+  /// In small letters.
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    if (text.isEmpty) return const SizedBox.shrink();
+    final strings = Strings.of(context);
+    final model = ModelScope.of(context);
+    final found = [
+      for (final chat in model.chats ?? const <ChatSummary>[])
+        if ([
+          chat.title,
+          chat.theirName,
+        ].any((name) => name.toLowerCase().contains(text)))
+          chat,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final chat in found)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Avatar.of(chat, model.tacita),
+            title: Text(chatName(chat, strings)),
+            onTap: () => Navigator.of(context).openChat(chat.id),
+          ),
+        if (found.isNotEmpty) const SizedBox(height: 16),
+      ],
+    );
   }
 }
 

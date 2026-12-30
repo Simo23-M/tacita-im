@@ -1,5 +1,7 @@
 #include "files.h"
 
+#include <glib/gstdio.h>
+
 #include "converter.h"
 
 namespace {
@@ -142,7 +144,71 @@ void OnChosen(GtkFileChooserNative* dialog, gint response, FlMethodCall* held) {
   Succeed(call, value);
 }
 
+std::string CopyPath() {
+  return std::string(g_get_user_cache_dir()) + "/" APPLICATION_ID "/copy";
+}
+
+// It can be as large as all the chats, so the window must not wait for it.
+void Copy(GFile* from, GFile* to, FlMethodCall* call) {
+  g_file_copy_async(
+      from, to,
+      static_cast<GFileCopyFlags>(G_FILE_COPY_OVERWRITE |
+                                  G_FILE_COPY_TARGET_DEFAULT_PERMS),
+      G_PRIORITY_DEFAULT, nullptr, nullptr, nullptr,
+      [](GObject* from, GAsyncResult* result, gpointer held) {
+        g_autoptr(FlMethodCall) call = FL_METHOD_CALL(held);
+        g_autoptr(GError) error = nullptr;
+        if (!g_file_copy_finish(G_FILE(from), result, &error)) {
+          return Fail(call, "unwritable", error);
+        }
+        g_autoptr(FlValue) value = fl_value_new_bool(true);
+        Succeed(call, value);
+      },
+      g_object_ref(call));
+}
+
+void OnCopyDialog(GtkFileChooserNative* dialog, gint response,
+                  FlMethodCall* held) {
+  g_autoptr(GtkFileChooserNative) owned_dialog = dialog;
+  g_autoptr(FlMethodCall) call = held;
+  if (response != GTK_RESPONSE_ACCEPT) {
+    g_autoptr(FlValue) value = fl_value_new_bool(false);
+    return Succeed(call, value);
+  }
+  GtkFileChooser* chooser = GTK_FILE_CHOOSER(dialog);
+  g_autoptr(GFile) chosen = gtk_file_chooser_get_file(chooser);
+  g_autoptr(GFile) copy = g_file_new_for_path(CopyPath().c_str());
+  const bool save =
+      gtk_file_chooser_get_action(chooser) == GTK_FILE_CHOOSER_ACTION_SAVE;
+  Copy(save ? copy : chosen, save ? chosen : copy, call);
+}
+
 }  // namespace
+
+std::string NewCopy() {
+  const std::string path = CopyPath();
+  g_autofree gchar* folder = g_path_get_dirname(path.c_str());
+  g_mkdir_with_parents(folder, 0700);
+  g_remove(path.c_str());
+  return path;
+}
+
+void SaveCopy(GtkWindow* window, FlMethodCall* call) {
+  GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
+      nullptr, window, GTK_FILE_CHOOSER_ACTION_SAVE, nullptr, nullptr);
+  GtkFileChooser* chooser = GTK_FILE_CHOOSER(dialog);
+  gtk_file_chooser_set_current_name(
+      chooser, fl_value_get_string(fl_method_call_get_args(call)));
+  gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+  Show(dialog, call, OnCopyDialog);
+}
+
+void PickCopy(GtkWindow* window, FlMethodCall* call) {
+  Show(gtk_file_chooser_native_new(nullptr, window,
+                                   GTK_FILE_CHOOSER_ACTION_OPEN, nullptr,
+                                   nullptr),
+       call, OnCopyDialog);
+}
 
 void Pick(GtkWindow* window, FlMethodCall* call) {
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(

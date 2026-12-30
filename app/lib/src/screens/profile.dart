@@ -13,6 +13,7 @@ import '../model.dart';
 import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
+import 'backup.dart';
 import 'company.dart';
 import 'devices.dart';
 import 'lock.dart';
@@ -152,6 +153,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     if (model.tacita is! RemoteTacita) ...[
                       (strings.lockTitle, const AppLockScreen()),
                       (strings.devices, const DevicesScreen()),
+                      if (system != null)
+                        (strings.backup, const BackupScreen()),
                     ],
                     (strings.relays, const RelaysScreen()),
                     (strings.companyMode, const CompanyScreen()),

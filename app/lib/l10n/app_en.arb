@@ -782,7 +782,7 @@
   "problemTooManyDevices": "You already have five devices. Remove one first.",
   "problemDeviceInUse": "This device already has chats of its own, so it cannot join another account.",
   "done": "Done",
-  "search": "Search a nickname",
+  "search": "Search",
   "searchBody": "Write the whole nickname. It is looked for on all the relays that you know.",
   "searchNoRelays": "You do not know any relay yet. Add one to search there.",
   "searchNobody": "Nobody is called @{name} on your relays.",
@@ -1081,5 +1081,93 @@
       }
     }
   },
-  "lockDifferent": "The two codes are different."
+  "lockDifferent": "The two codes are different.",
+  "edit": "Edit",
+  "editing": "Editing a message",
+  "editCancel": "Stop editing",
+  "editedAt": "edited · {time}",
+  "forward": "Forward",
+  "forwardTo": "Forward to",
+  "forwardBody": "Who receives it sees that it is forwarded, but not from where.",
+  "forwardDone": "Forwarded",
+  "forwarded": "Forwarded",
+  "mentionAs": "In the group: @{name}",
+  "unreadCalled": "{count, plural, one{1 new message, you are mentioned} other{{count} new messages, you are mentioned}}",
+  "pin": "Pin",
+  "unpin": "Unpin",
+  "pinned": "Pinned",
+  "archive": "Archive",
+  "unarchive": "Move back to the chats",
+  "archived": "Archived",
+  "archivedBody": "A chat comes back to the others when something is written there, unless it is muted.",
+  "findHint": "Search",
+  "findHere": "Search in this chat",
+  "findMessages": "Messages",
+  "findNothing": "No message contains these words.",
+  "searchNickname": "Look for @{name} among people",
+  "backup": "Copy of the chats",
+  "backupBody": "A copy in an encrypted file, to read the messages again if you lose this device. Keep it where you want: only its key opens it.",
+  "backupLimits": "It holds what was said, not your identity: the chats that come back can only be read, and to write to someone you start a new chat. Messages that disappear and photos to open once are not copied. A copy does not update itself.",
+  "backupCreate": "Make a copy",
+  "backupRestore": "Bring back a copy",
+  "backupContains": "The copy holds all the chats that are on this device now.",
+  "backupFiles": "Photos and files too",
+  "backupFilesHelp": "Without them the copy is much smaller.",
+  "backupWorking": "One moment…",
+  "backupWrite": "This is the key of this copy. Write it down now, away from the file: it is not saved anywhere, and without it nobody can open the copy.",
+  "backupSave": "Save the file",
+  "backupSaved": "The copy is saved.",
+  "backupRestoreBody": "The chats of the copy come back beside those that are here, and can only be read.",
+  "backupChoose": "Choose the file",
+  "backupChosen": "File chosen",
+  "backupKey": "Key of the copy",
+  "backupRestored": "{count, plural, =0{No new chat in this copy} one{1 chat is back} other{{count} chats are back}}",
+  "backupPresent": "{count, plural, one{1 chat was already here, and stays as it was.} other{{count} chats were already here, and stay as they were.}}",
+  "stateRestored": "From a copy, only to read",
+  "restoredNotice": "This chat comes from a copy and can only be read. To write to them, start a new chat.",
+  "problemWrongBackupKey": "This key does not open this file. Check that both are right.",
+  "problemDamagedBackup": "This copy is damaged: a part of the file is missing or has changed. Nothing was brought back.",
+  "problemNewerBackup": "This copy was made by a newer version of Tacita. Update the app first.",
+  "@editedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@mentionAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@unreadCalled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@searchNickname": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@backupRestored": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@backupPresent": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

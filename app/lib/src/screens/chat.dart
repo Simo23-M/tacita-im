@@ -16,6 +16,7 @@ import '../lasting.dart';
 import '../layout.dart';
 import '../link.dart';
 import '../media_image.dart';
+import '../mention.dart';
 import '../message_menu.dart';
 import '../model.dart';
 import '../playback.dart';
@@ -38,9 +39,12 @@ import 'stickers.dart';
 import 'video_note.dart';
 
 class ChatScreen extends StatelessWidget {
-  const ChatScreen({required this.id, super.key});
+  const ChatScreen({required this.id, this.at, super.key});
 
   final String id;
+
+  /// The message to go to, instead of the last one.
+  final int? at;
 
   @override
   Widget build(BuildContext context) {
@@ -110,6 +114,7 @@ class ChatScreen extends StatelessWidget {
                 ChatState.connecting ||
                 ChatState.ready => _Conversation(
                   id: id,
+                  at: at,
                   closed: chat!.mustWait ? strings.mustWait : null,
                   company: chat.company != null,
                   answered: chat.answered,
@@ -125,7 +130,10 @@ class ChatScreen extends StatelessWidget {
                 ),
                 ChatState.closed => _Conversation(
                   id: id,
-                  closed: chat!.group
+                  at: at,
+                  closed: chat!.restored
+                      ? strings.restoredNotice
+                      : chat.group
                       ? strings.removedNotice
                       : chat.blocked
                       ? strings.blockedNotice
@@ -278,6 +286,7 @@ class _InvitePanelState extends State<_InvitePanel> {
 class _Conversation extends StatefulWidget {
   const _Conversation({
     required this.id,
+    this.at,
     this.closed,
     this.company = false,
     this.answered = true,
@@ -285,6 +294,9 @@ class _Conversation extends StatefulWidget {
   });
 
   final String id;
+
+  /// As in [ChatScreen].
+  final int? at;
 
   /// Why nothing can be written now, if so.
   final String? closed;
@@ -320,8 +332,20 @@ class _ConversationState extends State<_Conversation> {
   Quote? _answering;
   final _writing = FocusNode();
 
+  /// The message being written again, and what was being written before.
+  ChatMessage? _editing;
+  String _before = '';
+
+  /// The members of this group, once someone is about to be called.
+  List<GroupMember>? _members;
+  bool _askingMembers = false;
+
+  /// Those called so far, and the names that call them. A name may be deleted later.
+  final _called = <String, String>{};
+
   /// The message to go to, and then the one that was reached, for a moment.
   int? _sought;
+  late int? _first = widget.at;
   int? _found;
   final _soughtRow = GlobalKey();
   Timer? _foundTimer;
@@ -335,6 +359,7 @@ class _ConversationState extends State<_Conversation> {
   void initState() {
     super.initState();
     _scroll.addListener(_loadOlder);
+    _text.addListener(_readMembers);
   }
 
   /// Runs at first and whenever the model reports a change.
@@ -373,6 +398,10 @@ class _ConversationState extends State<_Conversation> {
       );
       if (!mounted || reading != _reading) return;
       setState(() => _messages = messages);
+      if (_first case final first?) {
+        _first = null;
+        unawaited(_goTo(first));
+      }
       if (_visible && (model.chat(widget.id)?.unread ?? 0) > 0) {
         await model.markRead(widget.id);
       }
@@ -406,6 +435,7 @@ class _ConversationState extends State<_Conversation> {
   Future<void> _send() async {
     final written = _text.text;
     final text = written.trim();
+    if (_editing case final message?) return _rewrite(message, text);
     if (text.isEmpty || _sending) return;
     final answering = _answering;
     final model = ModelScope.of(context);
@@ -418,6 +448,10 @@ class _ConversationState extends State<_Conversation> {
         chat: widget.id,
         text: text,
         answers: answering?.number,
+        mentions: [
+          for (final MapEntry(key: id, value: name) in _called.entries)
+            if (text.contains('@$name')) id,
+        ],
       );
       // Only now: if it fails the text must not disappear.
       if (mounted) _takeOut(written);
@@ -429,6 +463,78 @@ class _ConversationState extends State<_Conversation> {
     }
     // The next message need not wait for the screens.
     await model.reload();
+  }
+
+  void _edit(ChatMessage message) {
+    if (_editing == null) _before = _text.text;
+    setState(() {
+      _answering = null;
+      _editing = message;
+      _problem = null;
+    });
+    _write(message.text);
+    _writing.requestFocus();
+  }
+
+  void _stopEditing() {
+    setState(() => _editing = null);
+    _write(_before);
+  }
+
+  void _write(String text) => _text.value = TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: text.length),
+  );
+
+  Future<void> _rewrite(ChatMessage message, String text) async {
+    // A file remains without words, but a message without a text is nothing.
+    if (_sending || (text.isEmpty && message.file == null)) return;
+    final model = ModelScope.read(context);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    try {
+      await model.tacita.edit(
+        chat: widget.id,
+        message: message.number,
+        text: text,
+      );
+      if (mounted && identical(_editing, message)) _stopEditing();
+    } catch (error) {
+      _problem = error;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+    await model.reload();
+  }
+
+  /// Runs at every letter, and asks once who is in the group.
+  Future<void> _readMembers() async {
+    if (_askingMembers || beingCalled(_text.value) == null) return;
+    final model = ModelScope.read(context);
+    if (!(model.chat(widget.id)?.group ?? false)) return;
+    _askingMembers = true;
+    try {
+      final group = await model.tacita.group(group: widget.id);
+      if (mounted) setState(() => _members = group.members);
+    } on Problem {
+      // Nobody is offered.
+      _askingMembers = false;
+    }
+  }
+
+  void _call(GroupMember member) {
+    final value = _text.value;
+    final being = beingCalled(value);
+    if (being == null) return;
+    _called[member.id] = member.mention;
+    final before = '${value.text.substring(0, being.start)}@${member.mention} ';
+    _text.value = TextEditingValue(
+      text: before + value.text.substring(value.selection.end).trimLeft(),
+      selection: TextSelection.collapsed(offset: before.length),
+    );
+    _writing.requestFocus();
   }
 
   /// Removes what has been sent. Whoever writes fast has already begun the next message,
@@ -491,6 +597,7 @@ class _ConversationState extends State<_Conversation> {
   }
 
   void _answer(ChatMessage message) {
+    if (_editing != null) _stopEditing();
     setState(() => _answering = quoteOf(message));
     _writing.requestFocus();
   }
@@ -675,6 +782,7 @@ class _ConversationState extends State<_Conversation> {
       chat: widget.id,
       open: widget.closed == null && widget.waiting == null,
       onAnswer: _answer,
+      onEdit: _edit,
     );
     final other = chatName(ModelScope.of(context).chat(widget.id), strings);
     return Column(
@@ -783,6 +891,37 @@ class _ConversationState extends State<_Conversation> {
             ),
           ),
         if (_sending) const LinearProgressIndicator(minHeight: 2),
+        if (_members case final members? when widget.closed == null)
+          ValueListenableBuilder(
+            valueListenable: _text,
+            builder: (context, text, _) => switch (beingCalled(text)) {
+              final being? => MentionOffers(
+                whomToCall(members, being.typed),
+                onChosen: _call,
+              ),
+              null => const SizedBox.shrink(),
+            },
+          ),
+        if (_editing != null && widget.closed == null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 0),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Text(strings.editing)),
+                IconButton(
+                  tooltip: strings.editCancel,
+                  icon: const Icon(Icons.close),
+                  onPressed: _stopEditing,
+                ),
+              ],
+            ),
+          ),
         if (_answering case final quote? when widget.closed == null)
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 0),
@@ -806,8 +945,9 @@ class _ConversationState extends State<_Conversation> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (widget.waiting != null) const SizedBox(width: 12),
-                  if (widget.waiting == null)
+                  if (widget.waiting != null || _editing != null)
+                    const SizedBox(width: 12)
+                  else
                     _Attach(
                       onPicture: switch (ModelScope.of(context).system) {
                         final system? when !_sending => () => unawaited(
@@ -872,6 +1012,7 @@ class _ConversationState extends State<_Conversation> {
                       final system?
                           when system.canRecord &&
                               text.text.trim().isEmpty &&
+                              _editing == null &&
                               widget.waiting == null =>
                         IconButton(
                           tooltip: strings.recordVoice,
@@ -1466,6 +1607,20 @@ class _Bubble extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (message.forwarded)
+                Padding(
+                  padding: file == null
+                      ? const EdgeInsets.only(bottom: 2)
+                      : const EdgeInsets.fromLTRB(8, 4, 8, 6),
+                  child: Text(
+                    strings.forwarded,
+                    style: TextStyle(
+                      color: palette.muted,
+                      fontSize: 13,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ),
               if (message.quote case final quote?)
                 Padding(
                   padding: file == null
@@ -1495,6 +1650,7 @@ class _Bubble extends StatelessWidget {
                       : const EdgeInsets.fromLTRB(10, 6, 10, 0),
                   child: LinkedText(
                     message.text,
+                    mentions: message.mentions,
                     builder: (context, text) {
                       const style = TextStyle(fontSize: 16, height: 1.35);
                       // With a finger, pressing it for a while is for the menu.
@@ -1522,7 +1678,7 @@ class _Bubble extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  time,
+                  message.edited ? strings.editedAt(time) : time,
                   style: TextStyle(color: palette.muted, fontSize: 12),
                 ),
                 if (message.lasting > 0) ...[

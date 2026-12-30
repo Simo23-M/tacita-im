@@ -9,6 +9,7 @@ import 'model.dart';
 import 'reactions.dart';
 import 'readable_text.dart';
 import 'rust/api.dart';
+import 'screens/forward.dart';
 import 'system.dart';
 
 /// What is chosen in the menu of a message.
@@ -35,6 +36,7 @@ class MessageActions {
     required this.chat,
     required this.open,
     required this.onAnswer,
+    required this.onEdit,
   });
 
   final String chat;
@@ -42,9 +44,36 @@ class MessageActions {
   /// Whether something can be sent now.
   final bool open;
   final void Function(ChatMessage) onAnswer;
+  final void Function(ChatMessage) onEdit;
 
   /// The others know this message, and can be told something about it.
   bool _shared(ChatMessage message) => open && message.known;
+
+  /// Only texts, and what is written with those files that have a place for it.
+  bool _canEdit(ChatMessage message) =>
+      message.outgoing &&
+      _shared(message) &&
+      switch (message.file) {
+        null => message.text.isNotEmpty,
+        ChatFile(once: _?) => false,
+        ChatFile(:final kind) => switch (kind) {
+          FileKind.photo ||
+          FileKind.animation ||
+          FileKind.video ||
+          FileKind.document => true,
+          FileKind.sticker || FileKind.voice || FileKind.videoNote => false,
+        },
+      };
+
+  /// Also where nothing can be sent any more: it goes elsewhere.
+  bool _canForward(ChatMessage message) =>
+      message.known &&
+      switch (message.file) {
+        null => message.text.isNotEmpty,
+        ChatFile(once: _?) => false,
+        ChatFile(:final state) =>
+          state == FileState.here || state == FileState.sending,
+      };
 
   VoidCallback? answer(ChatMessage message) =>
       _shared(message) ? () => onAnswer(message) : null;
@@ -112,6 +141,14 @@ class MessageActions {
           ),
           item(Icons.reply, strings.reply, () async => onAnswer(message)),
         ],
+        if (_canEdit(message))
+          item(Icons.edit_outlined, strings.edit, () async => onEdit(message)),
+        if (_canForward(message))
+          item(
+            Icons.shortcut,
+            strings.forward,
+            () => _forward(context, message),
+          ),
         if (text.isNotEmpty) ...[
           item(Icons.copy, strings.copy, () => _copy(context, text)),
           // Elsewhere it is selected where it is.
@@ -141,6 +178,14 @@ class MessageActions {
           await _react(context, message, chosen);
         }
     }
+  }
+
+  Future<void> _forward(BuildContext context, ChatMessage message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final done = Strings.of(context).forwardDone;
+    final sent = await Navigator.of(context)
+        .push(MaterialPageRoute<bool>(builder: (_) => ForwardScreen(message)));
+    if (sent ?? false) messenger.showSnackBar(SnackBar(content: Text(done)));
   }
 
   Future<void> _copy(BuildContext context, String text) async {

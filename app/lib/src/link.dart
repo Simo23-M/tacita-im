@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
+import 'mention.dart';
 import 'model.dart';
 
 /// A part of a text, with where it leads if it is an address of the web.
@@ -132,11 +133,18 @@ Future<void> openLink(BuildContext context, Uri link) async {
     );
 }
 
-/// Makes the pieces of a text whose addresses can be opened.
+/// Makes the pieces of a text whose addresses can be opened. The names of [mentions] stand
+/// out where they follow a `@`.
 class LinkedText extends StatefulWidget {
-  const LinkedText(this.text, {required this.builder, super.key});
+  const LinkedText(
+    this.text, {
+    required this.builder,
+    this.mentions = const [],
+    super.key,
+  });
 
   final String text;
+  final List<String> mentions;
   final Widget Function(BuildContext context, TextSpan span) builder;
 
   @override
@@ -183,7 +191,13 @@ class _LinkedTextState extends State<LinkedText> {
         children: [
           for (final (:text, :link) in _parts)
             if (link == null)
-              TextSpan(text: text)
+              for (final (:text, :calls) in findMentions(text, widget.mentions))
+                TextSpan(
+                  text: text,
+                  style: calls
+                      ? TextStyle(color: accent, fontWeight: FontWeight.w600)
+                      : null,
+                )
             else
               TextSpan(
                 text: text,

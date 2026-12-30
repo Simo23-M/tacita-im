@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -93,6 +94,46 @@ class Files(private val app: App) {
             work(result, "unwritable") {
                 val output = app.contentResolver.openOutputStream(chosen, "wt")
                 (output ?: throw IOException()).use { it.write(data) }
+                true
+            }
+        }
+    }
+
+    /**
+     * A copy of the chats, encrypted by the core, on its way from or to where the person keeps
+     * it. The system does not include it in its own copies.
+     */
+    private val copy get() = File(app.noBackupFilesDir, "copy")
+
+    /** Its place, where nothing is left. */
+    fun newCopy(): File = copy.apply { delete() }
+
+    fun saveCopy(name: String, result: MethodChannel.Result) {
+        val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_TITLE, name)
+        choose(create, result) { chosen ->
+            if (chosen == null) return@choose result.success(false)
+            work(result, "unwritable") {
+                val output = app.contentResolver.openOutputStream(chosen, "wt")
+                (output ?: throw IOException()).use { to ->
+                    copy.inputStream().use { it.copyTo(to) }
+                }
+                true
+            }
+        }
+    }
+
+    fun pickCopy(result: MethodChannel.Result) {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        choose(pick, result) { chosen ->
+            if (chosen == null) return@choose result.success(false)
+            work(result, "unwritable") {
+                val input = app.contentResolver.openInputStream(chosen) ?: throw IOException()
+                input.use { from -> copy.outputStream().use { from.copyTo(it) } }
                 true
             }
         }
