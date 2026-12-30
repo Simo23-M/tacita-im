@@ -114,9 +114,9 @@ class Bridge(private val app: App) {
                 notices.show(
                     chat = call.argument<String>("chat")!!,
                     name = call.argument<String>("name")!!,
-                    unread = call.argument<Int>("unread")!!,
+                    count = call.argument<Int>("count")!!,
                     alert = call.argument<Boolean>("alert")!!,
-                    missedCall = call.argument<Boolean>("missedCall")!!,
+                    news = call.argument<String>("news")!!,
                 )
                 result.success(null)
             }

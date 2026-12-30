@@ -508,7 +508,15 @@ class _ChatRow extends StatelessWidget {
                   _when(last.time, Localizations.localeOf(context).toString()),
                   style: TextStyle(color: muted, fontSize: 13),
                 ),
-                if (unread) _Unread(chat.unread, called: chat.mentioned),
+                if (unread)
+                  _Unread(chat.unread, called: chat.mentioned)
+                else if (chat.revised case final revised?)
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 17,
+                    color: Theme.of(context).colorScheme.primary,
+                    semanticLabel: strings.messagesEdited(revised.count),
+                  ),
               ],
             ),
       onTap: onTap,

@@ -787,6 +787,7 @@ fn about_message(db: &Transaction, chat: &ConversationId, sync: Sync) -> Result<
             let queue = super::queue_of(db, chat)?;
             db.sql.execute(sql, params![queue.to_bytes(), number])?;
             timer::start(db, chat)?;
+            super::forget_revised(db, chat, number)?;
             Event::Seen(chat.clone())
         }
         Sync::Opened(..) => {

@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
 import 'package:tacita/src/mention.dart';
@@ -87,9 +88,87 @@ void main() {
       expect(tacita.acts, ['edit 3 at 9']);
       expect(tacita.sent, isEmpty);
       expect(written(tester), 'half a tho');
-      expect(find.text('Editing a message'), findsNothing);
+      expect(find.textContaining('Editing a message'), findsNothing);
       await menu(tester, find.text('when?'));
       expect(find.text('Edit'), findsNothing);
+    });
+
+    testWidgets('has a time', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final tacita = await start(
+        tester,
+        (it) => it.add('Bob', ChatState.ready, [
+          'new'.from(outgoing: true, number: 3, editableUntil: now + 600),
+          'old'.from(outgoing: true, number: 2, editableUntil: now - 1),
+        ]),
+      );
+      await tap(tester, find.text('Bob'));
+      await menu(tester, find.text('old'));
+      expect(find.text('Edit'), findsNothing);
+      expect(find.text('Delete'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await settle(tester);
+
+      await menu(tester, find.text('new'));
+      await tap(tester, find.text('Edit'));
+      final until = DateTime.fromMillisecondsSinceEpoch((now + 600) * 1000);
+      expect(
+        find.text(
+          'Editing a message, until ${DateFormat.Hm('en').format(until)}',
+        ),
+        findsOneWidget,
+      );
+      // It may be over before it is sent. What was written stays.
+      await write(tester, 'newer');
+      tacita.failure = Problem.tooLate;
+      await tap(tester, find.byTooltip('Send'));
+      expect(find.textContaining('for 15 minutes'), findsOneWidget);
+      expect(written(tester), 'newer');
+    });
+
+    group('of what had been read', () {
+      final messages = [
+        for (var number = 60; number > 0; number--)
+          'line $number'.from(
+            outgoing: false,
+            number: number,
+            edited: number == 5,
+          ),
+      ];
+      const revised = Revised(count: 1, last: 5);
+
+      testWidgets('shows in the list, and leads to it', (tester) async {
+        final tacita = await start(tester, (it) {
+          it.add('Bob', ChatState.ready, messages);
+          it.revised['Bob'] = revised;
+        });
+        expect(
+          find.bySemanticsLabel(RegExp('A message was edited')),
+          findsOneWidget,
+        );
+        await tap(tester, find.text('Bob'));
+        expect(tacita.revised, isEmpty, reason: 'it was seen');
+        expect(find.text('line 5'), findsNothing);
+        final notice = find.text('A message you had read was edited');
+        await tap(tester, notice);
+        expect(find.text('line 5'), findsOneWidget);
+        expect(notice, findsNothing);
+      });
+
+      testWidgets('shows also while the chat is open', (tester) async {
+        final tacita = await start(
+          tester,
+          (it) => it.add('Bob', ChatState.ready, messages),
+        );
+        await tap(tester, find.text('Bob'));
+        tacita.revised['Bob'] = const Revised(count: 2, last: 5);
+        tacita.update(AppUpdate.chats);
+        await settle(tester);
+        final notice = find.text('2 messages you had read were edited');
+        expect(notice, findsOneWidget);
+        await tap(tester, find.byTooltip('Close'));
+        expect(notice, findsNothing);
+      });
     });
 
     testWidgets('is only for what has a text', (tester) async {

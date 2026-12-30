@@ -4,10 +4,14 @@
 //! An act travels like a message, and names the one it is about by its [`MessageId`]. It can
 //! come before that message, if they are from different devices: then it waits.
 
+use std::time::SystemTime;
+
 use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::Membership;
-use super::{Author, Client, Event, check_writable, devices, dispatch, files, number_of};
+use super::{
+    Author, Client, EDITABLE, Event, at, check_writable, devices, dispatch, files, number_of,
+};
 use crate::act::{Act, check_reaction};
 use crate::content::{Content, MessageId};
 use crate::device::{ConversationId, Device, Identity};
@@ -99,7 +103,8 @@ impl Client {
     }
 
     /// Changes the text of a message of this person, or what is written with its file, here
-    /// and for everyone. All can see that it was changed.
+    /// and for everyone. All can see that it was changed. Fails with [`Error::TooLate`]
+    /// after [`EDITABLE`].
     pub fn edit(&mut self, chat: &ConversationId, number: i64, text: &str) -> Result<()> {
         if text.len() > super::MAX_TEXT {
             return Err(Error::TooLong);
@@ -107,9 +112,13 @@ impl Client {
         self.store.transaction(|db| {
             let row = Row::load(db, number)?;
             match row.content.words() {
+                Some(_) if !row.outgoing => return Err(Error::CannotAnswer),
                 None => return Err(Error::CannotAnswer),
                 Some(now) if now == text => return Ok(()),
                 Some(_) => {}
+            }
+            if !in_time(row.time, SystemTime::now()) {
+                return Err(Error::TooLate);
             }
             let version = row.edits.checked_add(1).ok_or(Error::CannotAnswer)?;
             act(db, chat, number, Act::Edit(version, text.to_owned()))
@@ -142,7 +151,7 @@ fn act(db: &Transaction, chat: &ConversationId, number: i64, act: Act) -> Result
     }
     match apply(db, number, Author::Me, &act) {
         Err(Error::Rejected) => Err(Error::CannotAnswer),
-        result => result,
+        result => result.map(drop),
     }?;
     dispatch(db, chat, &Content::Act(id, act)).map(drop)
 }
@@ -155,16 +164,40 @@ pub(super) fn arrived(
     id: MessageId,
     act: &Act,
 ) -> Result<Option<Event>> {
+    let Some((number, changed)) = take(db, chat, author, id, act)? else {
+        return Ok(None);
+    };
+    // This person has read other words. When they write them with another device they know.
+    if changed && matches!(act, Act::Edit(..)) && !matches!(author, Author::Me) {
+        let sql = "UPDATE messages SET revised = 1 WHERE number = ?1
+                   AND number <= (SELECT seen FROM mailboxes JOIN conversations
+                                  ON mailbox = queue WHERE id = ?2)";
+        db.sql.execute(sql, params![number, chat.as_bytes()])?;
+    }
+    Ok(Some(Event::Changed(chat.clone())))
+}
+
+/// Applies an act, or keeps it until its message comes. Returns the number of the message, if
+/// it is here, and whether this has changed it.
+fn take(
+    db: &Transaction,
+    chat: &ConversationId,
+    author: Author,
+    id: MessageId,
+    act: &Act,
+) -> Result<Option<(i64, bool)>> {
     match number_of(db, chat, id)? {
-        Some(number) => {
-            apply(db, number, author, act)?;
-            Ok(Some(Event::Changed(chat.clone())))
-        }
+        Some(number) => Ok(Some((number, apply(db, number, author, act)?))),
         None => {
             wait(db, chat, author, id, act)?;
             Ok(None)
         }
     }
+}
+
+/// Whether what was written then can still be edited. If the clock has gone back it can.
+fn in_time(written: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(written).unwrap_or_default() < EDITABLE
 }
 
 fn wait(
@@ -214,12 +247,13 @@ struct Row {
     sender: Option<Vec<u8>>,
     delivered: bool,
     edits: u32,
+    time: SystemTime,
     content: Content,
 }
 
 impl Row {
     fn load(db: &Transaction, number: i64) -> Result<Self> {
-        let sql = "SELECT outgoing, sender, delivered, edits, content FROM messages
+        let sql = "SELECT outgoing, sender, delivered, edits, time, content FROM messages
                    WHERE number = ?1";
         let row = db.sql.query_row(sql, [number], |row| {
             Ok((
@@ -228,15 +262,17 @@ impl Row {
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         });
-        let (outgoing, sender, delivered, edits, content): (_, _, _, _, Vec<u8>) =
+        let (outgoing, sender, delivered, edits, time, content): (_, _, _, _, _, Vec<u8>) =
             row.optional()?.ok_or(Error::CannotAnswer)?;
         Ok(Self {
             outgoing,
             sender,
             delivered,
             edits,
+            time: at(time),
             content: Content::decode(&content).map_err(|_| Error::Damaged)?,
         })
     }
@@ -251,7 +287,9 @@ impl Row {
 }
 
 /// Fails with [`Error::Rejected`] if this is not for `author` to do. Changes nothing then.
-fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()> {
+/// Returns whether it has changed anything: it may have been deleted, or changed again, while
+/// this was on its way.
+fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<bool> {
     let row = Row::load(db, number)?;
     match act {
         Act::Delete => {
@@ -259,21 +297,20 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
                 return Err(Error::Rejected);
             }
             if row.content == Content::Deleted {
-                return Ok(());
+                return Ok(false);
             }
             if !row.content.is_said() {
                 return Err(Error::Rejected);
             }
             files::discard(db, number)?;
             forget_answers(db, number)?;
-            let sql = "UPDATE messages SET content = ?2 WHERE number = ?1";
+            let sql = "UPDATE messages SET content = ?2, revised = 0 WHERE number = ?1";
             db.sql
                 .execute(sql, params![number, Content::Deleted.encode()])?;
         }
         Act::React(emoji) => {
-            // It may have been deleted while this was on its way.
             if row.content == Content::Deleted {
-                return Ok(());
+                return Ok(false);
             }
             if !row.content.is_said() {
                 return Err(Error::Rejected);
@@ -293,13 +330,13 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
                 return Err(Error::Rejected);
             }
             if row.content == Content::Deleted {
-                return Ok(());
+                return Ok(false);
             }
             let now = row.content.words().ok_or(Error::Rejected)?;
             // Two devices of the author may have written the same version. All must agree on
             // one of them.
             if (*version, text.as_str()) <= (row.edits, now) {
-                return Ok(());
+                return Ok(false);
             }
             let content = row.content.with_words(text)?;
             let sql = "UPDATE messages SET content = ?2, edits = ?3 WHERE number = ?1";
@@ -309,13 +346,13 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
         Act::Vote(version, choices) => {
             let poll = match row.content.body() {
                 Content::Poll(poll) => poll,
-                Content::Deleted => return Ok(()),
+                Content::Deleted => return Ok(false),
                 _ => return Err(Error::Rejected),
             };
             poll.check(*choices)?;
             // As above, for two devices of whoever votes.
             if (*version, *choices) <= vote_of(db, number, author)? {
-                return Ok(());
+                return Ok(false);
             }
             let sql = "INSERT OR REPLACE INTO votes (message, author, version, choices)
                        VALUES (?1, ?2, ?3, ?4)";
@@ -323,7 +360,7 @@ fn apply(db: &Transaction, number: i64, author: Author, act: &Act) -> Result<()>
                 .execute(sql, params![number, author.code(), version, choices.bits()])?;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// What someone has chosen in a poll, and for the how manieth time: zero if never.
@@ -545,7 +582,7 @@ pub(super) fn each_past(
 pub(super) fn adopt_past(db: &Transaction, chat: &ConversationId, acts: &[PastAct]) -> Result<()> {
     for past in acts {
         with_author(&past.author, |author| {
-            arrived(db, chat, author, past.message, &past.act)
+            take(db, chat, author, past.message, &past.act)
         })?;
     }
     Ok(())
@@ -553,6 +590,8 @@ pub(super) fn adopt_past(db: &Transaction, chat: &ConversationId, acts: &[PastAc
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::super::enqueue;
     use super::*;
     use crate::address::RelayAddress;
@@ -605,6 +644,42 @@ mod tests {
         let said = alice.history(&chat, 10).unwrap();
         let texts = [Content::Text("ciao".into()), Content::Text("io".into())];
         assert!(said.iter().map(|it| &it.content).eq(&texts));
+    }
+
+    #[test]
+    fn a_message_can_be_edited_for_a_quarter_of_an_hour() {
+        let mut alice = Client::open(Store::in_memory().unwrap()).unwrap();
+        let mut bob = Client::open(Store::in_memory().unwrap()).unwrap();
+        let relay = RelayAddress::new([1; 32], "relay.example").unwrap();
+        let chat = alice.accept(&bob.invite(&relay).unwrap(), &relay).unwrap();
+        deliver(&mut alice, &mut bob);
+        alice.send(&chat, "alle 8").unwrap();
+        let said = |client: &mut Client| client.history(&chat, 1).unwrap().pop().unwrap();
+        let message = said(&mut alice);
+        let until = message.editable_until().unwrap();
+        assert_eq!(until, message.time + EDITABLE);
+        assert!(in_time(message.time, until - Duration::from_secs(1)));
+        assert!(!in_time(message.time, until));
+        assert!(in_time(message.time, message.time - EDITABLE * 2));
+
+        let age = |client: &mut Client, by: Duration| {
+            let sql = "UPDATE messages SET time = time - ?1";
+            let work = |db: &Transaction| Ok(db.sql.execute(sql, [by.as_secs()])?);
+            client.store.transaction(work).unwrap();
+        };
+        age(&mut alice, EDITABLE - Duration::from_secs(60));
+        alice.edit(&chat, message.number, "alle 9").unwrap();
+        deliver(&mut alice, &mut bob);
+        age(&mut alice, Duration::from_secs(60));
+        let refused = alice.edit(&chat, message.number, "alle 10");
+        assert_eq!(refused, Err(Error::TooLate));
+        // To say the same again is not an edit.
+        alice.edit(&chat, message.number, "alle 9").unwrap();
+        // It can still be deleted.
+        let theirs = said(&mut bob);
+        assert!(theirs.edited && theirs.editable_until().is_none());
+        alice.delete_message(&chat, message.number).unwrap();
+        assert!(said(&mut alice).editable_until().is_none());
     }
 
     #[test]

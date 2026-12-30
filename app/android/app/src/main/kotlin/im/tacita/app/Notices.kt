@@ -42,15 +42,18 @@ class Notices(private val context: Context) {
             manager.getNotificationChannel(CONNECTION)?.importance != NotificationManager.IMPORTANCE_NONE
 
     /** Shows or updates the notification of a chat. Rings only if [alert] is set. */
-    fun show(chat: String, name: String, unread: Int, alert: Boolean, missedCall: Boolean) {
-        val count = context.resources.getQuantityString(R.plurals.new_messages, unread, unread)
-        val text = if (missedCall) context.getString(R.string.missed_call) else count
+    fun show(chat: String, name: String, count: Int, alert: Boolean, news: String) {
+        val text = when (news) {
+            "missedCall" -> context.getString(R.string.missed_call)
+            "edits" -> context.resources.getQuantityString(R.plurals.edited_messages, count, count)
+            else -> context.resources.getQuantityString(R.plurals.new_messages, count, count)
+        }
         // On a locked screen that hides private details, not even the name.
         val public = builder(MESSAGES).setContentTitle(text).build()
         val notification = builder(MESSAGES)
             .setContentTitle(name.ifEmpty { context.getString(R.string.app_name) })
             .setContentText(text)
-            .setNumber(unread)
+            .setNumber(count)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

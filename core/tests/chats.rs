@@ -127,6 +127,69 @@ fn a_message_is_edited_for_everyone_by_its_author() {
 }
 
 #[test]
+fn who_had_read_a_message_is_told_that_it_was_edited() {
+    let mut world = World::new(4);
+    world.connect(ANN, BOB);
+    world.link(BOB, PC);
+    for text in ["alle 8", "in piazza"] {
+        world.write(ANN, BOB, text);
+    }
+    world.run();
+    let ann = world.chat(ANN, BOB);
+    let numbers = world.history(ANN, &ann);
+    let numbers: Vec<_> = numbers.iter().rev().take(2).map(|it| it.number).collect();
+    let edit = |world: &mut World, which: usize, text| {
+        let client = &mut world.clients[ANN];
+        client.edit(id(&ann), numbers[which], text).unwrap();
+        world.run();
+    };
+    let revised = |world: &mut World, device| {
+        let chat = world.chat(device, ANN);
+        let texts = world.history(device, &chat);
+        chat.revised.map(|it| {
+            let last = texts.iter().find(|message| message.number == it.last);
+            (it.count, last.unwrap().content.clone())
+        })
+    };
+    let text = |text: &str| Content::Text(text.into());
+
+    // Whoever has not read it yet will only read the new words.
+    edit(&mut world, 0, "in centro");
+    assert!(revised(&mut world, BOB).is_none());
+
+    let queue = |world: &mut World, device| world.chat(device, ANN).queue;
+    let bob = queue(&mut world, BOB);
+    world.clients[BOB].mark_read(bob).unwrap();
+    world.run();
+    edit(&mut world, 1, "alle 9");
+    for device in [BOB, PC] {
+        assert!(revised(&mut world, device) == Some((1, text("alle 9"))));
+        assert_eq!(world.chat(device, ANN).unread, 0);
+    }
+    edit(&mut world, 0, "al parco");
+    edit(&mut world, 1, "alle 10");
+    assert!(revised(&mut world, BOB) == Some((2, text("al parco"))));
+    assert!(world.chat(ANN, BOB).revised.is_none(), "they are hers");
+
+    // A device linked now receives them as they are, and has nothing to tell.
+    world.link(BOB, CARL);
+    assert!(revised(&mut world, CARL).is_none());
+
+    // Seeing them on one device is enough, and what is deleted says it by itself.
+    let pc = queue(&mut world, PC);
+    world.clients[PC].mark_read(pc).unwrap();
+    world.run();
+    assert!(revised(&mut world, BOB).is_none() && revised(&mut world, PC).is_none());
+    edit(&mut world, 0, "al lago");
+    assert!(revised(&mut world, BOB).is_some());
+    world.clients[ANN]
+        .delete_message(id(&ann), numbers[0])
+        .unwrap();
+    world.run();
+    assert!(revised(&mut world, BOB).is_none());
+}
+
+#[test]
 fn what_is_written_with_a_file_can_be_edited_and_the_answer_stays() {
     let mut world = World::new(2);
     world.connect(ANN, BOB);

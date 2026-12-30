@@ -1083,7 +1083,10 @@
   },
   "lockDifferent": "The two codes are different.",
   "edit": "Edit",
-  "editing": "Editing a message",
+  "editingUntil": "Editing a message, until {time}",
+  "messagesEdited": "{count, plural, one{A message was edited} other{{count} messages were edited}}",
+  "revisedNotice": "{count, plural, one{A message you had read was edited} other{{count} messages you had read were edited}}",
+  "problemTooLate": "A message can be edited for 15 minutes. You can still delete it and write another.",
   "editCancel": "Stop editing",
   "editedAt": "edited · {time}",
   "forward": "Forward",
@@ -1128,6 +1131,27 @@
   "problemWrongBackupKey": "This key does not open this file. Check that both are right.",
   "problemDamagedBackup": "This copy is damaged: a part of the file is missing or has changed. Nothing was brought back.",
   "problemNewerBackup": "This copy was made by a newer version of Tacita. Update the app first.",
+  "@editingUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@messagesEdited": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@revisedNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@editedAt": {
     "placeholders": {
       "time": {

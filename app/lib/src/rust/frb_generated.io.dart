@@ -152,6 +152,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Quote dco_decode_box_autoadd_quote(dynamic raw);
 
   @protected
+  Revised dco_decode_box_autoadd_revised(dynamic raw);
+
+  @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw);
 
   @protected
@@ -395,6 +398,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Quote? dco_decode_opt_box_autoadd_quote(dynamic raw);
 
   @protected
+  Revised? dco_decode_opt_box_autoadd_revised(dynamic raw);
+
+  @protected
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw);
 
   @protected
@@ -447,6 +453,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Restored dco_decode_restored(dynamic raw);
+
+  @protected
+  Revised dco_decode_revised(dynamic raw);
 
   @protected
   SafetyCodes dco_decode_safety_codes(dynamic raw);
@@ -600,6 +609,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Quote sse_decode_box_autoadd_quote(SseDeserializer deserializer);
+
+  @protected
+  Revised sse_decode_box_autoadd_revised(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(SseDeserializer deserializer);
@@ -857,6 +869,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Quote? sse_decode_opt_box_autoadd_quote(SseDeserializer deserializer);
 
   @protected
+  Revised? sse_decode_opt_box_autoadd_revised(SseDeserializer deserializer);
+
+  @protected
   SafetyCodes? sse_decode_opt_box_autoadd_safety_codes(
     SseDeserializer deserializer,
   );
@@ -913,6 +928,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Restored sse_decode_restored(SseDeserializer deserializer);
+
+  @protected
+  Revised sse_decode_revised(SseDeserializer deserializer);
 
   @protected
   SafetyCodes sse_decode_safety_codes(SseDeserializer deserializer);
@@ -1103,6 +1121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_quote(Quote self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_revised(Revised self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_safety_codes(
@@ -1448,6 +1469,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_quote(Quote? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_revised(
+    Revised? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_safety_codes(
     SafetyCodes? self,
     SseSerializer serializer,
@@ -1506,6 +1533,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_restored(Restored self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_revised(Revised self, SseSerializer serializer);
 
   @protected
   void sse_encode_safety_codes(SafetyCodes self, SseSerializer serializer);

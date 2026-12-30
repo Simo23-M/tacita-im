@@ -6933,6 +6933,7 @@ impl SseDecode for crate::api::ChatMessage {
         let mut var_later = <bool>::sse_decode(deserializer);
         let mut var_deleted = <bool>::sse_decode(deserializer);
         let mut var_edited = <bool>::sse_decode(deserializer);
+        let mut var_editableUntil = <Option<i64>>::sse_decode(deserializer);
         let mut var_forwarded = <bool>::sse_decode(deserializer);
         let mut var_mentions = <Vec<String>>::sse_decode(deserializer);
         let mut var_mentionsYou = <bool>::sse_decode(deserializer);
@@ -6958,6 +6959,7 @@ impl SseDecode for crate::api::ChatMessage {
             later: var_later,
             deleted: var_deleted,
             edited: var_edited,
+            editable_until: var_editableUntil,
             forwarded: var_forwarded,
             mentions: var_mentions,
             mentions_you: var_mentionsYou,
@@ -7008,6 +7010,7 @@ impl SseDecode for crate::api::ChatSummary {
         let mut var_lasting = <u32>::sse_decode(deserializer);
         let mut var_place = <crate::api::Place>::sse_decode(deserializer);
         let mut var_mentioned = <bool>::sse_decode(deserializer);
+        let mut var_revised = <Option<crate::api::Revised>>::sse_decode(deserializer);
         let mut var_restored = <bool>::sse_decode(deserializer);
         let mut var_last = <Option<crate::api::ChatMessage>>::sse_decode(deserializer);
         return crate::api::ChatSummary {
@@ -7028,6 +7031,7 @@ impl SseDecode for crate::api::ChatSummary {
             lasting: var_lasting,
             place: var_place,
             mentioned: var_mentioned,
+            revised: var_revised,
             restored: var_restored,
             last: var_last,
         };
@@ -7882,6 +7886,17 @@ impl SseDecode for Option<crate::api::Quote> {
     }
 }
 
+impl SseDecode for Option<crate::api::Revised> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::Revised>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::SafetyCodes> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8044,37 +8059,38 @@ impl SseDecode for crate::api::Problem {
             10 => crate::api::Problem::EmptyFile,
             11 => crate::api::Problem::NoFile,
             12 => crate::api::Problem::CannotAnswer,
-            13 => crate::api::Problem::ChatClosed,
-            14 => crate::api::Problem::NotAdmin,
-            15 => crate::api::Problem::AlreadyInGroup,
-            16 => crate::api::Problem::GroupFull,
-            17 => crate::api::Problem::LastAdmin,
-            18 => crate::api::Problem::UnknownRelay,
-            19 => crate::api::Problem::InvalidDomain,
-            20 => crate::api::Problem::NoRecord,
-            21 => crate::api::Problem::NotSigned,
-            22 => crate::api::Problem::DnsUnreachable,
-            23 => crate::api::Problem::MustWait,
-            24 => crate::api::Problem::OldMembers,
-            25 => crate::api::Problem::InvalidCode,
-            26 => crate::api::Problem::AlreadyTalking,
-            27 => crate::api::Problem::NoCompanies,
-            28 => crate::api::Problem::NoCalls,
-            29 => crate::api::Problem::InCall,
-            30 => crate::api::Problem::NicknameTaken,
-            31 => crate::api::Problem::InvalidNickname,
-            32 => crate::api::Problem::InvalidRecovery,
-            33 => crate::api::Problem::UnknownRecovery,
-            34 => crate::api::Problem::NoUser,
-            35 => crate::api::Problem::NotFirstDevice,
-            36 => crate::api::Problem::TooManyDevices,
-            37 => crate::api::Problem::DeviceInUse,
-            38 => crate::api::Problem::Locked,
-            39 => crate::api::Problem::NewerDatabase,
-            40 => crate::api::Problem::WrongBackupKey,
-            41 => crate::api::Problem::DamagedBackup,
-            42 => crate::api::Problem::NewerBackup,
-            43 => crate::api::Problem::Storage,
+            13 => crate::api::Problem::TooLate,
+            14 => crate::api::Problem::ChatClosed,
+            15 => crate::api::Problem::NotAdmin,
+            16 => crate::api::Problem::AlreadyInGroup,
+            17 => crate::api::Problem::GroupFull,
+            18 => crate::api::Problem::LastAdmin,
+            19 => crate::api::Problem::UnknownRelay,
+            20 => crate::api::Problem::InvalidDomain,
+            21 => crate::api::Problem::NoRecord,
+            22 => crate::api::Problem::NotSigned,
+            23 => crate::api::Problem::DnsUnreachable,
+            24 => crate::api::Problem::MustWait,
+            25 => crate::api::Problem::OldMembers,
+            26 => crate::api::Problem::InvalidCode,
+            27 => crate::api::Problem::AlreadyTalking,
+            28 => crate::api::Problem::NoCompanies,
+            29 => crate::api::Problem::NoCalls,
+            30 => crate::api::Problem::InCall,
+            31 => crate::api::Problem::NicknameTaken,
+            32 => crate::api::Problem::InvalidNickname,
+            33 => crate::api::Problem::InvalidRecovery,
+            34 => crate::api::Problem::UnknownRecovery,
+            35 => crate::api::Problem::NoUser,
+            36 => crate::api::Problem::NotFirstDevice,
+            37 => crate::api::Problem::TooManyDevices,
+            38 => crate::api::Problem::DeviceInUse,
+            39 => crate::api::Problem::Locked,
+            40 => crate::api::Problem::NewerDatabase,
+            41 => crate::api::Problem::WrongBackupKey,
+            42 => crate::api::Problem::DamagedBackup,
+            43 => crate::api::Problem::NewerBackup,
+            44 => crate::api::Problem::Storage,
             _ => unreachable!("Invalid variant for Problem: {}", inner),
         };
     }
@@ -8165,6 +8181,18 @@ impl SseDecode for crate::api::Restored {
         return crate::api::Restored {
             chats: var_chats,
             present: var_present,
+        };
+    }
+}
+
+impl SseDecode for crate::api::Revised {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_count = <u32>::sse_decode(deserializer);
+        let mut var_last = <i64>::sse_decode(deserializer);
+        return crate::api::Revised {
+            count: var_count,
+            last: var_last,
         };
     }
 }
@@ -8654,6 +8682,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ChatMessage {
             self.later.into_into_dart().into_dart(),
             self.deleted.into_into_dart().into_dart(),
             self.edited.into_into_dart().into_dart(),
+            self.editable_until.into_into_dart().into_dart(),
             self.forwarded.into_into_dart().into_dart(),
             self.mentions.into_into_dart().into_dart(),
             self.mentions_you.into_into_dart().into_dart(),
@@ -8715,6 +8744,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ChatSummary {
             self.lasting.into_into_dart().into_dart(),
             self.place.into_into_dart().into_dart(),
             self.mentioned.into_into_dart().into_dart(),
+            self.revised.into_into_dart().into_dart(),
             self.restored.into_into_dart().into_dart(),
             self.last.into_into_dart().into_dart(),
         ]
@@ -9339,37 +9369,38 @@ impl flutter_rust_bridge::IntoDart for crate::api::Problem {
             Self::EmptyFile => 10.into_dart(),
             Self::NoFile => 11.into_dart(),
             Self::CannotAnswer => 12.into_dart(),
-            Self::ChatClosed => 13.into_dart(),
-            Self::NotAdmin => 14.into_dart(),
-            Self::AlreadyInGroup => 15.into_dart(),
-            Self::GroupFull => 16.into_dart(),
-            Self::LastAdmin => 17.into_dart(),
-            Self::UnknownRelay => 18.into_dart(),
-            Self::InvalidDomain => 19.into_dart(),
-            Self::NoRecord => 20.into_dart(),
-            Self::NotSigned => 21.into_dart(),
-            Self::DnsUnreachable => 22.into_dart(),
-            Self::MustWait => 23.into_dart(),
-            Self::OldMembers => 24.into_dart(),
-            Self::InvalidCode => 25.into_dart(),
-            Self::AlreadyTalking => 26.into_dart(),
-            Self::NoCompanies => 27.into_dart(),
-            Self::NoCalls => 28.into_dart(),
-            Self::InCall => 29.into_dart(),
-            Self::NicknameTaken => 30.into_dart(),
-            Self::InvalidNickname => 31.into_dart(),
-            Self::InvalidRecovery => 32.into_dart(),
-            Self::UnknownRecovery => 33.into_dart(),
-            Self::NoUser => 34.into_dart(),
-            Self::NotFirstDevice => 35.into_dart(),
-            Self::TooManyDevices => 36.into_dart(),
-            Self::DeviceInUse => 37.into_dart(),
-            Self::Locked => 38.into_dart(),
-            Self::NewerDatabase => 39.into_dart(),
-            Self::WrongBackupKey => 40.into_dart(),
-            Self::DamagedBackup => 41.into_dart(),
-            Self::NewerBackup => 42.into_dart(),
-            Self::Storage => 43.into_dart(),
+            Self::TooLate => 13.into_dart(),
+            Self::ChatClosed => 14.into_dart(),
+            Self::NotAdmin => 15.into_dart(),
+            Self::AlreadyInGroup => 16.into_dart(),
+            Self::GroupFull => 17.into_dart(),
+            Self::LastAdmin => 18.into_dart(),
+            Self::UnknownRelay => 19.into_dart(),
+            Self::InvalidDomain => 20.into_dart(),
+            Self::NoRecord => 21.into_dart(),
+            Self::NotSigned => 22.into_dart(),
+            Self::DnsUnreachable => 23.into_dart(),
+            Self::MustWait => 24.into_dart(),
+            Self::OldMembers => 25.into_dart(),
+            Self::InvalidCode => 26.into_dart(),
+            Self::AlreadyTalking => 27.into_dart(),
+            Self::NoCompanies => 28.into_dart(),
+            Self::NoCalls => 29.into_dart(),
+            Self::InCall => 30.into_dart(),
+            Self::NicknameTaken => 31.into_dart(),
+            Self::InvalidNickname => 32.into_dart(),
+            Self::InvalidRecovery => 33.into_dart(),
+            Self::UnknownRecovery => 34.into_dart(),
+            Self::NoUser => 35.into_dart(),
+            Self::NotFirstDevice => 36.into_dart(),
+            Self::TooManyDevices => 37.into_dart(),
+            Self::DeviceInUse => 38.into_dart(),
+            Self::Locked => 39.into_dart(),
+            Self::NewerDatabase => 40.into_dart(),
+            Self::WrongBackupKey => 41.into_dart(),
+            Self::DamagedBackup => 42.into_dart(),
+            Self::NewerBackup => 43.into_dart(),
+            Self::Storage => 44.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -9482,6 +9513,22 @@ impl flutter_rust_bridge::IntoDart for crate::api::Restored {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Restored {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::Restored> for crate::api::Restored {
     fn into_into_dart(self) -> crate::api::Restored {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Revised {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.count.into_into_dart().into_dart(),
+            self.last.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Revised {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Revised> for crate::api::Revised {
+    fn into_into_dart(self) -> crate::api::Revised {
         self
     }
 }
@@ -9804,6 +9851,7 @@ impl SseEncode for crate::api::ChatMessage {
         <bool>::sse_encode(self.later, serializer);
         <bool>::sse_encode(self.deleted, serializer);
         <bool>::sse_encode(self.edited, serializer);
+        <Option<i64>>::sse_encode(self.editable_until, serializer);
         <bool>::sse_encode(self.forwarded, serializer);
         <Vec<String>>::sse_encode(self.mentions, serializer);
         <bool>::sse_encode(self.mentions_you, serializer);
@@ -9857,6 +9905,7 @@ impl SseEncode for crate::api::ChatSummary {
         <u32>::sse_encode(self.lasting, serializer);
         <crate::api::Place>::sse_encode(self.place, serializer);
         <bool>::sse_encode(self.mentioned, serializer);
+        <Option<crate::api::Revised>>::sse_encode(self.revised, serializer);
         <bool>::sse_encode(self.restored, serializer);
         <Option<crate::api::ChatMessage>>::sse_encode(self.last, serializer);
     }
@@ -10569,6 +10618,16 @@ impl SseEncode for Option<crate::api::Quote> {
     }
 }
 
+impl SseEncode for Option<crate::api::Revised> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::Revised>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::SafetyCodes> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -10706,37 +10765,38 @@ impl SseEncode for crate::api::Problem {
                 crate::api::Problem::EmptyFile => 10,
                 crate::api::Problem::NoFile => 11,
                 crate::api::Problem::CannotAnswer => 12,
-                crate::api::Problem::ChatClosed => 13,
-                crate::api::Problem::NotAdmin => 14,
-                crate::api::Problem::AlreadyInGroup => 15,
-                crate::api::Problem::GroupFull => 16,
-                crate::api::Problem::LastAdmin => 17,
-                crate::api::Problem::UnknownRelay => 18,
-                crate::api::Problem::InvalidDomain => 19,
-                crate::api::Problem::NoRecord => 20,
-                crate::api::Problem::NotSigned => 21,
-                crate::api::Problem::DnsUnreachable => 22,
-                crate::api::Problem::MustWait => 23,
-                crate::api::Problem::OldMembers => 24,
-                crate::api::Problem::InvalidCode => 25,
-                crate::api::Problem::AlreadyTalking => 26,
-                crate::api::Problem::NoCompanies => 27,
-                crate::api::Problem::NoCalls => 28,
-                crate::api::Problem::InCall => 29,
-                crate::api::Problem::NicknameTaken => 30,
-                crate::api::Problem::InvalidNickname => 31,
-                crate::api::Problem::InvalidRecovery => 32,
-                crate::api::Problem::UnknownRecovery => 33,
-                crate::api::Problem::NoUser => 34,
-                crate::api::Problem::NotFirstDevice => 35,
-                crate::api::Problem::TooManyDevices => 36,
-                crate::api::Problem::DeviceInUse => 37,
-                crate::api::Problem::Locked => 38,
-                crate::api::Problem::NewerDatabase => 39,
-                crate::api::Problem::WrongBackupKey => 40,
-                crate::api::Problem::DamagedBackup => 41,
-                crate::api::Problem::NewerBackup => 42,
-                crate::api::Problem::Storage => 43,
+                crate::api::Problem::TooLate => 13,
+                crate::api::Problem::ChatClosed => 14,
+                crate::api::Problem::NotAdmin => 15,
+                crate::api::Problem::AlreadyInGroup => 16,
+                crate::api::Problem::GroupFull => 17,
+                crate::api::Problem::LastAdmin => 18,
+                crate::api::Problem::UnknownRelay => 19,
+                crate::api::Problem::InvalidDomain => 20,
+                crate::api::Problem::NoRecord => 21,
+                crate::api::Problem::NotSigned => 22,
+                crate::api::Problem::DnsUnreachable => 23,
+                crate::api::Problem::MustWait => 24,
+                crate::api::Problem::OldMembers => 25,
+                crate::api::Problem::InvalidCode => 26,
+                crate::api::Problem::AlreadyTalking => 27,
+                crate::api::Problem::NoCompanies => 28,
+                crate::api::Problem::NoCalls => 29,
+                crate::api::Problem::InCall => 30,
+                crate::api::Problem::NicknameTaken => 31,
+                crate::api::Problem::InvalidNickname => 32,
+                crate::api::Problem::InvalidRecovery => 33,
+                crate::api::Problem::UnknownRecovery => 34,
+                crate::api::Problem::NoUser => 35,
+                crate::api::Problem::NotFirstDevice => 36,
+                crate::api::Problem::TooManyDevices => 37,
+                crate::api::Problem::DeviceInUse => 38,
+                crate::api::Problem::Locked => 39,
+                crate::api::Problem::NewerDatabase => 40,
+                crate::api::Problem::WrongBackupKey => 41,
+                crate::api::Problem::DamagedBackup => 42,
+                crate::api::Problem::NewerBackup => 43,
+                crate::api::Problem::Storage => 44,
                 _ => {
                     unimplemented!("");
                 }
@@ -10808,6 +10868,14 @@ impl SseEncode for crate::api::Restored {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.chats, serializer);
         <u32>::sse_encode(self.present, serializer);
+    }
+}
+
+impl SseEncode for crate::api::Revised {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.count, serializer);
+        <i64>::sse_encode(self.last, serializer);
     }
 }
 

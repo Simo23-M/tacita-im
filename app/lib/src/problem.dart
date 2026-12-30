@@ -45,6 +45,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.tooManyDevices => strings.problemTooManyDevices,
   Problem.deviceInUse => strings.problemDeviceInUse,
   Problem.cannotAnswer => strings.problemCannotAnswer,
+  Problem.tooLate => strings.problemTooLate,
   Problem.chatClosed => strings.closedNotice,
   Problem.locked when isDesktop => strings.problemLockedDesktop,
   Problem.locked => strings.problemLocked,

@@ -14,4 +14,8 @@
         <item quantity="one">New message</item>
         <item quantity="other">%d new messages</item>
     </plurals>
+    <plurals name="edited_messages">
+        <item quantity="one">A message was edited</item>
+        <item quantity="other">%d messages were edited</item>
+    </plurals>
 </resources>

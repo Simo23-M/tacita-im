@@ -17,8 +17,8 @@ with the phone. Each of them can tell someone more than it should.
 author's is obeyed. Texts can be edited, and what is written with a photo or a document.
 
 **The highest version wins,** and with the same version the greater text, so two devices that edit
-at the same time agree in the end. A message that was edited says so, always. The old words are not kept, and nobody
-is told that they changed: there is no time limit either, because the mark is what keeps it honest.
+at the same time agree in the end. A message that was edited says so, always. The old words are not kept. Editing was at first without a time limit, and nobody
+was told of it: [0047](0047-telling-of-edits.md) changes both.
 
 ### Forwarding
 

@@ -188,37 +188,39 @@ class System {
   /// Where the person can hide the fixed notice.
   Future<void> openNoticeSettings() => _channel.invokeMethod('noticeSettings');
 
-  /// Shows or updates the notification of a chat. Rings only if [alert] is set. With
-  /// [missedCall] the latest of what is unread is a call.
+  /// Shows or updates the notification of a chat, with how many [news] there are. Rings only
+  /// if [alert] is set.
   Future<void> notify({
     required String chat,
     required String name,
-    required int unread,
+    required int count,
     required bool alert,
-    bool missedCall = false,
+    News news = News.messages,
   }) => _channel.invokeMethod('notify', {
     'chat': chat,
     'name': name,
-    'unread': unread,
+    'count': count,
     'alert': alert,
-    'missedCall': missedCall,
+    'news': news.name,
     // Android has its own texts, because it also uses them without Dart.
-    if (isDesktop) ..._texts(name, unread, missedCall),
+    if (isDesktop) ..._texts(name, count, news),
   });
 
   /// The same for the requests of strangers, all together.
   Future<void> notifyRequests(int count, {required bool alert}) => notify(
     chat: requestsNotification,
     name: systemStrings.requests,
-    unread: count,
+    count: count,
     alert: alert,
   );
 
-  Map<String, String> _texts(String name, int unread, bool missedCall) => {
+  Map<String, String> _texts(String name, int count, News news) => {
     'title': name.isEmpty ? systemStrings.appName : name,
-    'body': missedCall
-        ? systemStrings.pastCallMissed
-        : systemStrings.newMessages(unread),
+    'body': switch (news) {
+      News.messages => systemStrings.newMessages(count),
+      News.missedCall => systemStrings.pastCallMissed,
+      News.edits => systemStrings.messagesEdited(count),
+    },
   };
 
   Future<void> cancel(String chat) => _channel.invokeMethod('cancel', chat);
@@ -233,6 +235,17 @@ class System {
       notice: status['notice'] ?? false,
     );
   }
+}
+
+/// What a notification of a chat is about. Android knows them by these names.
+enum News {
+  messages,
+
+  /// The latest of what is unread is a call.
+  missedCall,
+
+  /// Messages that had already been read.
+  edits,
 }
 
 /// Stands for the requests where notifications expect the id of a chat.

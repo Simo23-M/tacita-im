@@ -433,6 +433,8 @@ void main() {
     );
     await waitFor(find.text('ciao gente'));
     expect(find.text('ciao a tutti'), findsNothing);
+    // She had read it, so she is told.
+    await waitFor(find.byIcon(Icons.edit_outlined));
     await bob.forward(message: written.single.number, chats: [chat]);
     final found = await bob.findMessages(text: 'GENTE');
     expect(found.map((it) => it.chat), unorderedEquals([group, chat]));

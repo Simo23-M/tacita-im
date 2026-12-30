@@ -198,6 +198,7 @@ class FakeTacita implements Tacita {
         lasting: lasting[chat.id] ?? 0,
         place: places[chat.id] ?? Place.listed,
         mentioned: mentioned.contains(chat.id),
+        revised: revised[chat.id],
         restored: restoredChats.contains(chat.id),
       ),
   ]);
@@ -218,6 +219,7 @@ class FakeTacita implements Tacita {
   /// a copy.
   final places = <String, Place>{};
   final mentioned = <String>{};
+  final revised = <String, Revised>{};
   final restoredChats = <String>{};
 
   @override
@@ -396,6 +398,7 @@ class FakeTacita implements Tacita {
   Future<void> markRead({required String chat}) async {
     if (readOnly) throw Problem.storage;
     unread.remove(chat);
+    revised.remove(chat);
   }
 
   @override
@@ -1322,6 +1325,9 @@ int _last = 1000;
 /// For messages that the others would not recognise.
 int _next() => ++_last;
 
+/// So far away that a test can always edit.
+const _never = 253402300799;
+
 extension Texts on String {
   ChatMessage from({
     required bool outgoing,
@@ -1335,6 +1341,7 @@ extension Texts on String {
     bool deleted = false,
     int lasting = 0,
     bool edited = false,
+    int? editableUntil,
     bool forwarded = false,
     List<String> mentions = const [],
     bool mentionsYou = false,
@@ -1342,6 +1349,7 @@ extension Texts on String {
   }) => ChatMessage(
     poll: poll,
     edited: edited,
+    editableUntil: editableUntil ?? (outgoing ? _never : null),
     forwarded: forwarded,
     mentions: mentions,
     mentionsYou: mentionsYou,
@@ -1393,6 +1401,7 @@ ChatMessage fileMessage(
   known: true,
   deleted: false,
   edited: false,
+  editableUntil: outgoing ? _never : null,
   forwarded: false,
   mentions: const [],
   mentionsYou: false,

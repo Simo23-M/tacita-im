@@ -55,6 +55,9 @@ class FakeSystem {
   /// The chats whose notification says that a call was missed.
   final missed = <String>{};
 
+  /// The chats whose notification says that something was edited.
+  final edited = <String>{};
+
   /// The pages opened in the browser.
   final links = <Uri>[];
   bool hasBrowser = true;
@@ -151,7 +154,7 @@ class FakeSystem {
         return null;
       case 'notify':
         shown[call.arguments['chat'] as String] =
-            call.arguments['unread'] as int;
+            call.arguments['count'] as int;
         names[call.arguments['chat'] as String] =
             call.arguments['name'] as String;
         if (call.arguments case {
@@ -160,10 +163,10 @@ class FakeSystem {
         }) {
           text = (title, body);
         }
-        final missedCall = call.arguments['missedCall'] as bool;
-        (missedCall ? missed.add : missed.remove)(
-          call.arguments['chat'] as String,
-        );
+        final chat = call.arguments['chat'] as String;
+        final news = call.arguments['news'] as String;
+        (news == 'missedCall' ? missed.add : missed.remove)(chat);
+        (news == 'edits' ? edited.add : edited.remove)(chat);
         if (call.arguments['alert'] as bool) alerts++;
         return null;
       case 'cancel':

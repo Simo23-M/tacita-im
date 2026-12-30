@@ -338,6 +338,9 @@ class _ConversationState extends State<_Conversation> {
   ChatMessage? _editing;
   String _before = '';
 
+  /// What was edited after it had been read, until the person goes there.
+  Revised? _revised;
+
   /// The members of this group, once someone is about to be called.
   List<GroupMember>? _members;
   bool _askingMembers = false;
@@ -404,7 +407,11 @@ class _ConversationState extends State<_Conversation> {
         _first = null;
         unawaited(_goTo(first));
       }
-      if (_visible && (model.chat(widget.id)?.unread ?? 0) > 0) {
+      final chat = model.chat(widget.id);
+      if (!_visible || chat == null) return;
+      // Once marked as read the chat no longer says it.
+      if (chat.revised case final revised?) setState(() => _revised = revised);
+      if (chat.unread > 0 || chat.revised != null) {
         await model.markRead(widget.id);
       }
     } catch (error) {
@@ -465,6 +472,12 @@ class _ConversationState extends State<_Conversation> {
     }
     // The next message need not wait for the screens.
     await model.reload();
+  }
+
+  void _seeRevised() {
+    final last = _revised!.last;
+    setState(() => _revised = null);
+    unawaited(_goTo(last));
   }
 
   void _edit(ChatMessage message) {
@@ -892,6 +905,12 @@ class _ConversationState extends State<_Conversation> {
               ),
             ),
           ),
+        if (_revised case final revised?)
+          _RevisedNotice(
+            revised.count,
+            onSee: _seeRevised,
+            onClose: () => setState(() => _revised = null),
+          ),
         if (_sending) const LinearProgressIndicator(minHeight: 2),
         if (_members case final members? when widget.closed == null)
           ValueListenableBuilder(
@@ -915,7 +934,17 @@ class _ConversationState extends State<_Conversation> {
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 const SizedBox(width: 12),
-                Expanded(child: Text(strings.editing)),
+                Expanded(
+                  child: Text(
+                    strings.editingUntil(
+                      DateFormat.Hm(strings.localeName).format(
+                        DateTime.fromMillisecondsSinceEpoch(
+                          _editing!.editableUntil! * 1000,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 IconButton(
                   tooltip: strings.editCancel,
                   icon: const Icon(Icons.close),
@@ -1759,6 +1788,55 @@ class _Bubble extends StatelessWidget {
                     onReact: actions.react(context, message),
                   ),
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Says that what this person had read has changed, and leads there.
+class _RevisedNotice extends StatelessWidget {
+  const _RevisedNotice(
+    this.count, {
+    required this.onSee,
+    required this.onClose,
+  });
+
+  final int count;
+  final VoidCallback onSee;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Material(
+      color: Palette.of(context).received,
+      child: InkWell(
+        onTap: onSee,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
+          child: Row(
+            children: [
+              Icon(
+                Icons.edit_outlined,
+                size: 18,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  button: true,
+                  child: Text(strings.revisedNotice(count)),
+                ),
+              ),
+              IconButton(
+                tooltip: strings.close,
+                icon: const Icon(Icons.close),
+                onPressed: onClose,
+              ),
             ],
           ),
         ),

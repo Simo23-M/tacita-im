@@ -80,7 +80,7 @@ renews its keys, which happens as people write, if the attacker only listened
   use a VPN, or Tor through the app's SOCKS5 proxy setting.
 - **An unlocked device without a code for the app, or an infected one.**
 - **Recipients** who screenshot, copy or forward, or whose app has been modified to ignore
-  that a message was [deleted](adr/0043-acts.md), [edited](adr/0045-finding-and-keeping.md) or [should disappear](adr/0044-disappearing-and-locking.md).
+  that a message was [deleted](adr/0043-acts.md), [edited](adr/0047-telling-of-edits.md) or [should disappear](adr/0044-disappearing-and-locking.md).
 - **Legal or physical coercion** to unlock a device.
 - **Availability:** a hostile server can refuse to deliver. It cannot do so
   without the missing messages eventually being noticeable.

@@ -860,6 +860,9 @@ class ChatMessage {
   /// Its author has changed it.
   final bool edited;
 
+  /// Until when it can be edited, in seconds since 1970. `None` if it never could.
+  final int? editableUntil;
+
   /// Whoever sent it had received it in another chat.
   final bool forwarded;
 
@@ -906,6 +909,7 @@ class ChatMessage {
     required this.later,
     required this.deleted,
     required this.edited,
+    this.editableUntil,
     required this.forwarded,
     required this.mentions,
     required this.mentionsYou,
@@ -934,6 +938,7 @@ class ChatMessage {
       later.hashCode ^
       deleted.hashCode ^
       edited.hashCode ^
+      editableUntil.hashCode ^
       forwarded.hashCode ^
       mentions.hashCode ^
       mentionsYou.hashCode ^
@@ -964,6 +969,7 @@ class ChatMessage {
           later == other.later &&
           deleted == other.deleted &&
           edited == other.edited &&
+          editableUntil == other.editableUntil &&
           forwarded == other.forwarded &&
           mentions == other.mentions &&
           mentionsYou == other.mentionsYou &&
@@ -1042,6 +1048,9 @@ class ChatSummary {
   /// Whether something not yet looked at mentions this device's owner.
   final bool mentioned;
 
+  /// Set until [`Tacita::mark_read`].
+  final Revised? revised;
+
   /// It comes from a copy, and can only be read.
   final bool restored;
   final ChatMessage? last;
@@ -1064,6 +1073,7 @@ class ChatSummary {
     required this.lasting,
     required this.place,
     required this.mentioned,
+    this.revised,
     required this.restored,
     this.last,
   });
@@ -1087,6 +1097,7 @@ class ChatSummary {
       lasting.hashCode ^
       place.hashCode ^
       mentioned.hashCode ^
+      revised.hashCode ^
       restored.hashCode ^
       last.hashCode;
 
@@ -1112,6 +1123,7 @@ class ChatSummary {
           lasting == other.lasting &&
           place == other.place &&
           mentioned == other.mentioned &&
+          revised == other.revised &&
           restored == other.restored &&
           last == other.last;
 }
@@ -2002,6 +2014,9 @@ enum Problem {
   /// The message is from before messages could be answered.
   cannotAnswer,
 
+  /// Those who have read the message count on what it says.
+  tooLate,
+
   /// The other side has deleted the chat.
   chatClosed,
 
@@ -2258,6 +2273,27 @@ class Restored {
           runtimeType == other.runtimeType &&
           chats == other.chats &&
           present == other.present;
+}
+
+/// What others have edited in a chat after this person had read it.
+class Revised {
+  final int count;
+
+  /// The number of the latest of those messages.
+  final int last;
+
+  const Revised({required this.count, required this.last});
+
+  @override
+  int get hashCode => count.hashCode ^ last.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Revised &&
+          runtimeType == other.runtimeType &&
+          count == other.count &&
+          last == other.last;
 }
 
 /// What two people compare to be sure that nobody is between them.

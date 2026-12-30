@@ -63,6 +63,9 @@ use profile::PictureTag;
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
 const MAX_TEXT: usize = 32 * 1024;
 
+/// For how long after writing a message one can edit it (ADR 0047).
+pub const EDITABLE: Duration = Duration::from_secs(15 * 60);
+
 /// The latest time that this device keeps: the end of the year 9999.
 const LATEST: u64 = 253_402_300_799;
 
@@ -141,6 +144,23 @@ pub struct Message {
     pub votes: Vec<Vote>,
 }
 
+impl Message {
+    /// Until when [`Client::edit`] can change it, whether or not that time is over. `None` if
+    /// it never could.
+    pub fn editable_until(&self) -> Option<SystemTime> {
+        let editable = self.outgoing && self.id.is_some() && self.content.words().is_some();
+        editable.then(|| self.time + EDITABLE)
+    }
+}
+
+/// What others have edited in a chat after this person had read it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Revised {
+    pub count: u32,
+    /// The number of the latest of those messages.
+    pub last: i64,
+}
+
 /// One entry in the list of chats. It starts as an invite that nobody has used, or as a
 /// group that has not let this device in yet.
 #[derive(Clone, PartialEq, Eq)]
@@ -183,6 +203,8 @@ pub struct Chat {
     pub place: Place,
     /// Whether an unread message mentions its owner.
     pub mentioned: bool,
+    /// Set until [`Client::mark_read`].
+    pub revised: Option<Revised>,
     /// Whether it comes from a copy: see [`Client::restore`].
     pub restored: bool,
     /// Whether it can only be read, because the other side has deleted it or this one has
@@ -314,7 +336,11 @@ impl Client {
                               coalesce(answered, 1), muted, coalesce(lasting, 0), place,
                               EXISTS (SELECT 1 FROM messages WHERE number > seen AND mentioned
                                       AND conversation = conversations.id),
-                              restored IS NOT NULL
+                              restored IS NOT NULL,
+                              (SELECT count(*) FROM messages WHERE revised
+                               AND conversation = conversations.id),
+                              (SELECT max(number) FROM messages WHERE revised
+                               AND conversation = conversations.id)
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
                        LEFT JOIN groups ON groups.mailbox = queue AND kind IN (0, 3)
                        LEFT JOIN pictures ON pictures.conversation = conversations.id
@@ -348,6 +374,13 @@ impl Client {
                         lasting: NonZeroU32::new(row.get(17)?),
                         place: Place::default(),
                         mentioned: row.get(19)?,
+                        revised: match row.get(22)? {
+                            Some(last) => Some(Revised {
+                                count: row.get(21)?,
+                                last,
+                            }),
+                            None => None,
+                        },
                         restored: row.get(20)?,
                         last: None,
                     };
@@ -378,12 +411,14 @@ impl Client {
     /// Notes that this device's owner has seen every message in a chat.
     pub fn mark_read(&mut self, queue: QueueId) -> Result<()> {
         self.store.transaction(|db| {
-            // The last one that the others can recognise, if it was still to be read.
+            // The last one that the others can recognise, if anything was still to be read.
             let sql = "SELECT conversation, messages.id FROM messages
                        JOIN conversations ON conversation = conversations.id
                        JOIN mailboxes ON mailbox = queue
-                       WHERE queue = ?1 AND number > seen AND messages.id IS NOT NULL
-                             AND NOT outgoing
+                       WHERE queue = ?1 AND messages.id IS NOT NULL AND NOT outgoing
+                             AND (number > seen
+                                  OR EXISTS (SELECT 1 FROM messages WHERE revised
+                                             AND conversation = conversations.id))
                        ORDER BY number DESC LIMIT 1";
             let row = |row: &rusqlite::Row| {
                 let (chat, id) = (row.get(0)?, row.get(1)?);
@@ -399,6 +434,7 @@ impl Client {
             }
             if let Some(chat) = conversation_on(db, queue)? {
                 timer::start(db, &chat)?;
+                forget_revised(db, &chat, i64::MAX)?;
             }
             match last {
                 Some((chat, id)) => devices::tell(db, &Sync::Read(chat, id)),
@@ -1108,6 +1144,14 @@ fn read_until(
         }
     }
     Ok(messages)
+}
+
+/// This person has seen the chat again, up to a message.
+fn forget_revised(db: &Transaction, chat: &ConversationId, up_to: i64) -> Result<()> {
+    let sql = "UPDATE messages SET revised = 0
+               WHERE revised AND conversation = ?1 AND number <= ?2";
+    db.sql.execute(sql, params![chat.as_bytes(), up_to])?;
+    Ok(())
 }
 
 /// Fails if one cannot write to the other side now.

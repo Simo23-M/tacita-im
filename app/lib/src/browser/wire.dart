@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 10;
+const wireVersion = 11;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -136,6 +136,7 @@ final _shapes = <_Shape<Object>>[
       it.lasting,
       it.place,
       it.mentioned,
+      it.revised,
       it.restored,
       it.last,
     ],
@@ -157,6 +158,7 @@ final _shapes = <_Shape<Object>>[
       lasting: from.integer(),
       place: from.choice(Place.values),
       mentioned: from.next(),
+      revised: from.next(),
       restored: from.next(),
       last: from.next(),
     ),
@@ -176,6 +178,7 @@ final _shapes = <_Shape<Object>>[
       it.later,
       it.deleted,
       it.edited,
+      it.editableUntil,
       it.forwarded,
       it.mentions,
       it.mentionsYou,
@@ -202,6 +205,7 @@ final _shapes = <_Shape<Object>>[
       later: from.next(),
       deleted: from.next(),
       edited: from.next(),
+      editableUntil: from.maybeInteger(),
       forwarded: from.next(),
       mentions: from.list(),
       mentionsYou: from.next(),
@@ -463,6 +467,10 @@ final _shapes = <_Shape<Object>>[
     (it) => [it.name, it.picture, it.receipts],
     (from) =>
         Profile(name: from.next(), picture: from.next(), receipts: from.next()),
+  ),
+  _Shape<Revised>(
+    (it) => [it.count, it.last],
+    (from) => Revised(count: from.integer(), last: from.integer()),
   ),
   _Shape<KnownRelay>(
     (it) => [it.address, it.host, it.chats, it.global],

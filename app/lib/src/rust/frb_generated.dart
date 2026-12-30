@@ -5718,6 +5718,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Revised dco_decode_box_autoadd_revised(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_revised(raw);
+  }
+
+  @protected
   SafetyCodes dco_decode_box_autoadd_safety_codes(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_safety_codes(raw);
@@ -5821,8 +5827,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessage dco_decode_chat_message(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 24)
-      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
+    if (arr.length != 25)
+      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
     return ChatMessage(
       number: dco_decode_CastedPrimitive_i_64(arr[0]),
       known: dco_decode_bool(arr[1]),
@@ -5837,17 +5843,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       later: dco_decode_bool(arr[10]),
       deleted: dco_decode_bool(arr[11]),
       edited: dco_decode_bool(arr[12]),
-      forwarded: dco_decode_bool(arr[13]),
-      mentions: dco_decode_list_String(arr[14]),
-      mentionsYou: dco_decode_bool(arr[15]),
-      lasting: dco_decode_u_32(arr[16]),
-      reactions: dco_decode_list_reaction(arr[17]),
-      call: dco_decode_opt_box_autoadd_past_call(arr[18]),
-      groupCall: dco_decode_opt_box_autoadd_past_group_call(arr[19]),
-      outgoing: dco_decode_bool(arr[20]),
-      waiting: dco_decode_bool(arr[21]),
-      arrived: dco_decode_opt_box_autoadd_bool(arr[22]),
-      time: dco_decode_CastedPrimitive_i_64(arr[23]),
+      editableUntil: dco_decode_opt_CastedPrimitive_i_64(arr[13]),
+      forwarded: dco_decode_bool(arr[14]),
+      mentions: dco_decode_list_String(arr[15]),
+      mentionsYou: dco_decode_bool(arr[16]),
+      lasting: dco_decode_u_32(arr[17]),
+      reactions: dco_decode_list_reaction(arr[18]),
+      call: dco_decode_opt_box_autoadd_past_call(arr[19]),
+      groupCall: dco_decode_opt_box_autoadd_past_group_call(arr[20]),
+      outgoing: dco_decode_bool(arr[21]),
+      waiting: dco_decode_bool(arr[22]),
+      arrived: dco_decode_opt_box_autoadd_bool(arr[23]),
+      time: dco_decode_CastedPrimitive_i_64(arr[24]),
     );
   }
 
@@ -5861,8 +5868,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary dco_decode_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 19)
-      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
+    if (arr.length != 20)
+      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
     return ChatSummary(
       id: dco_decode_String(arr[0]),
       group: dco_decode_bool(arr[1]),
@@ -5881,8 +5888,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lasting: dco_decode_u_32(arr[14]),
       place: dco_decode_place(arr[15]),
       mentioned: dco_decode_bool(arr[16]),
-      restored: dco_decode_bool(arr[17]),
-      last: dco_decode_opt_box_autoadd_chat_message(arr[18]),
+      revised: dco_decode_opt_box_autoadd_revised(arr[17]),
+      restored: dco_decode_bool(arr[18]),
+      last: dco_decode_opt_box_autoadd_chat_message(arr[19]),
     );
   }
 
@@ -6449,6 +6457,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Revised? dco_decode_opt_box_autoadd_revised(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_revised(raw);
+  }
+
+  @protected
   SafetyCodes? dco_decode_opt_box_autoadd_safety_codes(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_safety_codes(raw);
@@ -6633,6 +6647,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return Restored(
       chats: dco_decode_u_32(arr[0]),
       present: dco_decode_u_32(arr[1]),
+    );
+  }
+
+  @protected
+  Revised dco_decode_revised(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Revised(
+      count: dco_decode_u_32(arr[0]),
+      last: dco_decode_CastedPrimitive_i_64(arr[1]),
     );
   }
 
@@ -6973,6 +6999,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Revised sse_decode_box_autoadd_revised(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_revised(deserializer));
+  }
+
+  @protected
   SafetyCodes sse_decode_box_autoadd_safety_codes(
     SseDeserializer deserializer,
   ) {
@@ -7111,6 +7143,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_later = sse_decode_bool(deserializer);
     var var_deleted = sse_decode_bool(deserializer);
     var var_edited = sse_decode_bool(deserializer);
+    var var_editableUntil = sse_decode_opt_CastedPrimitive_i_64(deserializer);
     var var_forwarded = sse_decode_bool(deserializer);
     var var_mentions = sse_decode_list_String(deserializer);
     var var_mentionsYou = sse_decode_bool(deserializer);
@@ -7138,6 +7171,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       later: var_later,
       deleted: var_deleted,
       edited: var_edited,
+      editableUntil: var_editableUntil,
       forwarded: var_forwarded,
       mentions: var_mentions,
       mentionsYou: var_mentionsYou,
@@ -7179,6 +7213,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lasting = sse_decode_u_32(deserializer);
     var var_place = sse_decode_place(deserializer);
     var var_mentioned = sse_decode_bool(deserializer);
+    var var_revised = sse_decode_opt_box_autoadd_revised(deserializer);
     var var_restored = sse_decode_bool(deserializer);
     var var_last = sse_decode_opt_box_autoadd_chat_message(deserializer);
     return ChatSummary(
@@ -7199,6 +7234,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lasting: var_lasting,
       place: var_place,
       mentioned: var_mentioned,
+      revised: var_revised,
       restored: var_restored,
       last: var_last,
     );
@@ -7966,6 +8002,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Revised? sse_decode_opt_box_autoadd_revised(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_revised(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   SafetyCodes? sse_decode_opt_box_autoadd_safety_codes(
     SseDeserializer deserializer,
   ) {
@@ -8160,6 +8207,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_chats = sse_decode_u_32(deserializer);
     var var_present = sse_decode_u_32(deserializer);
     return Restored(chats: var_chats, present: var_present);
+  }
+
+  @protected
+  Revised sse_decode_revised(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_count = sse_decode_u_32(deserializer);
+    var var_last = sse_decode_CastedPrimitive_i_64(deserializer);
+    return Revised(count: var_count, last: var_last);
   }
 
   @protected
@@ -8532,6 +8587,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_revised(Revised self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_revised(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_safety_codes(
     SafetyCodes self,
     SseSerializer serializer,
@@ -8630,6 +8691,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.later, serializer);
     sse_encode_bool(self.deleted, serializer);
     sse_encode_bool(self.edited, serializer);
+    sse_encode_opt_CastedPrimitive_i_64(self.editableUntil, serializer);
     sse_encode_bool(self.forwarded, serializer);
     sse_encode_list_String(self.mentions, serializer);
     sse_encode_bool(self.mentionsYou, serializer);
@@ -8669,6 +8731,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.lasting, serializer);
     sse_encode_place(self.place, serializer);
     sse_encode_bool(self.mentioned, serializer);
+    sse_encode_opt_box_autoadd_revised(self.revised, serializer);
     sse_encode_bool(self.restored, serializer);
     sse_encode_opt_box_autoadd_chat_message(self.last, serializer);
   }
@@ -9379,6 +9442,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_revised(
+    Revised? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_revised(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_safety_codes(
     SafetyCodes? self,
     SseSerializer serializer,
@@ -9530,6 +9606,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.chats, serializer);
     sse_encode_u_32(self.present, serializer);
+  }
+
+  @protected
+  void sse_encode_revised(Revised self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.count, serializer);
+    sse_encode_CastedPrimitive_i_64(self.last, serializer);
   }
 
   @protected

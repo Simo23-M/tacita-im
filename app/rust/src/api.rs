@@ -65,6 +65,8 @@ pub enum Problem {
     NoFile,
     /// The message is from before messages could be answered.
     CannotAnswer,
+    /// Those who have read the message count on what it says.
+    TooLate,
     /// The other side has deleted the chat.
     ChatClosed,
     /// Only an administrator can do it.
@@ -269,6 +271,13 @@ pub struct Restored {
     pub present: u32,
 }
 
+/// What others have edited in a chat after this person had read it.
+pub struct Revised {
+    pub count: u32,
+    /// The number of the latest of those messages.
+    pub last: i64,
+}
+
 pub struct ChatSummary {
     /// Identifies the chat on this device.
     pub id: String,
@@ -304,6 +313,8 @@ pub struct ChatSummary {
     pub place: Place,
     /// Whether something not yet looked at mentions this device's owner.
     pub mentioned: bool,
+    /// Set until [`Tacita::mark_read`].
+    pub revised: Option<Revised>,
     /// It comes from a copy, and can only be read.
     pub restored: bool,
     pub last: Option<ChatMessage>,
@@ -593,6 +604,8 @@ pub struct ChatMessage {
     pub deleted: bool,
     /// Its author has changed it.
     pub edited: bool,
+    /// Until when it can be edited, in seconds since 1970. `None` if it never could.
+    pub editable_until: Option<i64>,
     /// Whoever sent it had received it in another chat.
     pub forwarded: bool,
     /// The names that follow a `@` in the text and are of members of the group.
@@ -2326,6 +2339,10 @@ impl Tacita {
                 place::Place::Archived => Place::Archived,
             },
             mentioned: chat.mentioned,
+            revised: chat.revised.map(|revised| Revised {
+                count: revised.count,
+                last: revised.last,
+            }),
             restored: chat.restored,
             last,
         })
@@ -2385,6 +2402,7 @@ impl Tacita {
             later: false,
             deleted: false,
             edited: message.edited,
+            editable_until: message.editable_until().map(seconds),
             forwarded: message
                 .content
                 .extras()
@@ -2891,6 +2909,7 @@ fn from_core(error: tacita_core::Error) -> Problem {
         Error::TooLong => Problem::MessageTooLong,
         Error::NoFile => Problem::NoFile,
         Error::CannotAnswer => Problem::CannotAnswer,
+        Error::TooLate => Problem::TooLate,
         Error::WrongKey => Problem::Locked,
         Error::NewerDatabase => Problem::NewerDatabase,
         Error::InvalidNickname => Problem::InvalidNickname,

@@ -53,6 +53,7 @@ class MessageActions {
   bool _canEdit(ChatMessage message) =>
       message.outgoing &&
       _shared(message) &&
+      _isBefore(message.editableUntil) &&
       // Those who have voted have answered the question as it was.
       message.poll == null &&
       switch (message.file) {
@@ -66,6 +67,9 @@ class MessageActions {
           FileKind.sticker || FileKind.voice || FileKind.videoNote => false,
         },
       };
+
+  bool _isBefore(int? seconds) =>
+      seconds != null && DateTime.now().millisecondsSinceEpoch < seconds * 1000;
 
   /// Also where nothing can be sent any more: it goes elsewhere.
   bool _canForward(ChatMessage message) =>

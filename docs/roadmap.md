@@ -35,7 +35,8 @@ There are no dates. A phase ends when its exit criterion is met.
   and [photos to open once](adr/0038-photos-to-open-once.md). Messages can be
   [deleted and reacted to](adr/0043-acts.md), or [disappear](adr/0044-disappearing-and-locking.md)
   by themselves, and a code can close the app. They can be
-  [edited, forwarded, searched and copied to a file](adr/0045-finding-and-keeping.md).
+  [edited, forwarded, searched and copied to a file](adr/0045-finding-and-keeping.md),
+  and whoever had read an edited one [is told](adr/0047-telling-of-edits.md).
   A chat can also [vote](adr/0046-polls.md).
 - **Phase 5, in advance:** the chats of a phone in a [browser](adr/0033-browser.md).
 

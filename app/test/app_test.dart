@@ -280,6 +280,49 @@ void main() {
       expect(tacita.unread, {'Marta': 1});
     });
 
+    testWidgets('tell that what was read has been edited', (tester) async {
+      final system = FakeSystem()..on = true;
+      final tacita = await start(tester, friends, const Size(360, 780), system);
+      Future<void> edit(String chat, int count) async {
+        tacita.revised[chat] = Revised(count: count, last: 1);
+        tacita.update(AppUpdate.chats);
+        await tester.pumpAndSettle();
+      }
+
+      await leave(tester);
+      await edit('Bob', 1);
+      expect(system.shown, {'Bob': 1});
+      expect(system.edited, {'Bob'});
+      expect(system.alerts, 1);
+      // The same message again.
+      await edit('Bob', 1);
+      expect(system.alerts, 1);
+      await edit('Bob', 2);
+      expect((system.shown['Bob'], system.alerts), (2, 2));
+      tacita.muted['Marta'] = 253402300799;
+      await edit('Marta', 1);
+      expect(system.shown.keys, ['Bob']);
+
+      // New messages say more.
+      receive(tacita, 'Bob', 'new');
+      await tester.pumpAndSettle();
+      expect(system.shown, {'Bob': 1});
+      expect(system.edited, isEmpty);
+
+      await comeBack(tester);
+      await tester.tap(find.text('Bob'));
+      await tester.pumpAndSettle();
+      expect(system.shown, isEmpty);
+      expect(tacita.revised.keys, ['Marta']);
+      await leave(tester);
+      await edit('Bob', 1);
+      expect(system.edited, {'Bob'});
+      tacita.revised.remove('Bob');
+      tacita.update(AppUpdate.chats);
+      await tester.pumpAndSettle();
+      expect(system.shown, isEmpty, reason: 'seen on another device');
+    });
+
     testWidgets('an open chat is read only while it is on the screen', (
       tester,
     ) async {

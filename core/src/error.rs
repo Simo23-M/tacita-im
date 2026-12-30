@@ -65,6 +65,10 @@ pub enum Error {
     #[error("this message cannot be answered or changed")]
     CannotAnswer,
 
+    /// Those who have read it count on what it says. See [`EDITABLE`](crate::client::EDITABLE).
+    #[error("this message can no longer be edited")]
+    TooLate,
+
     #[error("the domain is not valid")]
     InvalidDomain,
 

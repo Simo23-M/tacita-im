@@ -114,6 +114,9 @@ class AppModel extends ChangeNotifier {
   /// How many unread messages of each chat the person already knows about.
   final _known = <String, int>{};
 
+  /// The same for the messages that were edited after they were read.
+  final _knownRevised = <String, int>{};
+
   /// The chats where they know that someone has called them by name.
   final _calledIn = <String>{};
   int? _knownRequests;
@@ -268,6 +271,7 @@ class AppModel extends ChangeNotifier {
     final deleted = _known.keys.where((id) => !left.contains(id)).toList();
     for (final id in deleted) {
       _known.remove(id);
+      _knownRevised.remove(id);
       await system.cancel(id);
     }
     for (final chat in chats) {
@@ -277,27 +281,44 @@ class AppModel extends ChangeNotifier {
       _known[chat.id] = chat.unread;
       final called = chat.mentioned && !_calledIn.contains(chat.id);
       chat.mentioned ? _calledIn.add(chat.id) : _calledIn.remove(chat.id);
-      if (chat.unread == 0) {
+      final revised = chat.revised?.count ?? 0;
+      final knownRevised = _knownRevised[chat.id] ?? 0;
+      _knownRevised[chat.id] = revised;
+      if (chat.unread == 0 && revised > 0) {
+        if (_present || revised <= knownRevised || chat.muted != null) continue;
+        if (!await _mayNotify(system)) continue;
+        await system.notify(
+          chat: chat.id,
+          name: chat.title,
+          count: revised,
+          news: News.edits,
+          alert: !first,
+        );
+      } else if (chat.unread == 0) {
         // At the start there may be one left from the last time.
-        if (known != 0) await system.cancel(chat.id);
+        if (known != 0 || knownRevised != 0) await system.cancel(chat.id);
       } else if (!_present && chat.unread > (known ?? 0)) {
         final missedCall = chat.last?.isMissedCall ?? false;
         // Calls ring in any case, and those missed are told.
         // Nor does someone who calls by name wait.
         if (chat.muted != null && !missedCall && !called) continue;
-        final status = background ?? await system.status();
-        // On a computer the switch is about running without a window.
-        if (!status.on && !isDesktop) continue;
+        if (!await _mayNotify(system)) continue;
         await system.notify(
           chat: chat.id,
           name: chat.title,
-          unread: chat.unread,
-          missedCall: missedCall,
+          count: chat.unread,
+          news: missedCall ? News.missedCall : News.messages,
           // The first time these are old messages: show them again, silently.
           alert: !first,
         );
       }
     }
+  }
+
+  Future<bool> _mayNotify(System system) async {
+    final status = background ?? await system.status();
+    // On a computer the switch is about running without a window.
+    return status.on || isDesktop;
   }
 
   /// One notification for all of them, whatever they say: it comes from strangers.
@@ -310,8 +331,7 @@ class AppModel extends ChangeNotifier {
     if (unseen == 0) {
       if (known != 0) await system.cancel(requestsNotification);
     } else if (!_present && unseen > (known ?? 0)) {
-      final status = background ?? await system.status();
-      if (!status.on && !isDesktop) return;
+      if (!await _mayNotify(system)) return;
       await system.notifyRequests(unseen, alert: !first);
     }
   }
