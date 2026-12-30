@@ -94,7 +94,8 @@ void main() {
     await tap(find.byIcon(Icons.search));
     await see(find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'bob_$last');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await see(find.byIcon(Icons.person_search_outlined));
+    await tester.tap(find.byIcon(Icons.person_search_outlined));
     await see(find.text('global'));
     await tap(find.byType(TextButton));
     await see(find.byType(FilledButton));

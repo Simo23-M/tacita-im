@@ -136,7 +136,8 @@ void main() {
     await tester.tap(find.byIcon(Icons.search));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'alice_1');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await waitFor(find.byIcon(Icons.person_search_outlined));
+    await tester.tap(find.byIcon(Icons.person_search_outlined));
     await waitFor(find.text('@alice_1'));
 
     // Removed, it forgets everything.
