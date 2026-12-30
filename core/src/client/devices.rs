@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::{self, Kind, Membership, let_in, new_mailbox};
 use super::{
-    Client, Event, Origin, calls, circles, company, files, handle, nickname, now, profile,
+    Client, Event, Origin, acts, calls, circles, company, files, handle, nickname, now, profile,
     record_by_us, relay_of, relays, trust,
 };
 use crate::address::{QueueId, RelayAddress};
@@ -633,10 +633,10 @@ pub(super) fn send_past(db: &Transaction, chat: &ConversationId, to: &Identity) 
         size += message.len();
         together.push(message);
     }
-    match together.is_empty() {
-        true => Ok(()),
-        false => send(together),
+    if !together.is_empty() {
+        send(together)?;
     }
+    acts::send_past(db, chat, to)
 }
 
 /// Another device of this person has said something.
@@ -658,6 +658,12 @@ pub(super) fn told(db: &Transaction, device: &Device, message: &[u8]) -> Result<
         Sync::Past(to, chat, messages) => {
             if to == device.identity() && exists(db, &chat)? {
                 adopt_past(db, &chat, messages)?;
+            }
+            synced
+        }
+        Sync::Acts(to, chat, acts) => {
+            if to == device.identity() && exists(db, &chat)? {
+                acts::adopt_past(db, &chat, &acts)?;
             }
             synced
         }
@@ -689,7 +695,9 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
     | Sync::Opened(chat, _)
     | Sync::Answered(chat, _)
     | Sync::Called(chat, ..)
-    | Sync::Dropped(chat, _)) = &sync
+    | Sync::Dropped(chat, _)
+    | Sync::Removed(chat, _)
+    | Sync::Muted(chat, _)) = &sync
     else {
         return Err(Error::Rejected);
     };
@@ -714,6 +722,10 @@ fn told_about_chat(db: &Transaction, device: &Device, sync: Sync) -> Result<Opti
             profile::adopt_own_name(db, queue(db)?, &name)?;
             synced
         }
+        Sync::Muted(_, until) => {
+            super::set_muted(db, queue(db)?, until)?;
+            synced
+        }
         Sync::Deleted(_) => {
             super::delete(db, device, queue(db)?, super::Told::Already)?;
             synced
@@ -735,7 +747,8 @@ fn about_message(db: &Transaction, chat: &ConversationId, sync: Sync) -> Result<
     | Sync::Opened(_, id)
     | Sync::Answered(_, id)
     | Sync::Called(_, id, _)
-    | Sync::Dropped(_, id)) = sync
+    | Sync::Dropped(_, id)
+    | Sync::Removed(_, id)) = sync
     else {
         return Err(Error::Rejected);
     };
@@ -756,6 +769,10 @@ fn about_message(db: &Transaction, chat: &ConversationId, sync: Sync) -> Result<
         Sync::Opened(..) => {
             files::opened_elsewhere(db, number)?;
             Event::Synced
+        }
+        Sync::Removed(..) => {
+            acts::remove(db, number)?;
+            Event::Changed(chat.clone())
         }
         sync => {
             match sync {
@@ -926,14 +943,15 @@ fn adopt_past(db: &Transaction, chat: &ConversationId, messages: Vec<PastMessage
         {
             continue;
         }
+        let sql = "UPDATE numbering SET first = first - 1 RETURNING first";
+        let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
         let sql = "INSERT INTO messages (number, conversation, outgoing, sender, note, arrived,
                                          time, id, content, delivered)
-                   VALUES ((SELECT coalesce(min(number), ?1 + 1) - 1 FROM messages),
-                           ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)";
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)";
         db.sql.execute(
             sql,
             params![
-                super::FIRST_NUMBER,
+                number,
                 chat.as_bytes(),
                 message.outgoing,
                 message.sender.as_ref().map(Identity::as_bytes),
@@ -944,7 +962,6 @@ fn adopt_past(db: &Transaction, chat: &ConversationId, messages: Vec<PastMessage
                 content.encode()
             ],
         )?;
-        let number = db.sql.last_insert_rowid();
         let sql = "UPDATE mailboxes SET seen = max(seen, ?2) WHERE queue = ?1";
         let queue = super::queue_of(db, chat)?.to_bytes();
         db.sql.execute(sql, params![queue, number])?;

@@ -504,6 +504,7 @@ fn photo() -> About {
         duration: 0,
         preview: Vec::new(),
         caption: "Ciao".into(),
+        name: String::new(),
     }
 }
 

@@ -9,6 +9,7 @@
 //! relays to propose in [`relays`], those about having several devices in [`devices`] and
 //! `circles.rs`, and those about knowing and blocking people in `trust.rs`.
 
+pub mod acts;
 pub mod calls;
 mod circles;
 pub mod company;
@@ -40,19 +41,18 @@ use crate::store::{Store, Transaction};
 use crate::sync::Sync;
 use crate::{Error, Result};
 
+use acts::Reaction;
 use calls::{IncomingCall, OpenCall};
 use company::Company;
 use files::FileState;
-#[cfg(test)]
 use groups::Membership;
 use profile::PictureTag;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
 const MAX_TEXT: usize = 32 * 1024;
 
-/// Messages are numbered from here on, and those that another device had before this one
-/// was there go below.
-const FIRST_NUMBER: i64 = 1 << 40;
+/// The latest time that this device keeps: the end of the year 9999.
+const LATEST: u64 = 253_402_300_799;
 
 /// What an incoming envelope caused. Like [`Content`], it has no `Debug`.
 #[derive(Clone, PartialEq, Eq)]
@@ -82,6 +82,8 @@ pub enum Event {
     GroupCall(ConversationId, OpenCall),
     /// Someone has written to the public id: see [`Client::strangers`].
     Request,
+    /// Messages of this chat are not as they were: deleted, or with other reactions.
+    Changed(ConversationId),
     /// This person has written or called here with another of their devices.
     Elsewhere(ConversationId),
     /// They have read this chat there.
@@ -119,6 +121,8 @@ pub struct Message {
     pub content: Content,
     /// Set if `content` has a file.
     pub file: Option<FileState>,
+    /// At most one for each person.
+    pub reactions: Vec<Reaction>,
 }
 
 /// One entry in the list of chats. It starts as an invite that nobody has used, or as a
@@ -152,6 +156,11 @@ pub struct Chat {
     pub asked: bool,
     /// Whether [`Client::send`] works already. [`Client::write`] works before too.
     pub connected: bool,
+    /// Whether anything has come from the other side. If not, and this device has accepted an
+    /// invite, someone else may have used it before.
+    pub answered: bool,
+    /// Until when its owner does not want to be told of what arrives.
+    pub muted: Option<SystemTime>,
     /// Whether it can only be read, because the other side has deleted it or this one has
     /// blocked it.
     pub closed: bool,
@@ -275,7 +284,8 @@ impl Client {
                                AND conversation = conversations.id AND NOT outgoing AND NOT note),
                               own_name, coalesce(peer_name, ''), groups.name,
                               peer_identity IN (SELECT identity FROM verified),
-                              company, believed > ?1, blocked, asked IS NOT NULL, tag
+                              company, believed > ?1, blocked, asked IS NOT NULL, tag,
+                              coalesce(answered, 1), muted
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
                        LEFT JOIN groups ON groups.mailbox = queue AND kind = 0
                        LEFT JOIN pictures ON pictures.conversation = conversations.id
@@ -303,6 +313,8 @@ impl Client {
                         blocked: row.get(12)?,
                         asked: row.get(13)?,
                         picture: row.get(14)?,
+                        answered: row.get(15)?,
+                        muted: until(row.get(16)?),
                         last: None,
                     };
                     Ok((chat, domain, believed.unwrap_or_default()))
@@ -352,6 +364,19 @@ impl Client {
             }
             match last {
                 Some((chat, id)) => devices::tell(db, &Sync::Read(chat, id)),
+                None => Ok(()),
+            }
+        })
+    }
+
+    /// Stops telling of what arrives in a chat until a time, or starts again with `None`.
+    /// Whoever writes there does not know.
+    pub fn mute(&mut self, queue: QueueId, until: Option<SystemTime>) -> Result<()> {
+        let until = until.map_or(0, seconds);
+        self.store.transaction(|db| {
+            set_muted(db, queue, until)?;
+            match conversation_on(db, queue)? {
+                Some(chat) => devices::tell(db, &Sync::Muted(chat, until)),
                 None => Ok(()),
             }
         })
@@ -544,8 +569,8 @@ fn accept(
         device.start_conversation(&invite.identity, &invite.key_package)?;
     Outbox::new(db).push(&invite.destination, &welcome)?;
     db.sql.execute(
-        "INSERT INTO conversations (id, mailbox, peer, peer_identity, began)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO conversations (id, mailbox, peer, peer_identity, began, answered)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0)",
         params![
             conversation.as_bytes(),
             queue.to_bytes(),
@@ -578,6 +603,18 @@ fn send(db: &Transaction, conversation: &ConversationId, content: &Content) -> R
     }
     let message = record(db, conversation, Author::Me, content)?;
     files::send(db, conversation, message, content)
+}
+
+/// Encrypts for everyone in a chat, whether two people or a group, and queues the result.
+fn dispatch(db: &Transaction, conversation: &ConversationId, content: &Content) -> Result<Queued> {
+    let Some(group) = Membership::find(db, conversation)? else {
+        company::prove(db, conversation)?;
+        return enqueue(db, conversation, content);
+    };
+    let device = Device::open(db)?;
+    let queued = group.broadcast(db, &device, content)?;
+    group.renew_if_due(db, &device)?;
+    Ok(queued)
 }
 
 fn conversation_on(db: &Transaction, queue: QueueId) -> Result<Option<ConversationId>> {
@@ -681,7 +718,11 @@ fn is_worth_telling(content: &Content) -> bool {
 fn is_local(content: &Content) -> bool {
     matches!(
         content.body(),
-        Content::Note(_) | Content::CallRecord(_) | Content::GroupCallRecord(_) | Content::Spent(_)
+        Content::Note(_)
+            | Content::CallRecord(_)
+            | Content::GroupCallRecord(_)
+            | Content::Spent(_)
+            | Content::Deleted
     )
 }
 
@@ -714,6 +755,8 @@ fn handle_unless_wrong(
     if is_local(&content) {
         return Err(Error::Rejected);
     }
+    let sql = "UPDATE conversations SET answered = 1 WHERE id = ?1 AND NOT answered";
+    db.sql.execute(sql, [conversation.as_bytes()])?;
     let conversation = conversation.clone();
     let event = match content {
         // About the two devices, and nobody else can speak for them.
@@ -737,7 +780,10 @@ fn handle_unless_wrong(
             db.sql.execute(sql, params![id, peer.to_string()])?;
             present_device(db, device, &conversation)?;
             company::prove(db, &conversation)?;
-            profile::present(db, &conversation)?;
+            if !profile::present(db, &conversation)? {
+                // They must know in any case that it was not someone else who used the invite.
+                enqueue(db, &conversation, &Content::Arrived(Vec::new()))?;
+            }
             drafts::leave(db, &conversation)?;
             circles::start(db, device, &conversation)?;
             Event::Connected(conversation)
@@ -772,6 +818,9 @@ fn handle_unless_wrong(
         Content::Arrived(ids) => {
             receipts::received(db, &conversation, &ids)?;
             Event::Arrived(conversation)
+        }
+        Content::Act(message, act) => {
+            return acts::arrived(db, &conversation, Author::Peer, message, &act);
         }
         // Another device has already passed it on, or the other side has sent it to all.
         _ if number_of(db, &conversation, id)?.is_some() => return Ok(None),
@@ -810,20 +859,29 @@ fn handle_unless_wrong(
         | Content::Note(_)
         | Content::CallRecord(_)
         | Content::GroupCallRecord(_)
-        | Content::Spent(_) => return Err(Error::Rejected),
+        | Content::Spent(_)
+        | Content::Deleted => return Err(Error::Rejected),
         Content::Text(_)
         | Content::Media(_)
         | Content::Reply(..)
         | Content::Once(..)
         | Content::Later => {
-            keep(db, &conversation, Author::Peer, &content, id)?;
+            let there = keep(db, &conversation, Author::Peer, &content, id)?;
             receipts::owe(db, &conversation, id)?;
             // A company may have been waiting for this.
             drafts::leave(db, &conversation)?;
-            Event::Message(conversation, content)
+            arrival(conversation, content, there)
         }
     };
     Ok(Some(event))
+}
+
+/// What to say of a message that has arrived, `there` being whether it is still as it came.
+fn arrival(conversation: ConversationId, content: Content, there: bool) -> Event {
+    match there {
+        true => Event::Message(conversation, content),
+        false => Event::Changed(conversation),
+    }
 }
 
 /// This person has said something with another device: it is theirs here too.
@@ -845,6 +903,9 @@ fn record_by_us(
         | Content::GroupInvite(..)) => {
             // Whoever sends it has no reason to look at it again.
             keep(db, chat, Author::Me, &content.spent(), id)?;
+        }
+        Content::Act(message, act) => {
+            return acts::arrived(db, chat, Author::Me, message, &act);
         }
         Content::Call(_) => calls::by_us(db, chat, id)?,
         Content::GroupCall(room) => {
@@ -917,10 +978,20 @@ fn read_until(
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content,
                 file: file.transpose()?,
+                reactions: Vec::new(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
     messages.reverse();
+    if let [first, .., last] | [first @ last] = &messages[..] {
+        let (first, last) = (first.number, last.number);
+        for (number, reaction) in acts::reactions(db, conversation, first, last)? {
+            let place = messages.binary_search_by_key(&number, |message| message.number);
+            messages[place.map_err(|_| Error::Damaged)?]
+                .reactions
+                .push(reaction);
+        }
+    }
     Ok(messages)
 }
 
@@ -1016,6 +1087,11 @@ fn delete_conversation(
     device.delete_conversation(conversation)?;
     files::forget(db, conversation)?;
     profile::forget(db, conversation)?;
+    let sql = "DELETE FROM reactions WHERE message IN
+               (SELECT number FROM messages WHERE conversation = ?1)";
+    db.sql.execute(sql, [id])?;
+    db.sql
+        .execute("DELETE FROM early_acts WHERE conversation = ?1", [id])?;
     db.sql
         .execute("DELETE FROM receipts WHERE conversation = ?1", [id])?;
     db.sql
@@ -1034,6 +1110,22 @@ fn rename(db: &Transaction, queue: QueueId, name: &str) -> Result<()> {
         Some(chat) => devices::tell(db, &Sync::Name(chat, name.to_owned())),
         None => Ok(()),
     }
+}
+
+fn set_muted(db: &Transaction, queue: QueueId, until: u64) -> Result<()> {
+    let sql = "UPDATE mailboxes SET muted = ?2 WHERE queue = ?1";
+    match db
+        .sql
+        .execute(sql, params![queue.to_bytes(), until.min(LATEST)])?
+    {
+        0 => Err(Error::UnknownConversation),
+        _ => Ok(()),
+    }
+}
+
+/// A time in the future as saved, or `None` if it has passed.
+fn until(saved: u64) -> Option<SystemTime> {
+    (saved > now()).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(saved.min(LATEST)))
 }
 
 /// The last thing sent in a chat between two people.
@@ -1116,6 +1208,7 @@ fn enqueue(db: &Transaction, conversation: &ConversationId, content: &Content) -
             | Content::Once(..)
             | Content::GroupInvite(..)
             | Content::Call(_)
+            | Content::Act(..)
     );
     if message && devices::has_others(db, &device)? {
         let content = content.clone().without_erase();
@@ -1201,10 +1294,11 @@ fn record_at(
         Author::Member(identity) => Some(identity.as_bytes()),
         Author::Me | Author::Peer => None,
     };
+    let sql = "UPDATE numbering SET last = last + 1 RETURNING last";
+    let number: i64 = db.sql.query_row(sql, [], |row| row.get(0))?;
     db.sql.execute(
-        "INSERT INTO messages (number, conversation, outgoing, sender, note, time, content)
-         VALUES ((SELECT coalesce(max(number), ?7) + 1 FROM messages),
-                 ?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO messages (conversation, outgoing, sender, note, time, content, number)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             conversation.as_bytes(),
             matches!(author, Author::Me),
@@ -1212,33 +1306,42 @@ fn record_at(
             matches!(content, Content::Note(_)),
             time,
             content.encode(),
-            FIRST_NUMBER
+            number
         ],
     )?;
-    Ok(db.sql.last_insert_rowid())
+    Ok(number)
 }
 
-/// Adds an incoming message to the history, and starts fetching its file.
+/// Adds an incoming message to the history, and starts fetching its file. Returns whether it
+/// is still as it came: it may have been deleted before.
 fn keep(
     db: &Transaction,
     conversation: &ConversationId,
     author: Author,
     content: &Content,
     id: MessageId,
-) -> Result<()> {
+) -> Result<bool> {
     let message = record(db, conversation, author, content)?;
     set_id(db, message, id)?;
     if let Some(media) = content.media() {
         files::arrived(db, message, media)?;
     }
-    devices::catch_up(db, conversation, id).map(drop)
+    acts::catch_up(db, conversation, id)?;
+    devices::catch_up(db, conversation, id)?;
+    let sql = "SELECT EXISTS (SELECT 1 FROM messages WHERE number = ?1 AND content = ?2)";
+    let params = params![message, content.encode()];
+    Ok(db.sql.query_row(sql, params, |row| row.get(0))?)
 }
 
 /// Seconds since 1970.
 fn now() -> u64 {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    seconds(SystemTime::now())
+}
+
+fn seconds(time: SystemTime) -> u64 {
+    let time = time.duration_since(SystemTime::UNIX_EPOCH);
     // A clock set before then is not worth losing a message for.
-    now.unwrap_or_default().as_secs()
+    time.unwrap_or_default().as_secs()
 }
 
 /// Records who the other side is in chats from before groups existed.
@@ -1335,6 +1438,9 @@ mod tests {
             let received = alice.receive(queue, envelope.id, &envelope.payload);
             assert!(!matches!(received, Ok(Some(Event::Refused(_))) | Err(_)));
             bob.sent(envelope.id).unwrap();
+        }
+        while let Some(envelope) = alice.next_to_send(&[]).unwrap() {
+            alice.sent(envelope.id).unwrap();
         }
         alice.send(&conversation, "eccomi").unwrap();
         let photo = crate::media::photo();

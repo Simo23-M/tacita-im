@@ -61,6 +61,21 @@ many more, for chosen photos only. Voices and videos are another matter
 **The sender says what a file is, from a short list** in `media.rs`. Anything else is
 refused before any decoder sees it.
 
+### Documents
+
+*Added on 2026-12-30.*
+
+**Any file can be sent, and none is opened.** Tacita does not read a document, on either side:
+it can only be saved, after a warning, and never under a type that a system would open by itself.
+
+**It leaves as it is.** Cleaning every format is impossible, and cleaning a few would let people
+believe that all are. The app says that whatever is written inside, such as author and dates,
+goes with it.
+
+**Its name travels in the message,** where only those in the chat can read it. Each device makes
+it safe again on arrival: no folders, no invisible characters or changes of direction, at most 200
+bytes. The end, which says what the file is, is always shown apart.
+
 ### Stickers and GIFs
 
 **A sticker is a picture that others can keep.** Each person's collection stays on their

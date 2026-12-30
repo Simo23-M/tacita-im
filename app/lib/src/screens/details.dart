@@ -8,6 +8,7 @@ import '../confirm.dart';
 import '../file_view.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../mute.dart';
 import '../readable_text.dart';
 import '../problem.dart';
 import '../rust/api.dart';
@@ -67,6 +68,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
       body: SafeArea(
         child: PageList(
           children: [
+            if (chat != null && state != ChatState.closed) ...[
+              MuteTile(chat),
+              const SizedBox(height: 24),
+            ],
             NameEditor(
               label: strings.nameLabel,
               help: theirName.isEmpty

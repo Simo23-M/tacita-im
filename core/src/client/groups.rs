@@ -13,8 +13,9 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::{
-    Author, Client, Event, Origin, Queued, Told, calls, check_writable, circles, company, devices,
-    enqueue, handle, keep, nickname, now, profile, record, record_by_us, relay_of, relays, set_id,
+    Author, Client, Event, Origin, Queued, Told, acts, arrival, calls, check_writable, circles,
+    company, devices, enqueue, handle, keep, nickname, now, profile, record, record_by_us,
+    relay_of, relays, set_id,
 };
 use crate::address::{QueueAddress, QueueId, RelayAddress};
 use crate::content::{Content, MessageId, Note, clean_name};
@@ -707,8 +708,12 @@ impl Membership {
             | Content::Reply(..)
             | Content::Once(..)
             | Content::Later => {
-                keep(db, &self.id, Author::Member(&author), &content, id)?;
-                Event::Message(self.id.clone(), content)
+                let there = keep(db, &self.id, Author::Member(&author), &content, id)?;
+                arrival(self.id.clone(), content, there)
+            }
+            Content::Act(message, act) => {
+                let author = Author::Member(&author);
+                return acts::arrived(db, &self.id, author, message, &act);
             }
             Content::GroupCall(room) => {
                 let call = calls::opened(db, &self.id, Author::Member(&author), room)?;
@@ -736,6 +741,7 @@ impl Membership {
             | Content::Arrived(_)
             | Content::Picture(_)
             | Content::Spent(_)
+            | Content::Deleted
             | Content::Note(_) => Event::Refused(Error::Rejected),
         }))
     }

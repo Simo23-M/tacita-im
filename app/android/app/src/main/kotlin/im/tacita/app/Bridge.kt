@@ -53,6 +53,7 @@ class Bridge(private val app: App) {
                 "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
             )
             "pick" -> files.pick(video = call.argument<Boolean>("video")!!, result)
+            "pickFile" -> files.pickAny(result)
             "saveFile" -> files.save(
                 name = call.argument<String>("name")!!,
                 type = call.argument<String>("type")!!,

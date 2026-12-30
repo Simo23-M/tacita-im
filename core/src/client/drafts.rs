@@ -46,6 +46,16 @@ impl Client {
         })
     }
 
+    /// Deletes something written in a chat before the other side joined: the number is that
+    /// from [`Client::drafts`]. If it travels with a request, it has left already.
+    pub fn forget_draft(&mut self, queue: QueueId, number: i64) -> Result<()> {
+        self.store.transaction(|db| {
+            let sql = "DELETE FROM drafts WHERE mailbox = ?1 AND number = -?2";
+            db.sql.execute(sql, params![queue.to_bytes(), number])?;
+            Ok(())
+        })
+    }
+
     /// What was written in a chat and waits for the other side to join, oldest first. It
     /// comes after [`Client::history`]. The numbers are negative, to differ from those there.
     pub fn drafts(&mut self, queue: QueueId) -> Result<Vec<Message>> {
@@ -93,6 +103,7 @@ pub(super) fn read(db: &Transaction, queue: QueueId) -> Result<Vec<Message>> {
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
                 content: Content::decode(&content).map_err(|_| Error::Damaged)?,
                 file: None,
+                reactions: Vec::new(),
             })
         })
         .collect()

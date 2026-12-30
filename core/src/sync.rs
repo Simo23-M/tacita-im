@@ -3,6 +3,7 @@
 //! It travels in the group that only they are in. Everything about a chat names it by its
 //! conversation, which is the same on all of them, and a message by its [`MessageId`].
 
+use crate::act::Act;
 use crate::address::RelayAddress;
 use crate::content::{CallOutcome, Content, MessageId};
 use crate::device::{ConversationId, Identity, SIGNATURE_LEN};
@@ -124,6 +125,15 @@ impl PastMessage {
     }
 }
 
+/// Something done with a message from before the recipient was in the chat.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PastAct {
+    pub message: MessageId,
+    /// As in the table `reactions`, which is the same on all the devices of a person.
+    pub author: Vec<u8>,
+    pub act: Act,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Sync {
     /// A new chat, or what has changed in one. The recipients answer with [`Sync::Enter`].
@@ -159,6 +169,12 @@ pub(crate) enum Sync {
     /// A call that crossed another one, which has taken its place.
     Dropped(ConversationId, MessageId),
     Nickname(SharedNickname),
+    /// A message has been deleted from the devices of this person.
+    Removed(ConversationId, MessageId),
+    /// What has been done with the messages of a chat, for one device: it comes after them.
+    Acts(Identity, ConversationId, Vec<PastAct>),
+    /// Until when not to tell of what arrives in a chat, in seconds since 1970.
+    Muted(ConversationId, u64),
 }
 
 impl Sync {
@@ -262,6 +278,20 @@ impl Sync {
                     out.bytes(&key.to_bytes());
                 }
             }
+            Self::Removed(id, message) => out.message(18, id, *message),
+            Self::Acts(device, id, acts) => {
+                out.about(19, id);
+                out.bytes(device.as_bytes());
+                for past in acts {
+                    out.bytes(&past.message.to_bytes());
+                    out.bytes(&past.author);
+                    out.bytes(&past.act.encode());
+                }
+            }
+            Self::Muted(id, until) => {
+                out.about(20, id);
+                out.number(*until);
+            }
         }
         out.0
     }
@@ -339,6 +369,20 @@ impl Sync {
                     false => None,
                 },
             }),
+            18 => Self::Removed(data.id()?, data.message()?),
+            19 => {
+                let (id, device) = (data.id()?, data.identity()?);
+                let mut acts = Vec::new();
+                while !data.0.is_empty() {
+                    acts.push(PastAct {
+                        message: data.message()?,
+                        author: data.bytes()?.to_vec(),
+                        act: Act::decode(data.bytes()?)?,
+                    });
+                }
+                Self::Acts(device, id, acts)
+            }
+            20 => Self::Muted(data.id()?, data.number()?),
             _ => return Err(Error::Unsupported),
         };
         data.end()?;
@@ -529,6 +573,17 @@ mod tests {
                 holder: who(2),
                 held: None,
             }),
+            Sync::Removed(id(1), message),
+            Sync::Acts(
+                who(1),
+                id(1),
+                vec![PastAct {
+                    message,
+                    author: vec![0],
+                    act: Act::React("👍".into()),
+                }],
+            ),
+            Sync::Muted(id(1), u64::MAX),
         ];
         for sync in all {
             let bytes = sync.encode();
@@ -536,7 +591,7 @@ mod tests {
             // Cut short, or with something after it, it is refused and nothing breaks.
             for length in 0..bytes.len() {
                 let cut = Sync::decode(&bytes[..length]);
-                assert!(cut.is_err() || matches!(sync, Sync::Past(..)));
+                assert!(cut.is_err() || matches!(sync, Sync::Past(..) | Sync::Acts(..)));
             }
             assert!(Sync::decode(&[&bytes[..], &[0]].concat()).is_err());
         }

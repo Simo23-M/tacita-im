@@ -62,7 +62,7 @@ pub enum Error {
     NoFile,
 
     /// It is from before messages had an id, or has not left yet.
-    #[error("this message cannot be answered")]
+    #[error("this message cannot be answered or changed")]
     CannotAnswer,
 
     #[error("the domain is not valid")]

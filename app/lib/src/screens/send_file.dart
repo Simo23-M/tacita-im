@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../document.dart';
 import '../file_view.dart';
 import '../media_image.dart';
 import '../model.dart';
@@ -17,7 +18,7 @@ class SendFileScreen extends StatefulWidget {
   const SendFileScreen({
     required this.chat,
     required this.draft,
-    required this.whole,
+    this.whole,
     this.answers,
     super.key,
   });
@@ -26,7 +27,7 @@ class SendFileScreen extends StatefulWidget {
   final Draft draft;
 
   /// Makes the same photo with all its pixels, if [draft] has fewer.
-  final Future<Draft> Function() whole;
+  final Future<Draft> Function()? whole;
 
   /// The message that it answers.
   final int? answers;
@@ -63,7 +64,7 @@ class _SendFileScreenState extends State<SendFileScreen> {
     });
     if (!_enlarging) return;
     try {
-      final draft = await widget.whole();
+      final draft = await widget.whole!();
       if (!mounted) return;
       _whole = draft;
       _draft = draft;
@@ -110,6 +111,7 @@ class _SendFileScreenState extends State<SendFileScreen> {
     final model = ModelScope.read(context);
     final draft = _draft;
     final photo = draft.kind == FileKind.photo;
+    final document = draft.kind == FileKind.document;
     final note = draft.kind == FileKind.videoNote;
     final muted = Palette.of(context).muted;
     return Scaffold(
@@ -121,6 +123,13 @@ class _SendFileScreenState extends State<SendFileScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: switch (model.system?.player) {
+                  _ when document => Center(
+                    child: DocumentRow(
+                      name: draft.name,
+                      size: draft.data.length,
+                      leading: const Icon(Icons.insert_drive_file_outlined),
+                    ),
+                  ),
                   final player? when note || draft.kind == FileKind.video =>
                     VideoView(
                       player: player,
@@ -184,6 +193,7 @@ class _SendFileScreenState extends State<SendFileScreen> {
                             final problem? => explain(problem, strings),
                             null when _enlarging => strings.photoEnlarging,
                             null when _once != null => strings.onceHelp,
+                            null when document => strings.documentHelp,
                             null => [
                               if (photo) '${draft.width} × ${draft.height}',
                               fileSize(draft.data.length, strings),

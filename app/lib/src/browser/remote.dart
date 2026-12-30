@@ -276,6 +276,30 @@ class RemoteTacita implements Tacita {
   }) => _ask('send', [chat, text, answers]);
 
   @override
+  Future<Draft> prepareDocument({
+    required String name,
+    required List<int> data,
+  }) => _ask('prepareDocument', [name, _bytes(data)]);
+
+  @override
+  Future<void> deleteMessage({
+    required String chat,
+    required int message,
+    required bool everywhere,
+  }) => _ask('deleteMessage', [chat, message, everywhere]);
+
+  @override
+  Future<void> react({
+    required String chat,
+    required int message,
+    required String emoji,
+  }) => _ask('react', [chat, message, emoji]);
+
+  @override
+  Future<void> mute({required String chat, int? until}) =>
+      _ask('mute', [chat, until]);
+
+  @override
   Future<void> sendFile({
     required String chat,
     required Draft draft,

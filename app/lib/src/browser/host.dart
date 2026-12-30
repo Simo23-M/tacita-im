@@ -158,6 +158,28 @@ final _methods = <String, _Method>{
       answers: from.maybeInteger(),
     ),
   ),
+  'prepareDocument': _reads(
+    (tacita, from) =>
+        tacita.prepareDocument(name: from.next(), data: from.next<Uint8List>()),
+  ),
+  'deleteMessage': _changes(
+    (tacita, from) => tacita.deleteMessage(
+      chat: from.next(),
+      message: from.integer(),
+      everywhere: from.next(),
+    ),
+  ),
+  'react': _changes(
+    (tacita, from) => tacita.react(
+      chat: from.next(),
+      message: from.integer(),
+      emoji: from.next(),
+    ),
+  ),
+  'mute': _changes(
+    (tacita, from) =>
+        tacita.mute(chat: from.next(), until: from.maybeInteger()),
+  ),
   'sendFile': _changes(
     (tacita, from) => tacita.sendFile(
       chat: from.next(),

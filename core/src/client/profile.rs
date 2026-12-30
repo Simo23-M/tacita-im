@@ -204,16 +204,17 @@ pub(super) fn adopt(db: &Transaction, name: &str) -> Result<()> {
 }
 
 /// The other side can now be written to: tells what this device's owner has chosen.
-pub(super) fn present(db: &Transaction, conversation: &ConversationId) -> Result<()> {
+pub(super) fn present(db: &Transaction, conversation: &ConversationId) -> Result<bool> {
     let (name, profile) = (own_name(db, queue_of(db, conversation)?)?, load(db)?);
     let picture = profile.picture_for(&name).to_vec();
+    let said = !name.is_empty() || !picture.is_empty();
     if !name.is_empty() {
         enqueue(db, conversation, &Content::Name(name))?;
     }
     if !picture.is_empty() {
         enqueue(db, conversation, &Content::Picture(picture))?;
     }
-    Ok(())
+    Ok(said)
 }
 
 /// The other side has another picture, or none if it is empty.

@@ -7,6 +7,7 @@ import 'browser/link.dart';
 import 'browser/remote.dart';
 import 'calls.dart';
 import 'journal.dart';
+import 'mute.dart';
 import 'rust/api.dart';
 import 'system.dart';
 
@@ -262,6 +263,9 @@ class AppModel extends ChangeNotifier {
         // At the start there may be one left from the last time.
         if (known != 0) await system.cancel(chat.id);
       } else if (!_attended && chat.unread > (known ?? 0)) {
+        final missedCall = chat.last?.isMissedCall ?? false;
+        // Calls ring in any case, and those missed are told.
+        if (chat.muted != null && !missedCall) continue;
         final status = background ?? await system.status();
         // On a computer the switch is about running without a window.
         if (!status.on && !isDesktop) continue;
@@ -269,7 +273,7 @@ class AppModel extends ChangeNotifier {
           chat: chat.id,
           name: chat.title,
           unread: chat.unread,
-          missedCall: chat.last?.isMissedCall ?? false,
+          missedCall: missedCall,
           // The first time these are old messages: show them again, silently.
           alert: !first,
         );

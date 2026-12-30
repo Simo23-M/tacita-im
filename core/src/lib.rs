@@ -10,6 +10,7 @@
 //! | [`delivery`] | Resending and recognising repeats |
 //! | [`device`] | Encrypted conversations (the only module that uses MLS) |
 //! | [`content`] | What a decrypted message means |
+//! | [`act`] | What is done with a message that is already there |
 //! | [`media`] | Files too large for a message, in encrypted parts |
 //! | [`call`] | What protects a call |
 //! | [`group_call`] | What protects a call in a group |
@@ -18,6 +19,7 @@
 //! | `request` | What someone without an invite sends to a public id |
 //! | `sync` | What the devices of one person tell each other |
 
+pub mod act;
 pub mod address;
 pub mod call;
 pub mod client;

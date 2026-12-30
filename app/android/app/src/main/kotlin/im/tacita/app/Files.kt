@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -54,6 +55,26 @@ class Files(private val app: App) {
                 }
             }
         }
+    }
+
+    /** Answers with the name and the content of any file, or null. */
+    fun pickAny(result: MethodChannel.Result) {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        choose(pick, result) { chosen ->
+            if (chosen == null) return@choose result.success(null)
+            work(result, "unreadable") {
+                mapOf("name" to nameOf(chosen), "data" to read(chosen))
+            }
+        }
+    }
+
+    private fun nameOf(chosen: Uri): String {
+        val name = arrayOf(OpenableColumns.DISPLAY_NAME)
+        return app.contentResolver.query(chosen, name, null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }.orEmpty()
     }
 
     private fun badVideo(result: MethodChannel.Result) = result.error("bad-video", null, null)

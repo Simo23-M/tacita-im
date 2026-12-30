@@ -98,6 +98,17 @@ class System {
   Future<Uint8List?> pick({bool video = false}) =>
       _files('pick', {'video': video});
 
+  /// The name and the content of any file that the person chooses, or null.
+  Future<({String name, Uint8List data})?> pickFile() async {
+    try {
+      final file = await _files<Map<Object?, Object?>>('pickFile');
+      if (file == null) return null;
+      return (name: file['name']! as String, data: file['data']! as Uint8List);
+    } on Problem catch (problem) {
+      throw problem == Problem.badPicture ? Problem.emptyFile : problem;
+    }
+  }
+
   /// One for the whole app, so that only one thing at a time is heard.
   final player = Player();
   final recorder = Recorder();

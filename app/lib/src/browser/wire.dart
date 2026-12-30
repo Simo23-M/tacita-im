@@ -4,7 +4,7 @@ import '../rust/api.dart';
 
 /// Grows whenever anything here, or in the methods of `BrowserHost`, changes: the page
 /// comes from a relay, and the app from elsewhere, so one can be older than the other.
-const wireVersion = 6;
+const wireVersion = 7;
 
 /// What the device and the page say to each other. See ADR 0033.
 ///
@@ -130,6 +130,8 @@ final _shapes = <_Shape<Object>>[
       it.mustWait,
       it.picture,
       it.unread,
+      it.answered,
+      it.mutedUntil,
       it.last,
     ],
     (from) => ChatSummary(
@@ -145,12 +147,15 @@ final _shapes = <_Shape<Object>>[
       mustWait: from.next(),
       picture: from.next(),
       unread: from.integer(),
+      answered: from.next(),
+      mutedUntil: from.maybeInteger(),
       last: from.next(),
     ),
   ),
   _Shape<ChatMessage>(
     (it) => [
       it.number,
+      it.known,
       it.quote,
       it.text,
       it.author,
@@ -159,6 +164,8 @@ final _shapes = <_Shape<Object>>[
       it.file,
       it.spent,
       it.later,
+      it.deleted,
+      it.reactions,
       it.call,
       it.groupCall,
       it.outgoing,
@@ -167,7 +174,8 @@ final _shapes = <_Shape<Object>>[
       it.time,
     ],
     (from) => ChatMessage(
-      number: from.maybeInteger(),
+      number: from.integer(),
+      known: from.next(),
       quote: from.next(),
       text: from.next(),
       author: from.next(),
@@ -176,12 +184,23 @@ final _shapes = <_Shape<Object>>[
       file: from.next(),
       spent: from.next(),
       later: from.next(),
+      deleted: from.next(),
+      reactions: from.list(),
       call: from.next(),
       groupCall: from.next(),
       outgoing: from.next(),
       waiting: from.next(),
       arrived: from.next(),
       time: from.integer(),
+    ),
+  ),
+  _Shape<Reaction>(
+    (it) => [it.emoji, it.count, it.yours, it.people],
+    (from) => Reaction(
+      emoji: from.next(),
+      count: from.integer(),
+      yours: from.next(),
+      people: from.list(),
     ),
   ),
   _Shape<GroupEvent>(
@@ -211,6 +230,7 @@ final _shapes = <_Shape<Object>>[
       it.size,
       it.preview,
       it.once,
+      it.name,
     ],
     (from) => ChatFile(
       message: from.integer(),
@@ -224,6 +244,7 @@ final _shapes = <_Shape<Object>>[
       size: from.integer(),
       preview: from.next(),
       once: from.maybeInteger(),
+      name: from.next(),
     ),
   ),
   _Shape<PastCall>(
@@ -267,6 +288,7 @@ final _shapes = <_Shape<Object>>[
       it.height,
       it.duration,
       it.reduced,
+      it.name,
       it.preview,
       it.data,
     ],
@@ -277,6 +299,7 @@ final _shapes = <_Shape<Object>>[
       height: from.integer(),
       duration: from.integer(),
       reduced: from.next(),
+      name: from.next(),
       preview: from.next(),
       data: from.next(),
     ),

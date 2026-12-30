@@ -31,6 +31,9 @@ class FakeSystem {
   Uint8List? picture;
   String? failure;
 
+  /// The name and the content of the file that will be chosen.
+  Map<String, Object>? file;
+
   bool? askedForVideo;
 
   /// Whether the person chooses where to put a file, or changes their mind.
@@ -96,6 +99,9 @@ class FakeSystem {
         askedForVideo = call.arguments['video'] as bool;
         if (failure case final code?) throw PlatformException(code: code);
         return picture;
+      case 'pickFile':
+        if (failure case final code?) throw PlatformException(code: code);
+        return file;
       case 'saveFile':
         if (saves) {
           saved[call.arguments['name'] as String] =

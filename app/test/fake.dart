@@ -136,6 +136,7 @@ class FakeTacita implements Tacita {
         state: state,
         last: messageLists[name]?.firstOrNull,
         unread: unread[name] ?? 0,
+        answered: true,
       );
 
   void setState(String chat, ChatState state) {
@@ -152,6 +153,7 @@ class FakeTacita implements Tacita {
       mustWait: false,
       state: state,
       unread: 0,
+      answered: true,
     );
   }
 
@@ -183,8 +185,66 @@ class FakeTacita implements Tacita {
         state: blocked.contains(chat.id) ? ChatState.closed : chat.state,
         last: messageLists[chat.id]?.firstOrNull,
         unread: unread[chat.id] ?? 0,
+        answered: !unanswered.contains(chat.id),
+        mutedUntil: muted[chat.id],
       ),
   ]);
+
+  /// The chats where nothing has come from the other side.
+  final unanswered = <String>{};
+
+  /// Until when each chat is quiet.
+  final muted = <String, int>{};
+
+  @override
+  Future<void> mute({required String chat, int? until}) async {
+    _answer(null);
+    until == null ? muted.remove(chat) : muted[chat] = until;
+  }
+
+  /// What was asked for messages, in words.
+  final acts = <String>[];
+
+  @override
+  Future<void> deleteMessage({
+    required String chat,
+    required int message,
+    required bool everywhere,
+  }) async {
+    _answer(null);
+    acts.add('delete $message${everywhere ? ' everywhere' : ''}');
+    messageLists[chat]!.removeWhere((it) => it.number == message);
+  }
+
+  @override
+  Future<void> react({
+    required String chat,
+    required int message,
+    required String emoji,
+  }) async {
+    _answer(null);
+    acts.add('react $message $emoji'.trim());
+  }
+
+  @override
+  Future<Draft> prepareDocument({
+    required String name,
+    required List<int> data,
+  }) async {
+    _answer(null);
+    if (data.isEmpty) throw Problem.emptyFile;
+    return Draft(
+      kind: FileKind.document,
+      format: FileFormat.unknown,
+      width: 0,
+      height: 0,
+      duration: 0,
+      reduced: false,
+      name: name,
+      preview: Uint8List(0),
+      data: Uint8List.fromList(data),
+    );
+  }
 
   @override
   Future<void> markRead({required String chat}) async {
@@ -332,6 +392,7 @@ class FakeTacita implements Tacita {
       width: whole ? 4000 : 200,
       height: whole ? 2000 : 100,
       duration: 0,
+      name: '',
       reduced: large && !whole,
       preview: Uint8List(1),
       data: Uint8List.fromList(data),
@@ -365,6 +426,7 @@ class FakeTacita implements Tacita {
       width: moment.width,
       height: moment.height,
       duration: duration,
+      name: '',
       reduced: false,
       preview: Uint8List(1),
       data: Uint8List.fromList(data),
@@ -382,6 +444,7 @@ class FakeTacita implements Tacita {
     width: 0,
     height: 0,
     duration: duration,
+    name: '',
     reduced: false,
     preview: Uint8List.fromList(levels),
     data: Uint8List.fromList(data),
@@ -600,6 +663,7 @@ class FakeTacita implements Tacita {
     mustWait: false,
     state: chat.state,
     unread: 0,
+    answered: true,
   );
 
   @override
@@ -1098,6 +1162,11 @@ class _Page extends RemoteTacita {
       _fake.animation(message: message, side: side);
 }
 
+int _last = 1000;
+
+/// For messages that the others would not recognise.
+int _next() => ++_last;
+
 extension Texts on String {
   ChatMessage from({
     required bool outgoing,
@@ -1107,8 +1176,13 @@ extension Texts on String {
     int? number,
     bool? arrived,
     Quote? quote,
+    List<Reaction> reactions = const [],
+    bool deleted = false,
   }) => ChatMessage(
-    number: number,
+    number: number ?? _next(),
+    known: number != null,
+    deleted: deleted,
+    reactions: reactions,
     arrived: arrived,
     quote: quote,
     spent: false,
@@ -1146,8 +1220,12 @@ ChatMessage fileMessage(
   int width = 200,
   int height = 100,
   int? once,
+  String name = '',
 }) => ChatMessage(
   number: message,
+  known: true,
+  deleted: false,
+  reactions: const [],
   spent: false,
   later: false,
   text: caption,
@@ -1163,6 +1241,7 @@ ChatMessage fileMessage(
     size: size,
     preview: once == null ? Uint8List(1) : Uint8List(0),
     once: once,
+    name: name,
   ),
   outgoing: outgoing,
   waiting: state == FileState.sending,
@@ -1172,6 +1251,9 @@ ChatMessage fileMessage(
 /// A photo to open once of which nothing is left.
 ChatMessage spentPhoto({required bool outgoing}) => ChatMessage(
   number: 7,
+  known: true,
+  deleted: false,
+  reactions: const [],
   text: '',
   spent: true,
   later: false,
@@ -1222,6 +1304,10 @@ ChatMessage event(
   bool aboutYou = false,
   String name = '',
 }) => ChatMessage(
+  number: _next(),
+  known: false,
+  deleted: false,
+  reactions: const [],
   spent: false,
   later: false,
   text: '',
@@ -1234,6 +1320,10 @@ ChatMessage event(
 
 ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
     ChatMessage(
+      number: _next(),
+      known: false,
+      deleted: false,
+      reactions: const [],
       spent: false,
       later: false,
       text: '',
@@ -1248,6 +1338,10 @@ ChatMessage pastCall(
   bool outgoing = true,
   int talked = 0,
 }) => ChatMessage(
+  number: _next(),
+  known: false,
+  deleted: false,
+  reactions: const [],
   spent: false,
   later: false,
   text: '',
@@ -1262,6 +1356,10 @@ ChatMessage pastGroupCall({
   bool outgoing = false,
   int talked = 0,
 }) => ChatMessage(
+  number: _next(),
+  known: false,
+  deleted: false,
+  reactions: const [],
   spent: false,
   later: false,
   text: '',

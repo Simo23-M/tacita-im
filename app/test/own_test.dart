@@ -372,6 +372,10 @@ void main() {
   testWidgets('what a newer version sends is said', (tester) async {
     await talk(tester, [
       const ChatMessage(
+        number: 1,
+        known: true,
+        deleted: false,
+        reactions: [],
         text: '',
         spent: false,
         later: true,

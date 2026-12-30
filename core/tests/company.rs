@@ -197,6 +197,8 @@ fn companies_stay_out_of_groups() {
 fn an_invite_to_a_group_from_a_company_is_refused() {
     let (mut shop, mut ann) = (client(), client());
     let conversation = connect(&mut shop, &mut ann);
+    ann.send(&conversation, "hello").unwrap();
+    deliver(&mut ann, &mut shop);
     let group = shop
         .create_group(&relay("relay.example"), "Customers", "Shop")
         .unwrap();
@@ -205,8 +207,6 @@ fn an_invite_to_a_group_from_a_company_is_refused() {
     shop.sent(invite.id).unwrap();
     shop.delete_chat(group).unwrap();
     become_company(&mut shop, "shop.example");
-    ann.send(&conversation, "hello").unwrap();
-    deliver(&mut ann, &mut shop);
     shop.send(&conversation, "Welcome").unwrap();
     deliver(&mut shop, &mut ann);
     let result = ann.receive(invite.to.queue(), invite.id, &invite.payload);

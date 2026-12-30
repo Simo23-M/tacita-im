@@ -23,6 +23,7 @@ fn photo(caption: &str) -> About {
         duration: 0,
         preview: Vec::new(),
         caption: caption.into(),
+        name: String::new(),
     }
 }
 

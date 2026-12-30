@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use flutter_rust_bridge::frb;
 use tacita_browser as browser;
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::acts;
 use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::nickname::{OwnNickname, User};
@@ -51,6 +52,8 @@ pub enum Problem {
     FileTooLarge,
     /// Broken, or of a kind that is not known.
     BadPicture,
+    /// There is nothing in the document.
+    EmptyFile,
     /// Not on this device, or no longer.
     NoFile,
     /// The message is from before messages could be answered.
@@ -254,6 +257,11 @@ pub struct ChatSummary {
     pub picture: Option<String>,
     /// How many messages nobody has looked at yet.
     pub unread: u32,
+    /// Whether anything has come from the other person. If not, someone else may have used
+    /// the invite before.
+    pub answered: bool,
+    /// Until when not to tell of what arrives, in seconds since 1970, if it is muted.
+    pub muted_until: Option<i64>,
     pub last: Option<ChatMessage>,
 }
 
@@ -462,9 +470,21 @@ pub struct Quote {
     pub once: bool,
 }
 
+/// The people who have put the same emoji on a message.
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    /// Whether this device's owner is one of them.
+    pub yours: bool,
+    /// In a group, who the others are.
+    pub people: Vec<String>,
+}
+
 pub struct ChatMessage {
-    /// To answer it, if it can be answered.
-    pub number: Option<i64>,
+    /// Identifies it on this device. Negative if it waits for the other person to join.
+    pub number: i64,
+    /// Whether the others know it by a name, so that it can be answered and all the rest.
+    pub known: bool,
     /// What it answers.
     pub quote: Option<Quote>,
     /// Empty for events and invites. With a file, what the sender wrote below it.
@@ -480,6 +500,10 @@ pub struct ChatMessage {
     pub spent: bool,
     /// It comes from a later version of the app, and this one cannot show it.
     pub later: bool,
+    /// Its author has deleted it, and this is all that remains.
+    pub deleted: bool,
+    /// The most frequent first.
+    pub reactions: Vec<Reaction>,
     /// A call, instead of a message.
     pub call: Option<PastCall>,
     /// The same, in a group.
@@ -504,6 +528,8 @@ pub enum FileKind {
     Voice,
     /// A short video, shown as a circle.
     VideoNote,
+    /// Any file, which Tacita keeps and never opens.
+    Document,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -518,6 +544,8 @@ pub enum FileState {
 }
 
 pub struct ChatFile {
+    /// Of a document, safe to show and to save under. Empty for the others.
+    pub name: String,
     /// To pass to the methods about files.
     pub message: i64,
     pub kind: FileKind,
@@ -549,6 +577,7 @@ pub enum FileFormat {
     Mp4,
     M4a,
     Ogg,
+    Unknown,
 }
 
 /// A file ready to be sent, without anything hidden in it.
@@ -560,6 +589,8 @@ pub struct Draft {
     pub duration: u32,
     /// Whether it was a photo with more pixels, which [`PictureUse::FullPhoto`] keeps.
     pub reduced: bool,
+    /// As in [`ChatFile::name`].
+    pub name: String,
     pub preview: Vec<u8>,
     pub data: Vec<u8>,
 }
@@ -920,6 +951,25 @@ impl Tacita {
         })
     }
 
+    /// Makes any file ready to be sent, as it is.
+    pub fn prepare_document(&self, name: String, data: Vec<u8>) -> Result<Draft, Problem> {
+        if data.is_empty() {
+            return Err(Problem::EmptyFile);
+        }
+        Ok(Draft {
+            kind: FileKind::Document,
+            format: FileFormat::Unknown,
+            width: 0,
+            height: 0,
+            duration: 0,
+            reduced: false,
+            // Something must say that it is there.
+            name: media::file_name(&name).unwrap_or_else(|| "file".into()),
+            preview: Vec::new(),
+            data,
+        })
+    }
+
     /// `answers` is as in [`Tacita::send`], and `once` as in [`ChatFile::once`]: only for a
     /// photo without a caption.
     pub fn send_file(
@@ -946,12 +996,48 @@ impl Tacita {
                 None => draft.preview,
             },
             caption: caption.trim().to_owned(),
+            name: draft.name,
         };
         let conversation = self.find(&chat)?.conversation.ok_or(Problem::Storage)?;
         let once = once.map(Viewing::from_seconds);
         self.messenger
             .send_file(&conversation, about, &draft.data, Manner { answers, once })
             .map_err(from_messenger)
+    }
+
+    /// Deletes a message from this person's devices or, with `everywhere`, asks those of
+    /// everyone else to delete it too. Only the author can do that.
+    pub fn delete_message(
+        &self,
+        chat: String,
+        message: i64,
+        everywhere: bool,
+    ) -> Result<(), Problem> {
+        let chat = self.find(&chat)?;
+        self.change(|client| match (&chat.conversation, everywhere) {
+            _ if message < 0 => client.forget_draft(chat.queue, message),
+            (Some(conversation), true) => client.delete_message(conversation, message),
+            (Some(conversation), false) => client.forget_message(conversation, message),
+            (None, _) => Err(tacita_core::Error::UnknownConversation),
+        })
+    }
+
+    /// Puts an emoji on a message, or takes it off if it is empty.
+    pub fn react(&self, chat: String, message: i64, emoji: String) -> Result<(), Problem> {
+        let conversation = self.find(&chat)?.conversation;
+        let conversation = conversation.ok_or(Problem::CannotAnswer)?;
+        self.change(|client| client.react(&conversation, message, &emoji))
+    }
+
+    /// Stops telling of what arrives in a chat until a time, in seconds since 1970, or starts
+    /// again.
+    pub fn mute(&self, chat: String, until: Option<i64>) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        let until = until.map(|until| {
+            let until = Duration::from_secs(until.max(0).unsigned_abs());
+            SystemTime::UNIX_EPOCH.checked_add(until)
+        });
+        self.change(|client| client.mute(queue, until.flatten()))
     }
 
     /// Opens a photo that can be opened once, at most `side` pixels long. From here on it
@@ -1932,6 +2018,8 @@ impl Tacita {
             blocked: chat.blocked,
             must_wait: chat.left == Some(0),
             unread: chat.unread,
+            answered: chat.answered,
+            muted_until: chat.muted.map(seconds),
             last,
         })
     }
@@ -1948,7 +2036,7 @@ impl Tacita {
             Some(message) => self.message(message, people)?,
             None => None,
         };
-        let Some(message) = found else {
+        let Some(message) = found.filter(|message| !message.deleted) else {
             return Ok(Quote {
                 number: None,
                 author: None,
@@ -1960,10 +2048,13 @@ impl Tacita {
         };
         let once = message.spent || message.file.as_ref().is_some_and(|it| it.once.is_some());
         Ok(Quote {
-            number: message.number,
+            number: Some(message.number),
             author: message.author,
             outgoing: message.outgoing,
-            text: message.text,
+            text: match &message.file {
+                Some(file) if message.text.is_empty() => file.name.clone(),
+                _ => message.text,
+            },
             file: (message.file.map(|it| it.kind)).or(once.then_some(FileKind::Photo)),
             once,
         })
@@ -1980,10 +2071,13 @@ impl Tacita {
             person.map_or_else(|| short_code(identity), shown)
         };
         let mut shown = ChatMessage {
-            number: None,
+            number: message.number,
+            known: message.content.is_said() && message.id.is_some(),
             quote: None,
             spent: false,
             later: false,
+            deleted: false,
+            reactions: reactions(message.reactions, name),
             arrived: message.arrived,
             text: String::new(),
             author: message.sender.as_ref().map(&name),
@@ -2000,12 +2094,6 @@ impl Tacita {
             Content::Reply(_, body) => *body,
             content => content,
         };
-        // The others are not something that someone says.
-        if let Content::Text(_) | Content::Media(_) | Content::Once(..) | Content::Spent(_) =
-            &content
-        {
-            shown.number = message.id.map(|_| message.number);
-        }
         match content {
             Content::Text(text) => shown.text = text,
             Content::Media(media) => {
@@ -2020,6 +2108,7 @@ impl Tacita {
             }
             Content::Spent(_) => shown.spent = true,
             Content::Later => shown.later = true,
+            Content::Deleted => shown.deleted = true,
             Content::GroupInvite(group, name) => {
                 shown.invite = Some(GroupInvite {
                     open: !message.outgoing
@@ -2114,6 +2203,29 @@ fn seconds(time: SystemTime) -> i64 {
     i64::try_from(time.unwrap_or_default().as_secs()).unwrap_or(i64::MAX)
 }
 
+/// Those with the same emoji together.
+fn reactions(all: Vec<acts::Reaction>, name: impl Fn(&Identity) -> String) -> Vec<Reaction> {
+    let mut shown: Vec<Reaction> = Vec::new();
+    for reaction in all {
+        let place = shown.iter().position(|it| it.emoji == reaction.emoji);
+        let place = place.unwrap_or_else(|| {
+            shown.push(Reaction {
+                emoji: reaction.emoji,
+                count: 0,
+                yours: false,
+                people: Vec::new(),
+            });
+            shown.len() - 1
+        });
+        let same = &mut shown[place];
+        same.count += 1;
+        same.yours |= reaction.ours;
+        same.people.extend(reaction.sender.as_ref().map(&name));
+    }
+    shown.sort_by_key(|reaction| std::cmp::Reverse(reaction.count));
+    shown
+}
+
 fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> ChatFile {
     use files::FileState::*;
     let share = |done: u32, all: u32| f64::from(done) / f64::from(all.max(1));
@@ -2135,6 +2247,7 @@ fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> C
             media::Kind::Video => FileKind::Video,
             media::Kind::Voice => FileKind::Voice,
             media::Kind::VideoNote => FileKind::VideoNote,
+            media::Kind::Document => FileKind::Document,
         },
         format: match media.about.format {
             media::Format::Jpeg => FileFormat::Jpeg,
@@ -2144,12 +2257,14 @@ fn file(message: i64, media: media::Media, state: Option<files::FileState>) -> C
             media::Format::Mp4 => FileFormat::Mp4,
             media::Format::M4a => FileFormat::M4a,
             media::Format::Ogg => FileFormat::Ogg,
+            media::Format::Unknown => FileFormat::Unknown,
         },
         width: media.about.width.into(),
         height: media.about.height.into(),
         duration: media.about.duration,
         size: i64::try_from(media.size()).unwrap_or(i64::MAX),
         preview: media.about.preview,
+        name: media.about.name,
         once: None,
     }
 }
@@ -2179,6 +2294,7 @@ fn to_kind(kind: FileKind) -> media::Kind {
         FileKind::Video => media::Kind::Video,
         FileKind::Voice => media::Kind::Voice,
         FileKind::VideoNote => media::Kind::VideoNote,
+        FileKind::Document => media::Kind::Document,
     }
 }
 
@@ -2191,6 +2307,7 @@ fn to_format(format: FileFormat) -> media::Format {
         FileFormat::Mp4 => media::Format::Mp4,
         FileFormat::M4a => media::Format::M4a,
         FileFormat::Ogg => media::Format::Ogg,
+        FileFormat::Unknown => media::Format::Unknown,
     }
 }
 
@@ -2210,6 +2327,7 @@ fn draft(kind: FileKind, prepared: tacita_media::Prepared) -> Draft {
         height: prepared.height,
         duration: 0,
         reduced: prepared.reduced,
+        name: String::new(),
         preview: prepared.preview,
         data: prepared.data,
     }

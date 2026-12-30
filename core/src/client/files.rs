@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::groups::Membership;
 use super::{
-    Author, Client, Event, answering, check_writable, circles, company, devices, enqueue, record,
+    Author, Client, Event, answering, check_writable, circles, company, devices, dispatch, record,
     set_id,
 };
 use crate::address::{QueueId, RelayAddress};
@@ -412,20 +412,13 @@ pub(super) fn send(
     message: i64,
     content: &Content,
 ) -> Result<()> {
-    let group = Membership::find(db, conversation)?;
-    let queued = match &group {
-        Some(group) => group.broadcast(db, &Device::open(db)?, content)?,
-        None => {
-            company::prove(db, conversation)?;
-            enqueue(db, conversation, content)?
-        }
-    };
+    let queued = dispatch(db, conversation, content)?;
     set_id(db, message, queued.id)?;
     let sql = "UPDATE outbox SET message = ?2 WHERE id = ?1";
     for envelope in queued.envelopes {
         db.sql.execute(sql, params![envelope.to_bytes(), message])?;
     }
-    group.map_or(Ok(()), |group| group.renew_if_due(db, &Device::open(db)?))
+    Ok(())
 }
 
 /// A message with a file has arrived.
@@ -460,6 +453,35 @@ pub(super) fn opened_elsewhere(db: &Transaction, message: i64) -> Result<()> {
         Content::Once(..) => spend(db, message),
         _ => Ok(()),
     }
+}
+
+/// The author of a message has deleted it, so its file goes too. What the relay still has of
+/// it is erased, if this device can.
+pub(super) fn discard(db: &Transaction, message: i64) -> Result<()> {
+    let file = match File::load(db, message) {
+        Err(Error::NoFile) => return Ok(()),
+        file => file?,
+    };
+    if file.erase.is_none() {
+        return remove(db, message);
+    }
+    db.sql
+        .execute("DELETE FROM parts WHERE message = ?1", [message])?;
+    let erased = match file.state {
+        HERE | SPENT => file.done,
+        _ => 0,
+    };
+    file.set(db, SPENT, erased)
+}
+
+/// Deletes the file of a message, if it has one. Parts still on the relay expire by
+/// themselves.
+pub(super) fn remove(db: &Transaction, message: i64) -> Result<()> {
+    for table in ["parts", "files"] {
+        let sql = format!("DELETE FROM {table} WHERE message = ?1");
+        db.sql.execute(&sql, [message])?;
+    }
+    Ok(())
 }
 
 /// Deletes the files of a conversation. Parts still on the relay expire by themselves.

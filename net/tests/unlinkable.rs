@@ -72,6 +72,7 @@ fn no_connection_touches_two_queues() {
         duration: 1000,
         preview: Vec::new(),
         caption: String::new(),
+        name: String::new(),
     };
     for chat in [0, 1] {
         let conversation = alice.chats()[chat].conversation.clone().unwrap();

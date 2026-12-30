@@ -17,6 +17,7 @@ String explain(Object error, Strings strings) => switch (error) {
   Problem.messageTooLong => strings.problemTooLong,
   Problem.fileTooLarge => strings.problemFileTooLarge,
   Problem.badPicture => strings.problemBadPicture,
+  Problem.emptyFile => strings.problemEmptyFile,
   Problem.noFile => strings.problemNoFile,
   Problem.oldRelay => strings.problemOldRelay,
   Problem.notAdmin => strings.problemNotAdmin,

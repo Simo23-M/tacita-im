@@ -133,6 +133,9 @@ there before anything else, which makes them a *user*, and there they are looked
 
 Delivery is at least once, so the core must discard duplicates.
 
+What is done later with a message, such as deleting it, travels in the same way: an *act* that
+names it, and that each device checks before obeying ([ADR 0043](adr/0043-acts.md)).
+
 ## A call
 
 1. The caller enters a new room on the relay, then sends its address and a key in the chat.

@@ -10,6 +10,7 @@ import '../browser/remote.dart';
 import '../describe.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../mute.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'browser.dart';
@@ -185,23 +186,34 @@ Future<void> _showMenu(
   final strings = Strings.of(context);
   final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
   final place = overlay.globalToLocal(at) & Size.zero;
-  final delete = await showMenu<bool>(
+  final action = await showMenu<_ChatAction>(
     context: context,
     position: RelativeRect.fromRect(place, Offset.zero & overlay.size),
     items: [
-      PopupMenuItem(value: false, child: Text(strings.details)),
-      PopupMenuItem(value: true, child: Text(deleteLabel(chat, strings))),
+      PopupMenuItem(value: _ChatAction.details, child: Text(strings.details)),
+      if (chat.state != ChatState.closed)
+        PopupMenuItem(value: _ChatAction.mute, child: Text(strings.muteTitle)),
+      PopupMenuItem(
+        value: _ChatAction.delete,
+        child: Text(deleteLabel(chat, strings)),
+      ),
     ],
   );
-  if (delete == null || !context.mounted) return;
-  if (!delete) {
-    return navigator.open(
-      chat.group ? GroupScreen(id: chat.id) : DetailsScreen(id: chat.id),
-    );
+  if (action == null || !context.mounted) return;
+  switch (action) {
+    case _ChatAction.details:
+      navigator.open(
+        chat.group ? GroupScreen(id: chat.id) : DetailsScreen(id: chat.id),
+      );
+    case _ChatAction.mute:
+      await muteChat(context, chat);
+    case _ChatAction.delete:
+      // Its own screens may be the ones beside the list.
+      await deleteChat(context, chat);
   }
-  // Its own screens may be the ones beside the list.
-  await deleteChat(context, chat);
 }
+
+enum _ChatAction { details, mute, delete }
 
 class _Empty extends StatelessWidget {
   const _Empty();
@@ -339,7 +351,8 @@ class _ChatRow extends StatelessWidget {
       ChatState.closed when chat.group => strings.stateRemoved,
       ChatState.closed when chat.blocked => strings.stateBlocked,
       ChatState.closed => strings.stateClosed,
-      ChatState.ready when last == null => strings.stateReady,
+      ChatState.ready when last == null =>
+        chat.answered ? strings.stateReady : strings.stateUnanswered,
       ChatState.ready => describePreview(last!, strings),
     };
     final tile = ListTile(
@@ -358,6 +371,16 @@ class _ChatRow extends StatelessWidget {
             ),
           ),
           ChatBadge(chat),
+          if (chat.muted != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6),
+              child: Icon(
+                Icons.notifications_off_outlined,
+                size: 15,
+                color: muted,
+                semanticLabel: strings.muted,
+              ),
+            ),
         ],
       ),
       subtitle: Text(

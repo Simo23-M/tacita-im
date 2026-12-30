@@ -894,5 +894,73 @@
   "recoveredBody": "You are the same person as before, but your chats were only on the devices you lost. Search for your contacts and write to them: when they accept, you will be in touch again. In groups, an administrator must remove you and add you again.",
   "problemInvalidRecovery": "This key is not right. Check every character.",
   "problemUnknownRecovery": "There is no user for this key on this global relay. Perhaps you made a newer key, or the user was deleted.",
-  "problemNoUser": "There is no user here on the global relay."
+  "problemNoUser": "There is no user here on the global relay.",
+  "close": "Close",
+  "messageMenu": "More actions",
+  "selectText": "Select text",
+  "textCopied": "Copied",
+  "quoteOpen": "Goes to the message",
+  "react": "React",
+  "reactMore": "Other emoji",
+  "reactionBy": "{emoji} from {people}",
+  "@reactionBy": {
+    "placeholders": {
+      "emoji": {
+        "type": "String"
+      },
+      "people": {
+        "type": "String"
+      }
+    }
+  },
+  "deleteMessage": "Delete message",
+  "deleteForMe": "Delete for me",
+  "deleteForAll": "Delete for everyone",
+  "deleteForMeBody": "It disappears from all your devices. The others keep it.",
+  "deleteForAllBody": "For everyone is a request to the other devices: Tacita obeys, but whoever has read, copied or photographed the message still has it, and so may a modified app.",
+  "deleteUnsentBody": "It has not left yet: nobody will receive it.",
+  "deletedMessage": "Message deleted",
+  "linkTitle": "Open this page?",
+  "linkBody": "It opens in the browser, outside of Tacita. The site will see your IP address.",
+  "linkOpen": "Open",
+  "linkCopied": "Address copied",
+  "linkNoBrowser": "The page could not be opened. The address has been copied.",
+  "muteTitle": "Mute notifications",
+  "muteBody": "Messages arrive all the same, without telling you. Calls still ring.",
+  "muteOff": "Notifications on",
+  "muteHours": "For {hours} hours",
+  "@muteHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "muteWeek": "For a week",
+  "muteAlways": "Always",
+  "muteUntil": "Muted until {time}",
+  "@muteUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "muted": "Muted",
+  "document": "File",
+  "sendDocument": "File",
+  "documentHelp": "Sent as it is, with everything written inside it: author, dates, changes.",
+  "documentSave": "Save this file?",
+  "documentSaveBody": "{name}\n\nTacita does not open files. Once saved it is no longer encrypted, and other apps can read it. Open it only if you were expecting it.",
+  "@documentSaveBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "problemEmptyFile": "This file is empty or cannot be read.",
+  "stateUnanswered": "Waiting for an answer",
+  "unansweredTitle": "Waiting for an answer",
+  "unansweredNotice": "Nothing has come from the other side yet: the invite may have already been used. If it stays like this, ask for a new one."
 }

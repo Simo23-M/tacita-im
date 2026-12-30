@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
@@ -9,20 +12,24 @@ import 'theme.dart';
 
 /// The message that another one answers, or is about to, in two lines.
 class QuoteView extends StatelessWidget {
-  const QuoteView(this.quote, {required this.other, super.key});
+  const QuoteView(this.quote, {required this.other, this.onOpen, super.key});
 
   final Quote quote;
 
   /// Who is on the other side, in a chat between two people.
   final String other;
 
+  /// Goes to the message, if it is still there.
+  final void Function(int number)? onOpen;
+
   @override
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final muted = Palette.of(context).muted;
     final accent = Theme.of(context).colorScheme.primary;
-    final known = quote.number != null;
-    return Container(
+    final number = quote.number;
+    final known = number != null;
+    final view = Container(
       padding: const EdgeInsetsDirectional.only(start: 10),
       decoration: BoxDecoration(
         border: BorderDirectional(start: BorderSide(color: accent, width: 2)),
@@ -51,6 +58,17 @@ class QuoteView extends StatelessWidget {
         ],
       ),
     );
+    final onOpen = this.onOpen;
+    if (onOpen == null || number == null) return view;
+    return Semantics(
+      button: true,
+      hint: strings.quoteOpen,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onOpen(number),
+        child: MouseRegion(cursor: SystemMouseCursors.click, child: view),
+      ),
+    );
   }
 
   String _said(Strings strings) => switch (quote) {
@@ -60,26 +78,31 @@ class QuoteView extends StatelessWidget {
   };
 }
 
-/// What a message will look like in the one that answers it. Null if it cannot be answered.
-Quote? quoteOf(ChatMessage message) => switch (message) {
-  ChatMessage(:final number?) => Quote(
-    number: number,
-    author: message.author,
-    outgoing: message.outgoing,
-    text: message.text,
-    file: message.file?.kind,
-    once: message.spent || message.file?.once != null,
-  ),
-  _ => null,
-};
+/// What a message will look like in the one that answers it.
+Quote quoteOf(ChatMessage message) => Quote(
+  number: message.number,
+  author: message.author,
+  outgoing: message.outgoing,
+  text: message.text.isEmpty ? message.file?.name ?? '' : message.text,
+  file: message.file?.kind,
+  once: message.spent || message.file?.once != null,
+);
 
-/// Answers a message by dragging it a little with a finger, by pressing it for a while, or
-/// with the other button of a mouse. Its text, which those select, offers it in its own menu.
+/// Answers a message by dragging it a little with a finger, and shows what else can be done
+/// after pressing it for a while, or with the other button of a mouse.
 class Answerable extends StatefulWidget {
-  const Answerable({required this.onAnswer, required this.child, super.key});
+  const Answerable({
+    required this.onAnswer,
+    required this.onMenu,
+    required this.child,
+    super.key,
+  });
 
   /// Missing if this message cannot be answered.
   final VoidCallback? onAnswer;
+
+  /// Asks for the menu at this point of the screen.
+  final void Function(Offset) onMenu;
   final Widget child;
 
   @override
@@ -97,20 +120,29 @@ class _AnswerableState extends State<Answerable> {
     if (answered) widget.onAnswer!();
   }
 
+  /// For those who do not point at the screen.
+  void _menuInMiddle() {
+    final box = context.findRenderObject()! as RenderBox;
+    widget.onMenu(box.localToGlobal(box.size.center(Offset.zero)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final onAnswer = widget.onAnswer;
-    if (onAnswer == null) return widget.child;
     final strings = Strings.of(context);
     return Semantics(
       customSemanticsActions: {
-        CustomSemanticsAction(label: strings.reply): onAnswer,
+        CustomSemanticsAction(label: strings.reply): ?onAnswer,
+        CustomSemanticsAction(label: strings.messageMenu): _menuInMiddle,
       },
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         excludeFromSemantics: true,
-        onLongPress: onAnswer,
-        onSecondaryTap: onAnswer,
+        onLongPressStart: (press) {
+          unawaited(HapticFeedback.selectionClick());
+          widget.onMenu(press.globalPosition);
+        },
+        onSecondaryTapUp: (tap) => widget.onMenu(tap.globalPosition),
         child: Stack(
           alignment: AlignmentDirectional.centerStart,
           children: [
@@ -126,13 +158,14 @@ class _AnswerableState extends State<Answerable> {
               ),
             // Above the text, which would otherwise take a quick movement for a
             // selection. What it does not want goes through it.
-            Positioned.fill(
-              child: RawGestureDetector(
-                behavior: HitTestBehavior.translucent,
-                excludeFromSemantics: true,
-                gestures: {_Drag: _drag},
+            if (onAnswer != null)
+              Positioned.fill(
+                child: RawGestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  excludeFromSemantics: true,
+                  gestures: {_Drag: _drag},
+                ),
               ),
-            ),
           ],
         ),
       ),

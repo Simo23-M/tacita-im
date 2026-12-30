@@ -13,10 +13,13 @@ import '../delivery.dart';
 import '../describe.dart';
 import '../file_view.dart';
 import '../layout.dart';
+import '../link.dart';
 import '../media_image.dart';
+import '../message_menu.dart';
 import '../model.dart';
 import '../playback.dart';
 import '../player.dart';
+import '../reactions.dart';
 import '../readable_text.dart';
 import '../problem.dart';
 import '../qr_view.dart';
@@ -108,6 +111,7 @@ class ChatScreen extends StatelessWidget {
                   id: id,
                   closed: chat!.mustWait ? strings.mustWait : null,
                   company: chat.company != null,
+                  answered: chat.answered,
                   waiting: switch (chat.state) {
                     ChatState.invited => _InvitePanel(id: id),
                     ChatState.asked => _Notice(
@@ -275,6 +279,7 @@ class _Conversation extends StatefulWidget {
     required this.id,
     this.closed,
     this.company = false,
+    this.answered = true,
     this.waiting,
   });
 
@@ -285,6 +290,9 @@ class _Conversation extends StatefulWidget {
 
   /// Whether the other side is a company.
   final bool company;
+
+  /// Whether the other side has ever been heard of.
+  final bool answered;
 
   /// Shown above the messages until the other person joins. Before that only text can be
   /// written.
@@ -310,6 +318,12 @@ class _ConversationState extends State<_Conversation> {
   /// The message that the next one will answer.
   Quote? _answering;
   final _writing = FocusNode();
+
+  /// The message to go to, and then the one that was reached, for a moment.
+  int? _sought;
+  int? _found;
+  final _soughtRow = GlobalKey();
+  Timer? _foundTimer;
 
   System? _system;
 
@@ -338,6 +352,7 @@ class _ConversationState extends State<_Conversation> {
     _text.dispose();
     _scroll.dispose();
     _writing.dispose();
+    _foundTimer?.cancel();
     // Here there are no more buttons to stop them. Not now, while the screens cannot
     // change.
     final system = _system;
@@ -428,6 +443,52 @@ class _ConversationState extends State<_Conversation> {
     );
   }
 
+  /// Shows a message that is above, perhaps so far that it has not been read yet.
+  Future<void> _goTo(int number) async {
+    if (_sought != null) return;
+    final model = ModelScope.read(context);
+    setState(() => _sought = number);
+    try {
+      bool isHere() => _messages!.any((message) => message.number == number);
+      while (!isHere()) {
+        final messages = _messages!;
+        if (messages.length < _limit) return;
+        _limit *= 2;
+        await _load(model);
+        // A change may have begun another reading, or it may have failed.
+        if (!mounted || identical(messages, _messages)) return;
+      }
+      // Nothing knows how tall the messages in between are, until they are laid out.
+      while (true) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || !_scroll.hasClients) return;
+        if (_soughtRow.currentContext != null) break;
+        final position = _scroll.position;
+        if (position.pixels >= position.maxScrollExtent) return;
+        _scroll.jumpTo(
+          min(
+            position.pixels + position.viewportDimension,
+            position.maxScrollExtent,
+          ),
+        );
+      }
+      await Scrollable.ensureVisible(
+        _soughtRow.currentContext!,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+      if (!mounted) return;
+      setState(() => _found = number);
+      _foundTimer?.cancel();
+      _foundTimer = Timer(const Duration(milliseconds: 900), () {
+        setState(() => _found = null);
+      });
+    } finally {
+      if (mounted) setState(() => _sought = null);
+    }
+  }
+
   void _answer(ChatMessage message) {
     setState(() => _answering = quoteOf(message));
     _writing.requestFocus();
@@ -461,6 +522,42 @@ class _ConversationState extends State<_Conversation> {
               answers: _answering?.number,
               whole: () =>
                   prepare(model.tacita, data, purpose: PictureUse.fullPhoto),
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      _problem = error;
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// Any other file, which leaves as it is.
+  Future<void> _sendDocument(System system) async {
+    if (_sending) return;
+    final model = ModelScope.read(context);
+    final navigator = Navigator.of(context);
+    setState(() {
+      _sending = true;
+      _problem = null;
+    });
+    try {
+      final chosen = await system.pickFile();
+      if (chosen == null) return;
+      final draft = await model.tacita.prepareDocument(
+        name: chosen.name,
+        data: chosen.data,
+      );
+      if (!mounted) return;
+      unawaited(
+        _review(
+          navigator,
+          MaterialPageRoute<bool>(
+            builder: (_) => SendFileScreen(
+              chat: widget.id,
+              draft: draft,
+              answers: _answering?.number,
             ),
           ),
         ),
@@ -573,6 +670,11 @@ class _ConversationState extends State<_Conversation> {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final messages = _messages;
+    final actions = MessageActions(
+      chat: widget.id,
+      open: widget.closed == null && widget.waiting == null,
+      onAnswer: _answer,
+    );
     final other = chatName(ModelScope.of(context).chat(widget.id), strings);
     return Column(
       children: [
@@ -583,7 +685,11 @@ class _ConversationState extends State<_Conversation> {
               children: [widget.waiting!],
             ),
             [] when widget.closed != null => const SizedBox.shrink(),
-            [] => _Ready(id: widget.id, company: widget.company),
+            [] => _Ready(
+              id: widget.id,
+              company: widget.company,
+              answered: widget.answered,
+            ),
             _ => ListView.builder(
               controller: _scroll,
               // Starts from the bottom, where the latest message is.
@@ -623,11 +729,11 @@ class _ConversationState extends State<_Conversation> {
                     else
                       _Bubble(
                         message,
+                        key: message.number == _sought ? _soughtRow : null,
                         other: other,
-                        onAnswer:
-                            message.number == null || widget.closed != null
-                            ? null
-                            : () => _answer(message),
+                        actions: actions,
+                        found: message.number == _found,
+                        onQuote: (number) => unawaited(_goTo(number)),
                         // Not on every message in a row from the same person.
                         author: newDay || !_sameAuthor(messages, index)
                             ? message.author
@@ -640,6 +746,17 @@ class _ConversationState extends State<_Conversation> {
           },
         ),
         const Divider(),
+        if (!widget.answered &&
+            widget.waiting == null &&
+            widget.closed == null &&
+            (messages?.isNotEmpty ?? false))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              strings.unansweredNotice,
+              style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+            ),
+          ),
         if (widget.closed case final reason?)
           Padding(
             padding: const EdgeInsets.all(24),
@@ -698,6 +815,12 @@ class _ConversationState extends State<_Conversation> {
                       onVideoNote: isDesktop || _sending
                           ? null
                           : () => unawaited(_sendVideoNote()),
+                      onFile: switch (ModelScope.of(context).system) {
+                        final system? when !_sending => () => unawaited(
+                          _sendDocument(system),
+                        ),
+                        _ => null,
+                      },
                       onSticker: _sending
                           ? null
                           : () => unawaited(_sendSticker()),
@@ -858,10 +981,12 @@ class _Attach extends StatelessWidget {
   const _Attach({
     required this.onPicture,
     required this.onVideoNote,
+    required this.onFile,
     required this.onSticker,
   });
 
   final VoidCallback? onPicture;
+  final VoidCallback? onFile;
 
   /// Missing where there is no camera to use.
   final VoidCallback? onVideoNote;
@@ -883,6 +1008,11 @@ class _Attach extends StatelessWidget {
             onPressed: onVideoNote,
             child: Text(strings.videoNote),
           ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.attach_file),
+          onPressed: onFile,
+          child: Text(strings.sendDocument),
+        ),
         MenuItemButton(
           leadingIcon: const Icon(Icons.emoji_emotions_outlined),
           onPressed: onSticker,
@@ -914,10 +1044,17 @@ DateTime _time(ChatMessage message) =>
 
 /// The moment to compare codes is before writing anything.
 class _Ready extends StatelessWidget {
-  const _Ready({required this.id, required this.company});
+  const _Ready({
+    required this.id,
+    required this.company,
+    required this.answered,
+  });
 
   final String id;
   final bool company;
+
+  /// If not, perhaps the invite had already been used by someone else.
+  final bool answered;
 
   @override
   Widget build(BuildContext context) {
@@ -928,12 +1065,17 @@ class _Ready extends StatelessWidget {
         child: Column(
           children: [
             Text(
-              strings.readyTitle,
+              answered ? strings.readyTitle : strings.unansweredTitle,
+              textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
             Text(
-              company ? strings.companyReady : strings.readyBody,
+              !answered
+                  ? strings.unansweredNotice
+                  : company
+                  ? strings.companyReady
+                  : strings.readyBody,
               textAlign: TextAlign.center,
               style: TextStyle(color: Palette.of(context).muted),
             ),
@@ -1240,8 +1382,11 @@ class _Bubble extends StatelessWidget {
   const _Bubble(
     this.message, {
     required this.other,
-    required this.onAnswer,
+    required this.actions,
+    required this.onQuote,
+    this.found = false,
     this.author,
+    super.key,
   });
 
   final ChatMessage message;
@@ -1249,8 +1394,13 @@ class _Bubble extends StatelessWidget {
   /// The name of the chat.
   final String other;
 
-  /// Missing if it cannot be answered.
-  final VoidCallback? onAnswer;
+  final MessageActions actions;
+
+  /// Goes to the message that this one answers.
+  final void Function(int number) onQuote;
+
+  /// Someone has just come here from an answer.
+  final bool found;
 
   /// Shown above the text, if any.
   final String? author;
@@ -1267,112 +1417,154 @@ class _Bubble extends StatelessWidget {
     // These have their own shape.
     final bare =
         file?.kind == FileKind.sticker || file?.kind == FileKind.videoNote;
-    final bubble = Align(
-      alignment: message.outgoing
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: file == null
-            ? const EdgeInsets.fromLTRB(14, 9, 14, 8)
-            : EdgeInsets.all(bare ? 0 : 4),
-        constraints: BoxConstraints(
-          maxWidth: file == null || bare
-              ? min(MediaQuery.sizeOf(context).width * 0.8, 560)
-              // A caption is not wider than its picture.
-              : FileView.sizeOf(
-                      file,
-                      MediaQuery.sizeOf(context).width * 0.8,
-                    ).width +
-                    8,
-        ),
-        decoration: BoxDecoration(
-          color: bare
-              ? null
-              : message.outgoing
-              ? palette.sent
-              : palette.received,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            // As wide as what is widest, with the name on the opposite side.
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (author case final author?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(
-                      author,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                if (message.quote case final quote?)
-                  Padding(
-                    padding: file == null
-                        ? const EdgeInsets.only(top: 2, bottom: 6)
-                        : const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                    child: QuoteView(quote, other: other),
-                  ),
-                if (once) OnceView(message),
-                if (message.later)
-                  Text(
-                    strings.laterMessage,
+    void showMenu(Offset at) => unawaited(actions.show(context, message, at));
+    final onAnswer = actions.answer(message);
+    final bubble = Container(
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      padding: file == null
+          ? const EdgeInsets.fromLTRB(14, 9, 14, 8)
+          : EdgeInsets.all(bare ? 0 : 4),
+      constraints: BoxConstraints(
+        maxWidth: file == null || bare
+            ? min(MediaQuery.sizeOf(context).width * 0.8, 560)
+            // A caption is not wider than its picture.
+            : FileView.sizeOf(
+                    file,
+                    MediaQuery.sizeOf(context).width * 0.8,
+                  ).width +
+                  8,
+      ),
+      decoration: BoxDecoration(
+        color: bare
+            ? null
+            : message.outgoing
+            ? palette.sent
+            : palette.received,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          // As wide as what is widest, with the name on the opposite side.
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (author case final author?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(
+                    author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: palette.muted,
-                      fontSize: 16,
-                      fontStyle: FontStyle.italic,
+                      color: Theme.of(context).colorScheme.primary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                if (file != null)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(bare ? 0 : 12),
-                    child: FileView(file, outgoing: message.outgoing),
+                ),
+              if (message.quote case final quote?)
+                Padding(
+                  padding: file == null
+                      ? const EdgeInsets.only(top: 2, bottom: 6)
+                      : const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                  child: QuoteView(quote, other: other, onOpen: onQuote),
+                ),
+              if (once) OnceView(message),
+              if (message.later || message.deleted)
+                Text(
+                  message.later ? strings.laterMessage : strings.deletedMessage,
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 16,
+                    fontStyle: FontStyle.italic,
                   ),
-                if (message.text.isNotEmpty)
-                  Padding(
-                    padding: file == null
-                        ? EdgeInsets.zero
-                        : const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                    child: ReadableText(
-                      message.text,
-                      onAnswer: onAnswer,
-                      style: const TextStyle(fontSize: 16, height: 1.35),
-                    ),
+                ),
+              if (file != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(bare ? 0 : 12),
+                  child: FileView(file, outgoing: message.outgoing),
+                ),
+              if (message.text.isNotEmpty)
+                Padding(
+                  padding: file == null
+                      ? EdgeInsets.zero
+                      : const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                  child: LinkedText(
+                    message.text,
+                    builder: (context, text) {
+                      const style = TextStyle(fontSize: 16, height: 1.35);
+                      // With a finger, pressing it for a while is for the menu.
+                      if (!isDesktop) return Text.rich(text, style: style);
+                      return ReadableText.rich(
+                        text,
+                        style: style,
+                        offers: {
+                          if (onAnswer != null)
+                            strings.reply: (_) => onAnswer(),
+                          strings.messageMenu: showMenu,
+                        },
+                      );
+                    },
                   ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Padding(
+            padding: file == null
+                ? EdgeInsets.zero
+                : const EdgeInsets.fromLTRB(10, 0, 10, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  time,
+                  style: TextStyle(color: palette.muted, fontSize: 12),
+                ),
+                if (DeliveryMark.isShownFor(message)) ...[
+                  const SizedBox(width: 4),
+                  DeliveryMark(message),
+                ],
               ],
             ),
-            const SizedBox(height: 2),
-            Padding(
-              padding: file == null
-                  ? EdgeInsets.zero
-                  : const EdgeInsets.fromLTRB(10, 0, 10, 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    time,
-                    style: TextStyle(color: palette.muted, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.primary
+            .withValues(alpha: found ? 0.16 : 0),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Answerable(
+        onAnswer: onAnswer,
+        onMenu: showMenu,
+        child: Align(
+          alignment: message.outgoing
+              ? AlignmentDirectional.centerEnd
+              : AlignmentDirectional.centerStart,
+          child: Column(
+            crossAxisAlignment: message.outgoing
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              bubble,
+              if (message.reactions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: ReactionsView(
+                    message.reactions,
+                    other: other,
+                    onReact: actions.react(context, message),
                   ),
-                  if (DeliveryMark.isShownFor(message)) ...[
-                    const SizedBox(width: 4),
-                    DeliveryMark(message),
-                  ],
-                ],
-              ),
-            ),
-          ],
+                ),
+            ],
+          ),
         ),
       ),
     );
-    return Answerable(onAnswer: onAnswer, child: bubble);
   }
 }

@@ -1,208 +1,18 @@
 //! Several devices for one person, with a relay made of maps.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+#[path = "common/world.rs"]
+mod world;
 
-use tacita_core::address::{QueueAddress, QueueId, RelayAddress};
-use tacita_core::client::files::{Direction, FileState, Manner, Outcome, Work};
+use std::collections::HashSet;
+
+use tacita_core::client::Event;
+use tacita_core::client::files::{FileState, Manner};
 use tacita_core::client::groups::GroupChange;
-use tacita_core::client::{Chat, Client, Event, Message};
 use tacita_core::content::{CallOutcome, Content, Note};
-use tacita_core::delivery::Envelope;
-use tacita_core::device::Identity;
 use tacita_core::invite::{Code, LinkCode};
-use tacita_core::media::{About, Format, Kind, PartId, Viewing};
-use tacita_core::store::Store;
+use tacita_core::media::{About, Format, Kind, Viewing};
 use tacita_core::{Error, call::CallSecret};
-
-fn relay() -> RelayAddress {
-    RelayAddress::new([1; 32], "relay.example").unwrap()
-}
-
-/// Devices and the relay between them. Those in `off` neither send nor receive.
-#[derive(Default)]
-struct World {
-    clients: Vec<Client>,
-    queues: HashMap<QueueId, VecDeque<Envelope>>,
-    slots: HashMap<QueueAddress, Vec<u8>>,
-    parts: HashMap<PartId, Vec<u8>>,
-    off: HashSet<usize>,
-    /// Nothing is received here for now.
-    late: HashSet<QueueId>,
-    events: Vec<(usize, Event)>,
-}
-
-impl World {
-    fn new(devices: usize) -> Self {
-        let mut world = Self::default();
-        for _ in 0..devices {
-            world.add();
-        }
-        world
-    }
-
-    fn add(&mut self) -> usize {
-        let client = Client::open(Store::in_memory().unwrap()).unwrap();
-        self.clients.push(client);
-        self.clients.len() - 1
-    }
-
-    fn connect(&mut self, a: usize, b: usize) {
-        let invite = self.clients[a].invite(&relay()).unwrap();
-        self.clients[b].accept(&invite, &relay()).unwrap();
-        self.run();
-    }
-
-    /// `new` becomes a device of the same person as `first`.
-    fn link(&mut self, first: usize, new: usize) {
-        self.enter(first, new);
-        self.run();
-        assert!(self.clients[new].link_digits().unwrap().is_none());
-    }
-
-    /// Everything that the owner has to do.
-    fn enter(&mut self, first: usize, new: usize) {
-        let code = self.clients[first].start_linking(&relay()).unwrap();
-        let digits = self.clients[new].link_to(&code, "PC").unwrap();
-        self.run();
-        let candidate = self.clients[first].candidates().unwrap().pop().unwrap();
-        assert_eq!((candidate.code, &*candidate.name), (digits, "PC"));
-        self.clients[first]
-            .approve(candidate.number, "Telefono")
-            .unwrap();
-        self.clients[first].stop_linking().unwrap();
-    }
-
-    fn step(&mut self, device: usize) -> usize {
-        if self.off.contains(&device) {
-            return 0;
-        }
-        let client = &mut self.clients[device];
-        let mut work = 0;
-        for task in client.slot_tasks().unwrap() {
-            if let Some(offer) = &task.offer {
-                let slot = self.slots.entry(task.slot.clone());
-                slot.or_insert(offer.clone());
-            }
-            let held = self.slots.get(&task.slot).map(Vec::as_slice);
-            client.slot_holds(&task, held).unwrap();
-            work += 1;
-        }
-        for direction in [Direction::Up, Direction::Down] {
-            while let Some(transfer) = client.next_transfer(direction, &[]).unwrap() {
-                let outcome = match &transfer.work {
-                    Work::Send(data, _) => {
-                        self.parts.insert(transfer.part, data.clone());
-                        Outcome::Done
-                    }
-                    Work::Fetch => match self.parts.get(&transfer.part) {
-                        Some(part) => Outcome::Fetched(part.clone()),
-                        None => Outcome::Missing,
-                    },
-                    Work::Erase(_) => {
-                        self.parts.remove(&transfer.part);
-                        Outcome::Done
-                    }
-                };
-                client.transferred(&transfer, outcome).unwrap();
-                work += 1;
-            }
-        }
-        while let Some(envelope) = client.next_to_send(&[]).unwrap() {
-            client.sent(envelope.id).unwrap();
-            let queue = self.queues.entry(envelope.to.queue()).or_default();
-            queue.push_back(envelope);
-            work += 1;
-        }
-        for mailbox in client.mailboxes().unwrap() {
-            let queue = mailbox.address().queue();
-            if self.late.contains(&queue) {
-                continue;
-            }
-            while let Some(envelope) = self.queues.entry(queue).or_default().pop_front() {
-                let event = client.receive(queue, envelope.id, &envelope.payload);
-                if let Some(event) = event.unwrap() {
-                    self.events.push((device, event));
-                }
-                work += 1;
-            }
-        }
-        work
-    }
-
-    /// Until nobody has anything left to do. Nothing may be refused.
-    fn run(&mut self) {
-        self.run_freely();
-        for (device, event) in &self.events {
-            if let Event::Refused(error) = event {
-                panic!("device {device} refused an envelope: {error}");
-            }
-        }
-    }
-
-    fn run_freely(&mut self) {
-        self.events.clear();
-        while (0..self.clients.len())
-            .map(|device| self.step(device))
-            .sum::<usize>()
-            > 0
-        {}
-    }
-
-    fn person(&mut self, device: usize) -> Identity {
-        self.clients[device].person().unwrap()
-    }
-
-    /// The chat with someone, as a device sees it. There must be only one.
-    fn chat(&mut self, device: usize, person: usize) -> Chat {
-        let person = self.person(person);
-        let client = &mut self.clients[device];
-        let mut chats = client.chats().unwrap();
-        chats.retain(|chat| {
-            let id = chat.conversation.as_ref();
-            chat.group.is_none() && id.is_some_and(|id| client.peer(id).unwrap() == person)
-        });
-        assert_eq!(chats.len(), 1, "chats of device {device}");
-        chats.remove(0)
-    }
-
-    fn chat_of_pc(&mut self) -> Chat {
-        self.chat(PC, BRUNO)
-    }
-
-    fn group(&mut self, device: usize) -> Chat {
-        let mut chats = self.clients[device].chats().unwrap();
-        chats.retain(|chat| chat.group.is_some());
-        assert_eq!(chats.len(), 1, "groups of device {device}");
-        chats.remove(0)
-    }
-
-    fn write(&mut self, device: usize, person: usize, text: &str) {
-        let chat = self.chat(device, person);
-        self.clients[device].write(chat.queue, text).unwrap();
-    }
-
-    fn history(&mut self, device: usize, chat: &Chat) -> Vec<Message> {
-        let id = chat.conversation.as_ref().unwrap();
-        self.clients[device].history(id, 1000).unwrap()
-    }
-
-    /// `>` before those written by the owner of the device. Notes are left out.
-    fn texts(&mut self, device: usize, chat: &Chat) -> Vec<String> {
-        let history = self.history(device, chat).into_iter();
-        history
-            .filter_map(|message| match message.content.body() {
-                Content::Text(text) if message.outgoing => Some(format!(">{text}")),
-                Content::Text(text) => Some(text.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn with(&mut self, device: usize, person: usize) -> Vec<String> {
-        let chat = self.chat(device, person);
-        self.texts(device, &chat)
-    }
-}
+use world::{World, relay};
 
 fn photo(caption: &str) -> About {
     About {
@@ -213,6 +23,7 @@ fn photo(caption: &str) -> About {
         duration: 0,
         preview: vec![],
         caption: caption.into(),
+        name: String::new(),
     }
 }
 
@@ -611,10 +422,10 @@ fn the_news_can_arrive_before_what_they_are_about() {
     let mut world = anna_has_two();
     let id = world.chat(BRUNO, ANNA).conversation.unwrap();
     let before = {
-        let pc = world.chat_of_pc();
+        let pc = world.chat(PC, BRUNO);
         world.history(PC, &pc).len()
     };
-    let queue = world.chat_of_pc().queue;
+    let queue = world.chat(PC, BRUNO).queue;
     world.late.insert(queue);
     let call = |world: &mut World| {
         let secret = CallSecret::new().unwrap();
@@ -641,7 +452,7 @@ fn the_news_can_arrive_before_what_they_are_about() {
     assert_eq!(world.clients[ANNA].open_once(once).unwrap(), [1, 2, 3]);
     world.clients[ANNA].mark_read(phone.queue).unwrap();
     world.run();
-    let pc = world.chat_of_pc();
+    let pc = world.chat(PC, BRUNO);
     assert_eq!(world.history(PC, &pc).len(), before);
 
     world.late.clear();
@@ -649,7 +460,7 @@ fn the_news_can_arrive_before_what_they_are_about() {
     let rings =
         |(device, event): &(usize, Event)| *device == PC && matches!(event, Event::Call(..));
     assert!(!world.events.iter().any(rings));
-    let pc = world.chat_of_pc();
+    let pc = world.chat(PC, BRUNO);
     assert_eq!(pc.unread, 0);
     let new = world.history(PC, &pc).split_off(before);
     assert_eq!(new.len(), 2);

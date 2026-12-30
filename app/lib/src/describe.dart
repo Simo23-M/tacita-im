@@ -19,8 +19,10 @@ String describePreview(ChatMessage message, Strings strings) {
   }
   final text = switch (message) {
     ChatMessage(later: true) => strings.laterMessage,
+    ChatMessage(deleted: true) => strings.deletedMessage,
     ChatMessage(spent: true) ||
     ChatMessage(file: ChatFile(once: _?)) => strings.oncePhoto,
+    ChatMessage(file: ChatFile(name: final name && != ''), text: '') => name,
     ChatMessage(:final file?, text: '') => describeFile(file.kind, strings),
     _ => message.text,
   };

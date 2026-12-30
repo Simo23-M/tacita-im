@@ -15,6 +15,7 @@ import 'package:tacita/src/file_view.dart';
 import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
 import 'package:tacita/src/quote.dart';
+import 'package:tacita/src/reactions.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/screens/group.dart';
 import 'package:tacita/src/screens/once.dart';
@@ -180,6 +181,29 @@ void main() {
       'ciao da Alice',
     );
 
+    // Bob reacts, sends a document and takes back a message.
+    await bob.react(chat: chat, message: messages.first.number, emoji: '👍');
+    await waitFor(find.byType(ReactionsView));
+    await bob.sendFile(
+      chat: chat,
+      draft: await bob.prepareDocument(name: 'conto.pdf', data: [1, 2, 3]),
+      caption: '',
+    );
+    await waitFor(find.text('conto.pdf'));
+    await bob.send(chat: chat, text: 'sbagliato');
+    await waitFor(find.text('sbagliato'));
+    final wrong = (await bob.messages(chat: chat, limit: 1)).single;
+    await bob.deleteMessage(
+      chat: chat,
+      message: wrong.number,
+      everywhere: true,
+    );
+    final gone = DateTime.now().add(const Duration(seconds: 20));
+    while (find.text('sbagliato').evaluate().isNotEmpty) {
+      if (DateTime.now().isAfter(gone)) fail('it was not deleted');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
     // A photo that can be opened once, and then exists nowhere.
     final secret = File('../media/tests/samples/halves.heic');
     await bob.sendFile(
@@ -229,11 +253,14 @@ void main() {
     expect((draft.kind, draft.width), (FileKind.photo, 300));
     await bob.sendFile(chat: chat, draft: draft, caption: 'il mare');
     await waitFor(find.text('il mare'));
-    ChatFile arrived() => tester.widget<FileView>(find.byType(FileView)).file;
+    final photo = find.byWidgetPredicate(
+      (it) => it is FileView && it.file.kind == FileKind.photo,
+    );
+    ChatFile arrived() => tester.widget<FileView>(photo).file;
     while (arrived().state != FileState.here) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.tap(find.byType(FileView));
+    await tester.tap(photo);
     await waitFor(find.byType(ViewerScreen));
     final shownPhoto = find.descendant(
       of: find.byType(ViewerScreen),
@@ -319,7 +346,10 @@ void main() {
     await tester.pumpAndSettle();
     final shown = tester
         .widgetList<SelectableText>(find.byType(SelectableText))
-        .map((text) => text.data!.split(RegExp(r'\s+')).join(' '));
+        .map(
+          (text) =>
+              text.textSpan!.toPlainText().split(RegExp(r'\s+')).join(' '),
+        );
     expect(shown, containsAllInOrder([codes.theirs, codes.yours]));
 
     // Bob's camera sees the code on Alice's screen, and his device compares.
@@ -426,11 +456,7 @@ void main() {
     });
     await bob.deleteChat(chat: group);
     await untilBob(() async => inGroup.evaluate().isEmpty ? true : null);
-    await tester.dragUntilVisible(
-      find.byType(OutlinedButton).last,
-      find.byType(PageList),
-      const Offset(0, -100),
-    );
+    await tester.drag(find.byType(PageList), const Offset(0, -2000));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();

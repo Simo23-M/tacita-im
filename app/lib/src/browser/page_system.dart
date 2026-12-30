@@ -30,12 +30,21 @@ const _most = 64 * 1024 * 1024;
 Future<Object?> _answer(MethodCall call) async {
   switch (call.method) {
     case 'openLink':
-      final page = web.window.open(call.arguments as String, '_blank');
-      return page != null;
+      web.HTMLAnchorElement()
+        ..href = call.arguments as String
+        ..target = '_blank'
+        // The other page can learn nothing about this one, or change it.
+        ..rel = 'noopener noreferrer'
+        ..click();
+      return true;
     case 'describe':
       return web.window.navigator.userAgent;
+    // Videos must be made smaller first, which only the device can do.
     case 'pick':
-      return _pick();
+      return (await _choose('image/*'))?.data;
+    case 'pickFile':
+      final file = await _choose('');
+      return file == null ? null : {'name': file.name, 'data': file.data};
     case 'saveFile':
       final arguments = call.arguments as Map;
       _save(arguments['name'] as String, arguments['data'] as Uint8List);
@@ -48,12 +57,12 @@ Future<Object?> _answer(MethodCall call) async {
   }
 }
 
-/// Videos must be made smaller first, which only the device can do.
-Future<Uint8List?> _pick() async {
+/// Asks for a file of a type, or of any.
+Future<({String name, Uint8List data})?> _choose(String type) async {
   final chosen = Completer<web.File?>();
   final input = web.HTMLInputElement()
     ..type = 'file'
-    ..accept = 'image/*';
+    ..accept = type;
   void choose() {
     if (!chosen.isCompleted) chosen.complete(input.files?.item(0));
   }
@@ -65,7 +74,8 @@ Future<Uint8List?> _pick() async {
   final file = await chosen.future;
   if (file == null) return null;
   if (file.size > _most) throw PlatformException(code: 'too-large');
-  return (await file.arrayBuffer().toDart).toDart.asUint8List();
+  final data = (await file.arrayBuffer().toDart).toDart.asUint8List();
+  return (name: file.name, data: data);
 }
 
 String _url(Uint8List data, String type) => web.URL.createObjectURL(

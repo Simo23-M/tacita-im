@@ -130,6 +130,7 @@ void System::OnCall(FlMethodChannel* channel, FlMethodCall* call,
   GtkWindow* window =
       gtk_application_get_active_window(GTK_APPLICATION(self->application_));
   if (method == "pick") return Pick(window, call);
+  if (method == "pickFile") return PickAny(window, call);
   if (method == "saveFile") return SaveFile(window, call);
   g_autoptr(FlMethodResponse) response =
       self->Handle(method, fl_method_call_get_args(call));

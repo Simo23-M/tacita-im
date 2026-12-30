@@ -71,7 +71,8 @@ renews its keys, which happens as people write, if the attacker only listened
 - **Hiding a device's IP address from its own relay.** People who need that can
   use a VPN, or Tor through the app's SOCKS5 proxy setting.
 - **An unlocked or malware-infected device.**
-- **Recipients** who screenshot, copy or forward.
+- **Recipients** who screenshot, copy or forward, or whose app has been modified to ignore
+  that a message was [deleted](adr/0043-acts.md).
 - **Legal or physical coercion** to unlock a device.
 - **Availability:** a hostile server can refuse to deliver. It cannot do so
   without the missing messages eventually being noticeable.

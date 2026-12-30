@@ -7,6 +7,7 @@
 //! What number to choose says what older versions do with it. They ignore those up to 63,
 //! and show those from 64 to 127 as a message that they cannot read.
 
+use crate::act::Act;
 use crate::call::{CallSecret, RoomId};
 use crate::device::groups::Owner;
 use crate::device::{ConversationId, Identity, SIGNATURE_LEN};
@@ -30,6 +31,7 @@ const PICTURE: u8 = 10;
 const OWNER: u8 = 11;
 const CIRCLE: u8 = 12;
 const CIRCLE_JOIN: u8 = 13;
+const ACT: u8 = 14;
 const REPLY: u8 = 64;
 const ONCE: u8 = 65;
 /// Those still free for messages of later versions.
@@ -46,6 +48,8 @@ pub(crate) const GROUP_CALL_RECORD: u8 = 130;
 const LATER: u8 = 131;
 /// The same.
 const SPENT: u8 = 132;
+/// The same.
+const DELETED: u8 = 133;
 
 /// The first byte of a call: between two people, or in a group.
 const PAIR: u8 = 0;
@@ -113,6 +117,8 @@ pub enum Content {
     Circle(ConversationId),
     /// The recipient can let the sender into it, with this key package.
     CircleJoin(ConversationId, Vec<u8>),
+    /// The sender does something with a message of this chat. See ADR 0043.
+    Act(MessageId, Act),
     /// A text or a file that answers another message of the same chat. Only its id: each
     /// device shows what it has itself, so nobody can put words in the mouth of others.
     Reply(MessageId, Box<Content>),
@@ -123,6 +129,9 @@ pub enum Content {
     /// What remains of a file that could be opened once. Never sent: each device writes its
     /// own.
     Spent(Kind),
+    /// What remains of a message that its author has deleted. Never sent: each device writes
+    /// its own.
+    Deleted,
     /// How a call went. Never sent: each device writes its own.
     CallRecord(CallOutcome),
     /// The same for a call in a group.
@@ -197,6 +206,15 @@ impl Content {
         }
     }
 
+    /// Whether it is something that a person says: it can be answered, and all the rest that
+    /// is done with messages.
+    pub fn is_said(&self) -> bool {
+        matches!(
+            self.body(),
+            Self::Text(_) | Self::Media(_) | Self::Once(..) | Self::Spent(_) | Self::Later
+        )
+    }
+
     /// The message that this one answers.
     pub fn answers(&self) -> Option<MessageId> {
         match self {
@@ -267,6 +285,7 @@ impl Content {
             ),
             Self::Circle(group) => (CIRCLE, group.as_bytes().to_vec()),
             Self::CircleJoin(group, key_package) => (CIRCLE_JOIN, about_group(group, key_package)),
+            Self::Act(id, act) => (ACT, [&id.0[..], &act.encode()].concat()),
             Self::Reply(id, body) => (REPLY, [&id.0[..], &body.encode()].concat()),
             Self::Once(media, viewing) => (
                 ONCE,
@@ -274,6 +293,7 @@ impl Content {
             ),
             Self::Later => (LATER, Vec::new()),
             Self::Spent(kind) => (SPENT, vec![kind.number()]),
+            Self::Deleted => (DELETED, Vec::new()),
             Self::CallRecord(outcome) => (CALL_RECORD, outcome.encode()),
             Self::GroupCallRecord(call) => (GROUP_CALL_RECORD, call.encode()),
             Self::Note(note) => (NOTE, note.encode()),
@@ -336,6 +356,10 @@ impl Content {
                 let (group, key_package) = read_group(data)?;
                 Ok(Self::CircleJoin(group, key_package.to_vec()))
             }
+            ACT => {
+                let (id, act) = data.split_first_chunk().ok_or(Error::Malformed)?;
+                Ok(Self::Act(MessageId(*id), Act::decode(act)?))
+            }
             REPLY => {
                 let (id, body) = data.split_first_chunk().ok_or(Error::Malformed)?;
                 // Before reading it: one inside the other they could fill the stack.
@@ -372,6 +396,8 @@ impl Content {
                     .ok_or(Error::Damaged),
                 _ => Err(Error::Malformed),
             },
+            DELETED if data.is_empty() => Ok(Self::Deleted),
+            DELETED => Err(Error::Malformed),
             CALL_RECORD => CallOutcome::decode(data).map(Self::CallRecord),
             GROUP_CALL_RECORD => PastGroupCall::decode(data).map(Self::GroupCallRecord),
             NOTE => Ok(Self::Note(Note::decode(data)?)),
@@ -478,6 +504,13 @@ fn read_prefixed(data: &[u8]) -> Result<(&[u8], &[u8])> {
 /// A name that is safe to show in one line: short, and without the invisible characters
 /// that could change how the text around it looks.
 pub fn clean_name(name: &str) -> String {
+    let visible: String = visible(name).collect();
+    let short: String = visible.trim().chars().take(MAX_NAME).collect();
+    short.trim_end().to_owned()
+}
+
+/// Without the characters described above.
+pub(crate) fn visible(text: &str) -> impl Iterator<Item = char> {
     let invisible = |c: char| {
         c.is_control()
             || matches!(
@@ -486,9 +519,7 @@ pub fn clean_name(name: &str) -> String {
             )
             || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}')
     };
-    let visible: String = name.chars().filter(|&c| !invisible(c)).collect();
-    let short: String = visible.trim().chars().take(MAX_NAME).collect();
-    short.trim_end().to_owned()
+    text.chars().filter(move |&c| !invisible(c))
 }
 
 fn read_text(data: &[u8]) -> Result<&str> {
@@ -541,6 +572,8 @@ mod tests {
             check(Content::Reply(ids[0], Box::new(body)));
         }
         check(Content::Later);
+        check(Content::Deleted);
+        check(Content::Act(ids[0], Act::React("🌊".into())));
         let room = RoomId::new().unwrap();
         check(Content::GroupCall(room));
         for (over, talked) in [(false, 0), (true, 70_000)] {
@@ -590,7 +623,7 @@ mod tests {
     /// What a version from before them does not show, and what it says that it cannot show.
     #[test]
     fn numbers_say_what_older_versions_do() {
-        for kind in [ARRIVED, PICTURE] {
+        for kind in [ARRIVED, PICTURE, ACT] {
             assert!(kind < 64);
         }
         for kind in [REPLY, ONCE, FIRST_LATER, LAST_LATER] {
@@ -619,6 +652,10 @@ mod tests {
         assert_eq!(error(&[REPLY, 1, 2]), Some(Error::Malformed));
         assert_eq!(error(&[ARRIVED, 1, 2]), Some(Error::Malformed));
         assert_eq!(error(&[SPENT]), Some(Error::Malformed));
+        assert_eq!(error(&[DELETED, 1]), Some(Error::Malformed));
+        assert_eq!(error(&[ACT, 1]), Some(Error::Malformed));
+        let later = [&[ACT][..], &[0; 16], &[99]].concat();
+        assert_eq!(error(&later), Some(Error::Unsupported));
         assert_eq!(error(&[CALL]), Some(Error::Malformed));
         assert_eq!(error(&[CALL, PAIR, 1]), Some(Error::Malformed));
         assert_eq!(error(&[CALL, GROUP, 1]), Some(Error::Malformed));

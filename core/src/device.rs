@@ -28,12 +28,12 @@ use std::fmt;
 
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
-    BasicCredential, Capabilities, CapabilitiesPolicy, Ciphersuite, CreationFromExternalError,
-    CredentialWithKey, ExtensionType, GroupId, KeyPackage, KeyPackageIn, LeafNode, LeafNodeIndex,
-    LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig,
-    MlsMessageBodyIn, MlsMessageIn, MlsMessageOut, OpenMlsProvider, ProcessMessageError,
-    ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome, Welcome,
-    WelcomeError,
+    BasicCredential, Capabilities, CapabilitiesPolicy, Ciphersuite, CommitBuilderStageError,
+    CreationFromExternalError, CredentialWithKey, ExtensionType, GroupId, KeyPackage, KeyPackageIn,
+    LeafNode, LeafNodeIndex, LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
+    OpenMlsProvider, ProcessMessageError, ProcessedMessageContent, ProtocolMessage,
+    ProtocolVersion, SelfUpdateError, StagedWelcome, Welcome, WelcomeError,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
@@ -441,7 +441,7 @@ impl<'a> Device<'a> {
     fn renew(&self, conversation: &ConversationId, group: &mut MlsGroup) -> Result<()> {
         let renewal = group
             .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
-            .map_err(|_| Error::Crypto("renew keys"))?;
+            .map_err(renewal_error)?;
         // At once, without asking anyone: in this epoch nobody else can.
         group
             .merge_pending_commit(&self.provider)
@@ -554,6 +554,17 @@ fn welcome_error(error: WelcomeError<rusqlite::Error>) -> Error {
             error.into()
         }
         _ => Error::Rejected,
+    }
+}
+
+/// So that a full disk is called by its name.
+fn renewal_error(error: SelfUpdateError<rusqlite::Error>) -> Error {
+    match error {
+        SelfUpdateError::StorageError(error)
+        | SelfUpdateError::CommitBuilderStageError(CommitBuilderStageError::KeyStoreError(error)) => {
+            error.into()
+        }
+        _ => Error::Crypto("renew keys"),
     }
 }
 

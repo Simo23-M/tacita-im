@@ -43,6 +43,10 @@ fn connected() -> (Client, Client, ConversationId) {
     assert!(receive(&mut alice, &envelopes[0]).is_none());
     let connected = Event::Connected(conversation.clone());
     assert!(receive(&mut alice, &envelopes[1]) == Some(connected));
+    // Alice says that it was she who had made it.
+    for envelope in sent_by(&mut alice) {
+        receive(&mut bob, &envelope);
+    }
     (alice, bob, conversation)
 }
 

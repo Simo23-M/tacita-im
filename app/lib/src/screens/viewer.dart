@@ -109,4 +109,6 @@ class ViewerScreen extends StatelessWidget {
   FileFormat.mp4 => ('mp4', 'video/mp4'),
   FileFormat.m4A => ('m4a', 'audio/mp4'),
   FileFormat.ogg => ('ogg', 'audio/ogg'),
+  // Documents have a name of their own.
+  FileFormat.unknown => ('bin', 'application/octet-stream'),
 };

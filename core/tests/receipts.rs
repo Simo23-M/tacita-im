@@ -206,6 +206,7 @@ fn only_messages_of_the_same_chat_can_be_answered() {
         duration: 0,
         preview: Vec::new(),
         caption: String::new(),
+        name: String::new(),
     };
     ann.send_file(&chat, about, b"x", Manner::default())
         .unwrap();

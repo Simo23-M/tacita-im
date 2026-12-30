@@ -37,9 +37,15 @@ void main() {
       size: 4,
       preview: Uint8List.fromList([1, 2, 3]),
       once: 10,
+      name: 'a.pdf',
     );
     final message = ChatMessage(
       number: 5000000001,
+      known: true,
+      deleted: true,
+      reactions: const [
+        Reaction(emoji: '👍', count: 2, yours: true, people: ['Bob']),
+      ],
       quote: const Quote(
         number: 9,
         author: 'Dan',
@@ -83,6 +89,8 @@ void main() {
         mustWait: true,
         picture: 'tag',
         unread: 9,
+        answered: true,
+        mutedUntil: 5000000002,
         last: message,
       ),
       const CodeInfo(host: 'h', kind: CodeKind.publicId),
@@ -97,6 +105,7 @@ void main() {
         height: 2,
         duration: 3,
         reduced: true,
+        name: 'b',
         preview: Uint8List(1),
         data: Uint8List(70000),
       ),
@@ -135,8 +144,11 @@ void main() {
     expect(read.file!.message, 5000000000);
     expect(read.file!.preview, [1, 2, 3]);
     expect((read.number, read.quote), (message.number, message.quote));
+    expect(read.reactions.single.people, ['Bob']);
+    expect((read.known, read.deleted), (true, true));
     expect((read.spent, read.later, read.arrived), (true, true, true));
     expect((again[2]! as ChatSummary).company, company);
+    expect((again[2]! as ChatSummary).mutedUntil, 5000000002);
     expect(again.whereType<GroupInfo>().single.members.single.theirName, 'a');
   });
 

@@ -7,6 +7,7 @@ import '../badge.dart';
 import '../confirm.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../mute.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
@@ -261,6 +262,10 @@ class _GroupScreenState extends State<GroupScreen> {
             Expanded(
               child: PageList(
                 children: [
+                  if (chat != null && !closed) ...[
+                    MuteTile(chat),
+                    const SizedBox(height: 24),
+                  ],
                   if (group != null && group.members.isNotEmpty && !closed) ...[
                     if (group.changing)
                       Padding(

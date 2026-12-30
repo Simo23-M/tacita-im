@@ -12,6 +12,9 @@
 // already made smaller.
 void Pick(GtkWindow* window, FlMethodCall* call);
 
+// Answers with the name and the content of any file, or null.
+void PickAny(GtkWindow* window, FlMethodCall* call);
+
 // Writes `data` where the person chooses. Answers whether it was done. The
 // arguments are `name`, which is only proposed, and `data`.
 void SaveFile(GtkWindow* window, FlMethodCall* call);

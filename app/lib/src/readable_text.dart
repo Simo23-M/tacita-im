@@ -1,17 +1,27 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../l10n/strings.dart';
-
 /// Text to read, which can also be selected and copied.
 class ReadableText extends StatelessWidget {
-  const ReadableText(this.text, {this.style, this.onAnswer, super.key});
+  ReadableText(String text, {TextStyle? style, Key? key})
+    : this.rich(
+        TextSpan(text: text),
+        style: style,
+        key: key,
+      );
 
-  final String text;
+  const ReadableText.rich(
+    this.span, {
+    this.style,
+    this.offers = const {},
+    super.key,
+  });
+
+  final TextSpan span;
   final TextStyle? style;
 
-  /// Offered beside copying, if present.
-  final VoidCallback? onAnswer;
+  /// Offered beside copying: names, and what they do at a point of the screen.
+  final Map<String, void Function(Offset)> offers;
 
   @override
   Widget build(BuildContext context) => kIsWeb
@@ -23,10 +33,10 @@ class ReadableText extends StatelessWidget {
             area.contextMenuButtonItems,
             area.hideToolbar,
           ),
-          child: Text(text, style: style),
+          child: Text.rich(span, style: style),
         )
-      : SelectableText(
-          text,
+      : SelectableText.rich(
+          span,
           style: style,
           contextMenuBuilder: (context, field) => _menu(
             context,
@@ -44,12 +54,12 @@ class ReadableText extends StatelessWidget {
   ) => AdaptiveTextSelectionToolbar.buttonItems(
     anchors: anchors,
     buttonItems: [
-      if (onAnswer case final onAnswer?)
+      for (final MapEntry(key: label, value: action) in offers.entries)
         ContextMenuButtonItem(
-          label: Strings.of(context).reply,
+          label: label,
           onPressed: () {
             hide();
-            onAnswer();
+            action(anchors.primaryAnchor);
           },
         ),
       ...usual,

@@ -185,8 +185,10 @@ fn left(sent: u32, received: u32) -> u32 {
 
 /// The messages in a chat: from this device, and from the other side.
 fn count(db: &Transaction, conversation: &ConversationId) -> Result<(u32, u32)> {
-    let sql = "SELECT count(*) FILTER (WHERE outgoing), count(*) FILTER (WHERE NOT outgoing)
-               FROM messages WHERE conversation = ?1 AND NOT note";
+    let sql = "SELECT gone_ours + count(*) FILTER (WHERE outgoing),
+                      gone_theirs + count(*) FILTER (WHERE NOT outgoing)
+               FROM conversations LEFT JOIN messages ON conversation = conversations.id AND NOT note
+               WHERE conversations.id = ?1";
     Ok(db.sql.query_row(sql, [conversation.as_bytes()], |row| {
         Ok((row.get(0)?, row.get(1)?))
     })?)

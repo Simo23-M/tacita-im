@@ -166,6 +166,9 @@ impl Client {
             // from later is of two people who have asked each other.
             let name = end_chats(db, &stranger.identity, stranger.time + 1)?;
             let (queue, conversation) = accept(db, &invite, invite.destination.address().relay())?;
+            // It was made for this device.
+            let sql = "UPDATE conversations SET answered = 1 WHERE id = ?1";
+            db.sql.execute(sql, [conversation.as_bytes()])?;
             let sql = "UPDATE conversations SET peer_name = ?2 WHERE id = ?1";
             db.sql
                 .execute(sql, params![conversation.as_bytes(), stranger.name])?;

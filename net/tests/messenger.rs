@@ -429,9 +429,12 @@ fn messages_beyond_the_limits_leave_later() {
 }
 
 /// Waits until the last message of the first chat has arrived on the other device.
+#[track_caller]
 fn wait_arrived(user: &User) {
-    user.wait(|update| matches!(update, Update::Received(Event::Arrived(_))).then_some(()));
-    assert_eq!(user.chats()[0].last.as_ref().unwrap().arrived, Some(true));
+    user.wait_until(|user| {
+        let last = user.chats().swap_remove(0).last;
+        last.is_some_and(|message| message.arrived == Some(true))
+    });
 }
 
 #[test]
@@ -451,6 +454,27 @@ fn receipts_and_answers_leave_by_themselves() {
     wait_arrived(&alice);
     let answer = bob.chats()[0].last.clone().unwrap().content;
     assert!(*answer.body() == Content::Text("sì".into()));
+}
+
+#[test]
+fn acts_leave_by_themselves() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    bob.send(0, "oops");
+    alice.wait_text();
+    wait_arrived(&bob);
+    let last = |user: &User| user.chats().swap_remove(0).last.unwrap();
+    let (theirs, ours) = (last(&alice), last(&bob));
+    let conversation = |user: &User| user.chats().swap_remove(0).conversation.unwrap();
+    let chat = conversation(&alice);
+    let react = |client: &mut Client| client.react(&chat, theirs.number, "👍");
+    alice.messenger.change(react).unwrap();
+    bob.wait_until(|bob| last(bob).reactions.len() == 1);
+    let chat = conversation(&bob);
+    let delete = |client: &mut Client| client.delete_message(&chat, ours.number);
+    bob.messenger.change(delete).unwrap();
+    alice.wait_until(|alice| last(alice).content == Content::Deleted);
 }
 
 #[test]
