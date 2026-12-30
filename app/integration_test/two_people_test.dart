@@ -77,6 +77,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    /// Deleting takes a moment, and only then does the screen close.
+    Future<void> waitUntilGone(Finder finder) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (finder.evaluate().isNotEmpty) {
+        if (DateTime.now().isAfter(end)) fail('never went away: $finder');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+    }
+
     /// Without waiting for the end of movements: a call never stops counting.
     Future<void> waitForIcon(IconData icon) async {
       final end = DateTime.now().add(const Duration(seconds: 20));
@@ -507,7 +517,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
-    expect(find.text('Mare'), findsNothing);
+    await waitUntilGone(find.text('Mare'));
     await tester.tap(find.text('Bob'));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.info_outline));
@@ -524,7 +534,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
-    expect(find.text('Bob'), findsNothing);
+    await waitUntilGone(find.text('Bob'));
     final limit = DateTime.now().add(const Duration(seconds: 20));
     while ((await bob.chats()).single.state != ChatState.closed) {
       if (DateTime.now().isAfter(limit)) fail('Bob was never told');
