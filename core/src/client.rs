@@ -33,6 +33,7 @@ pub mod search;
 pub mod stickers;
 pub mod timer;
 mod trust;
+pub mod wallpaper;
 
 use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
@@ -59,6 +60,7 @@ use files::FileState;
 use groups::Membership;
 use place::Place;
 use profile::PictureTag;
+use wallpaper::Wallpaper;
 
 /// Longest text accepted, in bytes, so that the envelope fits the relay's limit.
 const MAX_TEXT: usize = 32 * 1024;
@@ -201,6 +203,8 @@ pub struct Chat {
     pub muted: Option<SystemTime>,
     /// Where its owner keeps it.
     pub place: Place,
+    /// What its owner sees behind the messages, if anything.
+    pub wallpaper: Option<Wallpaper>,
     /// Whether an unread message mentions its owner.
     pub mentioned: bool,
     /// Set until [`Client::mark_read`].
@@ -332,7 +336,7 @@ impl Client {
                                AND conversation = conversations.id AND NOT outgoing AND NOT note),
                               own_name, coalesce(peer_name, ''), groups.name,
                               peer_identity IN (SELECT identity FROM verified),
-                              company, believed > ?1, blocked, asked IS NOT NULL, tag,
+                              company, believed > ?1, blocked, asked IS NOT NULL, pictures.tag,
                               coalesce(answered, 1), muted, coalesce(lasting, 0), place,
                               EXISTS (SELECT 1 FROM messages WHERE number > seen AND mentioned
                                       AND conversation = conversations.id),
@@ -340,10 +344,12 @@ impl Client {
                               (SELECT count(*) FROM messages WHERE revised
                                AND conversation = conversations.id),
                               (SELECT max(number) FROM messages WHERE revised
-                               AND conversation = conversations.id)
+                               AND conversation = conversations.id),
+                              design, wallpapers.tag
                        FROM mailboxes LEFT JOIN conversations ON conversations.mailbox = queue
                        LEFT JOIN groups ON groups.mailbox = queue AND kind IN (0, 3)
                        LEFT JOIN pictures ON pictures.conversation = conversations.id
+                       LEFT JOIN wallpapers ON wallpapers.mailbox = queue
                        WHERE queue NOT IN (SELECT mailbox FROM inner_mailboxes)
                        ORDER BY mailboxes.rowid";
             db.sql
@@ -373,6 +379,7 @@ impl Client {
                         muted: until(row.get(16)?),
                         lasting: NonZeroU32::new(row.get(17)?),
                         place: Place::default(),
+                        wallpaper: wallpaper::read(row.get(23)?, row.get(24)?),
                         mentioned: row.get(19)?,
                         revised: match row.get(22)? {
                             Some(last) => Some(Revised {

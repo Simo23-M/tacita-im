@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use tacita_media::{
-    AVATAR_SIDE, Error, Format, Frames, MAX_AVATAR, MAX_PREVIEW, PHOTO_SIDE, PREVIEW_SIDE,
-    Prepared, Size, avatar, avatar_pixels, prepare_pixels, sticker, view,
+    AVATAR_SIDE, Error, Format, Frames, MAX_AVATAR, MAX_PREVIEW, MAX_WALLPAPER, PHOTO_SIDE,
+    PREVIEW_SIDE, Prepared, Size, WALLPAPER_SIDE, avatar, avatar_pixels, prepare_pixels, sticker,
+    view, wallpaper, wallpaper_pixels,
 };
 
 const SECRET: &[u8] = b"45.4642N 9.1900E";
@@ -185,6 +186,22 @@ fn the_heaviest_picture_of_a_person_fits_in_an_envelope() {
     let pixels = [0, 0, 0, 0].repeat(300 * 200);
     let made = avatar_pixels(300, 200, pixels).unwrap();
     assert_eq!((made.width, made.height), (200, 200));
+}
+
+#[test]
+fn a_photo_behind_a_chat_is_clean_still_and_not_too_heavy() {
+    let photo = with_exif(&write(&halves(3000, 1000), ImageFormat::Jpeg));
+    let made = wallpaper(&photo).unwrap();
+    // It also says that it must be turned.
+    assert_eq!((made.width, made.height), (640, WALLPAPER_SIDE));
+    assert!(hides_nothing(&made.data) && made.preview.is_empty());
+    let still = wallpaper(&moving_gif()).unwrap();
+    assert_eq!((still.format, still.animated), (Format::Jpeg, false));
+    let heavy = wallpaper(&noise(WALLPAPER_SIDE)).unwrap();
+    assert!((1..=MAX_WALLPAPER).contains(&heavy.data.len()));
+    let pixels = [9, 9, 9, 255].repeat(30 * 20);
+    let made = wallpaper_pixels(30, 20, pixels).unwrap();
+    assert_eq!((made.width, made.height), (30, 20));
 }
 
 #[test]

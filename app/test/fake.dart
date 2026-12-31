@@ -197,6 +197,7 @@ class FakeTacita implements Tacita {
         mutedUntil: muted[chat.id],
         lasting: lasting[chat.id] ?? 0,
         place: places[chat.id] ?? Place.listed,
+        wallpaper: wallpapers[chat.id],
         mentioned: mentioned.contains(chat.id),
         revised: revised[chat.id],
         restored: restoredChats.contains(chat.id),
@@ -227,6 +228,32 @@ class FakeTacita implements Tacita {
     _answer(null);
     places[chat] = place;
   }
+
+  /// What is behind the messages of each chat.
+  final wallpapers = <String, Wallpaper>{};
+
+  @override
+  Future<void> setWallpaper({required String chat, String? design}) async {
+    _answer(null);
+    design == null
+        ? wallpapers.remove(chat)
+        : wallpapers[chat] = Wallpaper(design: design);
+  }
+
+  @override
+  Future<void> setWallpaperPhoto({
+    required String chat,
+    required List<int> photo,
+  }) async {
+    _answer(null);
+    wallpapers[chat] = Wallpaper(photo: 'photo of ${photo.length}');
+  }
+
+  @override
+  Future<Picture?> wallpaperPhoto({
+    required String chat,
+    required int side,
+  }) async => wallpapers[chat]?.photo == null ? null : _picture;
 
   /// The questions asked, with their answers and whether many can be chosen.
   final polls = <(String, List<String>, bool)>[];
@@ -1314,6 +1341,10 @@ class _Page extends RemoteTacita {
   @override
   Future<Picture?> chatPicture({required String chat, required int side}) =>
       _fake.chatPicture(chat: chat, side: side);
+
+  @override
+  Future<Picture?> wallpaperPhoto({required String chat, required int side}) =>
+      _fake.wallpaperPhoto(chat: chat, side: side);
 
   @override
   Future<Animation?> animation({required int message, required int side}) =>

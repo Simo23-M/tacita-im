@@ -14,6 +14,7 @@ import '../readable_text.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import '../wallpaper.dart';
 import 'chats.dart';
 import 'compare.dart';
 import 'find.dart';
@@ -75,6 +76,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
               if (state == ChatState.ready) LastingTile(chat),
             ],
             if (chat != null && chat.last != null) FindTile(chat),
+            if (chat != null) WallpaperTile(chat),
             if (chat != null) const SizedBox(height: 24),
             // Of a copy only the words are to be believed: anyone can write one.
             if (chat?.restored ?? false)

@@ -16,8 +16,9 @@ use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 use crate::{
-    AVATAR_SIDE, Error, Format, MAX_AVATAR, MAX_PREVIEW, MAX_THEIRS, PHOTO_SIDE, PREVIEW_SIDE,
-    Picture, Prepared, Result, STICKER_SIDE, Size, animation, chosen, fit, webp,
+    AVATAR_SIDE, Error, Format, MAX_AVATAR, MAX_PREVIEW, MAX_THEIRS, MAX_WALLPAPER, PHOTO_SIDE,
+    PREVIEW_SIDE, Picture, Prepared, Result, STICKER_SIDE, Size, WALLPAPER_SIDE, animation, chosen,
+    fit, webp,
 };
 
 /// Makes a picture chosen by this device's owner ready to be sent. One that moves stays
@@ -71,6 +72,30 @@ fn square(image: DynamicImage) -> Result<Prepared> {
         height: image.height(),
         reduced: false,
         data: jpeg_within(&image, &[85, 70, 50, 30, 10], MAX_AVATAR)?.ok_or(Error::TooLarge)?,
+        preview: Vec::new(),
+    })
+}
+
+/// Makes a photo to keep behind the messages of a chat, as a JPEG with nothing hidden in it. Of
+/// one that moves, the first moment.
+pub fn wallpaper(data: &[u8]) -> Result<Prepared> {
+    behind(chosen::read(data)?)
+}
+
+/// The same as [`prepare_pixels`] for [`wallpaper`].
+pub fn wallpaper_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepared> {
+    behind(from_samples(width, height, 4, pixels)?)
+}
+
+fn behind(image: DynamicImage) -> Result<Prepared> {
+    let image = on_white(shrink(image, WALLPAPER_SIDE));
+    Ok(Prepared {
+        format: Format::Jpeg,
+        animated: false,
+        width: image.width(),
+        height: image.height(),
+        reduced: false,
+        data: jpeg_within(&image, &[82, 65, 45, 25, 10], MAX_WALLPAPER)?.ok_or(Error::TooLarge)?,
         preview: Vec::new(),
     })
 }

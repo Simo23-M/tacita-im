@@ -20,7 +20,10 @@ mod webp;
 
 pub use animation::Frames;
 pub use recording::{BARS, is_video, video, voice};
-pub use still::{avatar, avatar_pixels, prepare, prepare_pixels, sticker, sticker_pixels, view};
+pub use still::{
+    avatar, avatar_pixels, prepare, prepare_pixels, sticker, sticker_pixels, view, wallpaper,
+    wallpaper_pixels,
+};
 
 /// Longest side of a photo that is sent with [`Size::Usual`], in pixels.
 pub const PHOTO_SIDE: u32 = 2048;
@@ -35,6 +38,11 @@ pub const MAX_PREVIEW: usize = 16 * 1024;
 pub const AVATAR_SIDE: u32 = 256;
 /// The largest, in bytes: the same as `MAX_PICTURE` in `tacita_core::content`.
 pub const MAX_AVATAR: usize = 24 * 1024;
+
+/// Longest side of a photo behind the messages of a chat, in pixels.
+pub const WALLPAPER_SIDE: u32 = 1920;
+/// The largest, in bytes: the same as in `tacita_core::client::wallpaper`.
+pub const MAX_WALLPAPER: usize = 1024 * 1024;
 
 /// Most pixels in a photo of this device's owner. It has to fit in memory.
 const MAX_OWN: u64 = 64_000_000;

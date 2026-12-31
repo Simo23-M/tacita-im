@@ -52,3 +52,4 @@ add a new record that supersedes the old one.
 | [0045](0045-finding-and-keeping.md) | Editing, forwarding, mentioning, finding and keeping chats | Accepted for development |
 | [0046](0046-polls.md) | Polls | Accepted for development |
 | [0047](0047-telling-of-edits.md) | A time for edits, and telling of them | Accepted for development |
+| [0048](0048-wallpapers.md) | Wallpapers | Accepted for development |

@@ -1238,5 +1238,19 @@
         "type": "String"
       }
     }
-  }
+  },
+  "wallpaper": "Wallpaper",
+  "wallpaperHelp": "Only for this chat. Only you see it, on this device.",
+  "wallpaperNone": "None",
+  "wallpaperPhoto": "Your photo",
+  "wallpaperPhotoChoose": "Choose a photo",
+  "wallpaperPhotoChange": "Change the photo",
+  "wallpaperDawn": "Dawn",
+  "wallpaperSky": "Sky",
+  "wallpaperSea": "Sea",
+  "wallpaperForest": "Forest",
+  "wallpaperLavender": "Lavender",
+  "wallpaperSand": "Sand",
+  "wallpaperGraphite": "Graphite",
+  "wallpaperNight": "Night"
 }

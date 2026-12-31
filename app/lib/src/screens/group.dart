@@ -12,6 +12,7 @@ import '../mute.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
+import '../wallpaper.dart';
 import 'chats.dart';
 import 'find.dart';
 import 'name_editor.dart';
@@ -270,6 +271,7 @@ class _GroupScreenState extends State<GroupScreen> {
                       LastingTile(chat, allowed: group.youAdmin),
                   ],
                   if (chat != null && chat.last != null) FindTile(chat),
+                  if (chat != null) WallpaperTile(chat),
                   if (chat != null) const SizedBox(height: 24),
                   if (group != null && group.members.isNotEmpty && !closed) ...[
                     if (group.changing)
