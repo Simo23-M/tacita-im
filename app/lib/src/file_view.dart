@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/strings.dart';
+import 'document.dart';
 import 'media_image.dart';
 import 'model.dart';
 import 'playback.dart';
@@ -28,6 +29,7 @@ class FileView extends StatelessWidget {
   /// How large it is drawn, with its own proportions unless they are extreme.
   static Size sizeOf(ChatFile file, double available) {
     if (file.kind == FileKind.voice) return VoiceView.size;
+    if (file.kind == FileKind.document) return DocumentView.size;
     final longest = switch (file.kind) {
       FileKind.sticker => 160.0,
       FileKind.videoNote => 200.0,
@@ -42,6 +44,7 @@ class FileView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (file.kind == FileKind.voice) return VoiceView(file);
+    if (file.kind == FileKind.document) return DocumentView(file);
     final strings = Strings.of(context);
     final model = ModelScope.read(context);
     final tacita = model.tacita;
@@ -265,6 +268,7 @@ String describeFile(FileKind kind, Strings strings) => switch (kind) {
   FileKind.video => strings.video,
   FileKind.voice => strings.voice,
   FileKind.videoNote => strings.videoNote,
+  FileKind.document => strings.document,
 };
 
 String fileSize(int bytes, Strings strings) {

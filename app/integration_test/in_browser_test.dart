@@ -62,11 +62,11 @@ void main() {
       yourName: 'Bob',
       invite: (await alice.inviteText(chat: invited))!,
     );
-    await bob.send(chat: chat, text: 'hello from Bob');
+    await bob.send(chat: chat, mentions: const [], text: 'hello from Bob');
     final photo = File('../media/tests/samples/halves.heic').readAsBytesSync();
     await bob.sendFile(
       chat: chat,
-      draft: await bob.prepare(data: photo, sticker: false),
+      draft: await bob.prepare(data: photo, purpose: PictureUse.photo),
       caption: 'the sea',
     );
     await bob.sendFile(
@@ -90,8 +90,14 @@ void main() {
       ),
       caption: 'the film',
     );
+    await bob.sendFile(
+      chat: chat,
+      draft: await bob.prepare(data: photo, purpose: PictureUse.photo),
+      caption: '',
+      once: 0,
+    );
     await until('the messages', () async {
-      return (await alice.messages(chat: invited, limit: 9)).length == 4;
+      return (await alice.messages(chat: invited, limit: 9)).length == 5;
     });
 
     await tester.pumpWidget(TacitaApp(open: () async => alice, system: null));
@@ -110,17 +116,18 @@ void main() {
       final messages = await bob.messages(chat: chat, limit: 9);
       return messages.first.text == 'written in the page';
     });
-    await bob.send(chat: chat, text: 'I read you');
+    await bob.send(chat: chat, mentions: const [], text: 'I read you');
     // The page has loaded a picture, sent another and seen the answer.
     await until('the photo of the page', () async {
       final messages = await bob.messages(chat: chat, limit: 9);
-      return messages.any((it) => !it.outgoing && it.file != null);
+      // With all its pixels.
+      return messages.any((it) => !it.outgoing && it.file?.width == 3000);
     });
     await until('the message after the fall', () async {
       final messages = await bob.messages(chat: chat, limit: 9);
       return messages.first.text == 'after the fall';
     });
-    await bob.send(chat: chat, text: 'I read this too');
+    await bob.send(chat: chat, mentions: const [], text: 'I read this too');
     await heard('done');
     await tap(find.text('Disconnect'));
     await until(

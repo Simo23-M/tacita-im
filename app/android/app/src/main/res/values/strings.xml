@@ -9,8 +9,13 @@
     <string name="incoming_video_call">Incoming video call</string>
     <string name="ongoing_call">Call in progress</string>
     <string name="missed_call">Missed call</string>
+    <string name="use_code">Use the code</string>
     <plurals name="new_messages">
         <item quantity="one">New message</item>
         <item quantity="other">%d new messages</item>
+    </plurals>
+    <plurals name="edited_messages">
+        <item quantity="one">A message was edited</item>
+        <item quantity="other">%d messages were edited</item>
     </plurals>
 </resources>

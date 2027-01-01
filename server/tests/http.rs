@@ -44,7 +44,18 @@ fn create(agent: &Agent, base: &str, key: &str) -> u16 {
 
 fn deliver(agent: &Agent, base: &str, envelope: u32, payload: &[u8]) -> u16 {
     let url = format!("{base}/q/{QUEUE}/{envelope:032x}");
-    agent.post(url).send(payload).unwrap().status().as_u16()
+    status(agent.post(url).send(payload))
+}
+
+/// The relay does not wait for the end of what is too large, so sending the rest can fail
+/// before the answer is read.
+fn status(sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> u16 {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+    match sent {
+        Ok(response) => response.status().as_u16(),
+        Err(ureq::Error::Io(error)) if matches!(error.kind(), BrokenPipe | ConnectionReset) => 413,
+        Err(error) => panic!("{error}"),
+    }
 }
 
 /// Status, envelope id and payload.
@@ -297,7 +308,7 @@ fn parts_of_files_are_kept_apart_until_erased() {
     let url = |part: &str| format!("{base}/f/{part}");
     let add = |part, payload: &[u8]| {
         let request = agent.put(url(part)).header("Authorization", KEY);
-        request.send(payload).unwrap().status().as_u16()
+        status(request.send(payload))
     };
     let read = |part| {
         let mut response = agent.get(url(part)).call().unwrap();
@@ -327,4 +338,81 @@ fn parts_of_files_are_kept_apart_until_erased() {
     create(&agent, &base, KEY);
     assert_eq!(deliver(&agent, &base, 1, &part), 413);
     assert_eq!(deliver(&agent, &base, 1, b"one"), 202);
+}
+
+fn take_name(agent: &Agent, base: &str, (key, next): (&str, Option<&str>), what: &[u8]) -> u16 {
+    let mut request = agent.put(format!("{base}/n/{QUEUE}"));
+    request = request.header("Authorization", key);
+    if let Some(next) = next {
+        request = request.header("Next-Key", next);
+    }
+    request.send(what).unwrap().status().as_u16()
+}
+
+fn find_name(agent: &Agent, base: &str) -> (u16, Vec<u8>) {
+    let mut response = agent.get(format!("{base}/n/{QUEUE}")).call().unwrap();
+    let body = response.body_mut().read_to_vec().unwrap();
+    (response.status().as_u16(), body)
+}
+
+fn leave_name(agent: &Agent, base: &str, key: &str) -> u16 {
+    let request = agent.delete(format!("{base}/n/{QUEUE}"));
+    let response = request.header("Authorization", key).call().unwrap();
+    response.status().as_u16()
+}
+
+#[test]
+fn a_name_belongs_to_whoever_takes_it_first() {
+    let (agent, base) = start();
+    assert_eq!(find_name(&agent, &base).0, 404);
+    assert_eq!(take_name(&agent, &base, (KEY, None), b"ann"), 201);
+    assert_eq!(take_name(&agent, &base, (OTHER_KEY, None), b"bob"), 409);
+    assert_eq!(find_name(&agent, &base), (200, b"ann".to_vec()));
+    assert_eq!(leave_name(&agent, &base, OTHER_KEY), 404);
+    assert_eq!(take_name(&agent, &base, (KEY, None), b"ann again"), 200);
+    assert_eq!(find_name(&agent, &base), (200, b"ann again".to_vec()));
+
+    assert_eq!(leave_name(&agent, &base, KEY), 204);
+    assert_eq!(find_name(&agent, &base).0, 404);
+    assert_eq!(take_name(&agent, &base, (OTHER_KEY, None), b"bob"), 201);
+}
+
+#[test]
+fn a_name_can_change_key() {
+    let (agent, base) = start();
+    assert_eq!(take_name(&agent, &base, (KEY, None), b"ann"), 201);
+    let next = OTHER_KEY.strip_prefix("Bearer ").unwrap();
+    // Twice, as when the first answer is lost.
+    for _ in 0..2 {
+        let status = take_name(&agent, &base, (KEY, Some(next)), b"ann");
+        assert_eq!(status, 200);
+    }
+    assert_eq!(take_name(&agent, &base, (KEY, None), b"old"), 409);
+    assert_eq!(leave_name(&agent, &base, KEY), 404);
+    assert_eq!(leave_name(&agent, &base, OTHER_KEY), 204);
+}
+
+#[test]
+fn names_have_limits() {
+    let (agent, base) = start_with(Limits {
+        names: Budget {
+            amount: 1,
+            refill: Duration::from_secs(3600),
+        },
+        searches: Budget {
+            amount: 2,
+            refill: Duration::from_secs(3600),
+        },
+        ..Limits::default()
+    });
+    assert_eq!(take_name(&agent, &base, (KEY, None), &[0; 1025]), 413);
+    assert_eq!(take_name(&agent, &base, (KEY, Some("no")), b"ann"), 400);
+    assert_eq!(take_name(&agent, &base, (KEY, None), &[0; 1024]), 201);
+    // Renewing costs nothing.
+    assert_eq!(take_name(&agent, &base, (KEY, None), b"ann"), 200);
+    assert_eq!(leave_name(&agent, &base, KEY), 204);
+    assert_eq!(take_name(&agent, &base, (KEY, None), b"ann"), 429);
+    assert_eq!(find_name(&agent, &base).0, 404);
+    assert_eq!(find_name(&agent, &base).0, 404);
+    assert_eq!(find_name(&agent, &base).0, 429);
 }

@@ -3,9 +3,12 @@
 use std::time::Duration;
 
 use tacita_core::address::{QueueId, RelayAddress};
+use tacita_core::client::nickname::{Claim, Leaving};
+use tacita_core::client::recovery::{Forgetting, Saving};
 use tacita_core::delivery::{Envelope, EnvelopeId};
 use tacita_core::mailbox::ReadKey;
 use tacita_core::media::{EraseKey, PartId};
+use tacita_core::nickname::{NameId, NameKey};
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector as _, TcpConnector};
@@ -14,6 +17,8 @@ use ureq::{Agent, Body};
 use crate::tls::{TlsConnector, WRONG_KEY};
 
 const MAX_PAYLOAD: u64 = 64 * 1024;
+/// What a nickname leads to.
+const MAX_NAME: u64 = 1024;
 /// The same as the relay accepts.
 const MAX_PART: u64 = 512 * 1024 + 64;
 
@@ -30,9 +35,11 @@ pub enum Error {
     /// Something else is answering in the relay's place.
     #[error("{WRONG_KEY}")]
     WrongKey,
-    /// From before groups (ADR 0022), or files (ADR 0024), existed.
+    /// From before groups (ADR 0022), files (ADR 0024) or nicknames (ADR 0040) existed.
     #[error("the relay must be updated before it can be used for this")]
     TooOld,
+    #[error("someone else has this nickname")]
+    Taken,
     #[error("the relay does not know the queue")]
     NoQueue,
     /// This device, or others with the same IP address, asked for too much.
@@ -49,7 +56,7 @@ impl Error {
     pub fn is_refusal(&self) -> bool {
         matches!(
             self,
-            Self::NoQueue | Self::TooMuch | Self::TooOld | Self::Refused(_)
+            Self::NoQueue | Self::TooMuch | Self::TooOld | Self::Taken | Self::Refused(_)
         )
     }
 }
@@ -152,6 +159,11 @@ impl Connection {
         self.check_for("f")
     }
 
+    /// Fails if the relay does not answer, or does not keep nicknames.
+    pub fn check_names(&self) -> Result<(), Error> {
+        self.check_for("n")
+    }
+
     fn check_for(&self, what: &str) -> Result<(), Error> {
         // Relays that have it refuse such an id. For the others nothing is there.
         let url = format!("https://{}/{what}/none", self.host);
@@ -215,6 +227,59 @@ impl Connection {
         expect(response.status().as_u16(), &[204, 404])
     }
 
+    /// Takes a nickname, or says again that it is ours and where it leads.
+    pub fn take_name(&self, claim: &Claim) -> Result<(), Error> {
+        self.hold(claim.id, (claim.key, claim.next), &claim.record)
+    }
+
+    /// The same for the backup of a user, which for the relay is a nickname like any other.
+    pub fn save_recovery(&self, saving: &Saving) -> Result<(), Error> {
+        self.hold(saving.place, (saving.key, saving.next), &saving.record)
+    }
+
+    fn hold(&self, id: NameId, keys: (NameKey, NameKey), record: &[u8]) -> Result<(), Error> {
+        let request = self.agent.put(self.name_url(id));
+        let request = request
+            .header("Authorization", hold_with(keys.0))
+            .header("Next-Key", hex(keys.1.to_bytes()));
+        match request.send(record)?.status().as_u16() {
+            404 => Err(Error::TooOld),
+            409 => Err(Error::Taken),
+            status => expect(status, &[200, 201]),
+        }
+    }
+
+    /// What a nickname leads to, or `None` if nobody has it.
+    pub fn find_name(&self, name: NameId) -> Result<Option<Vec<u8>>, Error> {
+        let response = self.agent.get(self.name_url(name)).call()?;
+        match response.status().as_u16() {
+            404 => Ok(None),
+            status => {
+                expect(status, &[200])?;
+                read_body(response, MAX_NAME).map(Some)
+            }
+        }
+    }
+
+    /// Also succeeds if it is not ours any more.
+    pub fn leave_name(&self, leaving: &Leaving) -> Result<(), Error> {
+        self.leave(leaving.id, leaving.key)
+    }
+
+    pub fn forget_recovery(&self, forgetting: &Forgetting) -> Result<(), Error> {
+        self.leave(forgetting.place, forgetting.key)
+    }
+
+    fn leave(&self, id: NameId, key: NameKey) -> Result<(), Error> {
+        let request = self.agent.delete(self.name_url(id));
+        let response = request.header("Authorization", hold_with(key)).call()?;
+        expect(response.status().as_u16(), &[204, 404])
+    }
+
+    fn name_url(&self, name: NameId) -> String {
+        format!("https://{}/n/{}", self.host, hex(name.to_bytes()))
+    }
+
     fn part_url(&self, part: PartId) -> String {
         format!("https://{}/f/{}", self.host, hex(part.to_bytes()))
     }
@@ -262,6 +327,10 @@ fn expect(status: u16, allowed: &[u16]) -> Result<(), Error> {
 }
 
 fn erase_with(key: EraseKey) -> String {
+    format!("Bearer {}", hex(key.to_bytes()))
+}
+
+fn hold_with(key: NameKey) -> String {
     format!("Bearer {}", hex(key.to_bytes()))
 }
 

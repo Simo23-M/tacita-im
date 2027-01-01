@@ -10,8 +10,8 @@ go, whoever started may leave first, and the group itself may change meanwhile.
 
 ## Decision
 
-**Voice only, for now.** Pictures of many people need several sizes of each, and a relay that
-chooses which to pass to whom. The packets leave room for them.
+**This is about the voice.** Pictures came later, in rooms of their own: see
+[ADR 0034](0034-group-video.md).
 
 **A call is a room with 32 seats.** The relay passes each packet to everyone else in the
 room, without knowing who they are. Whoever is in the room is in the call. It is over when
@@ -45,6 +45,11 @@ number.
 
 **Two pieces of sound travel in each packet,** 40 ms, so that the signature costs half as much.
 All packets with a voice have the same size, as in ADR 0028.
+
+**The voice is not compressed more than between two people.** It already takes 32 kbit/s with
+Opus. With half as much each packet would be only about a quarter smaller, because the signature and
+the rest stay the same, and voices would sound worse. Sending nothing while somebody is silent
+would save far more, and would tell the relay who speaks.
 
 **Each device mixes what it hears.** It decodes every voice by itself, so it can also show who
 is speaking. A muted member sends silence and says so.

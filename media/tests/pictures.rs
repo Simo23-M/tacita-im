@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use tacita_media::{
-    Error, Format, Frames, MAX_PREVIEW, PHOTO_SIDE, PREVIEW_SIDE, Prepared, prepare,
-    prepare_pixels, sticker, view,
+    AVATAR_SIDE, Error, Format, Frames, MAX_AVATAR, MAX_PREVIEW, PHOTO_SIDE, PREVIEW_SIDE,
+    Prepared, Size, avatar, avatar_pixels, prepare_pixels, sticker, view,
 };
 
 const SECRET: &[u8] = b"45.4642N 9.1900E";
@@ -93,6 +93,10 @@ fn moving_webp() -> Vec<u8> {
     [b"RIFF", &length[..], b"WEBP", &chunks].concat()
 }
 
+fn prepare(data: &[u8]) -> Result<Prepared, Error> {
+    tacita_media::prepare(data, Size::Usual)
+}
+
 fn check_moves(prepared: Prepared, format: Format) {
     assert!(prepared.animated && prepared.format == format);
     assert_eq!((prepared.width, prepared.height), (40, 20));
@@ -113,6 +117,7 @@ fn a_photo_is_turned_shrunk_and_cleaned() {
     let sent = prepare(&photo).unwrap();
     assert!(sent.format == Format::Jpeg && !sent.animated);
     assert_eq!((sent.width, sent.height), (PHOTO_SIDE / 2, PHOTO_SIDE));
+    assert!(sent.reduced);
     assert!(hides_nothing(&sent.data));
     assert!(!sent.data.windows(4).any(|part| part == b"Exif"));
 
@@ -132,25 +137,88 @@ fn a_photo_is_turned_shrunk_and_cleaned() {
     assert!(sent.preview.len() < MAX_PREVIEW);
 }
 
-#[test]
-fn the_heaviest_preview_fits_in_a_message() {
-    // Noise is what compresses the least.
+/// Noise is what compresses the least.
+fn noise(side: u32) -> Vec<u8> {
     let mut state = 1_u32;
-    let noise = RgbImage::from_fn(PREVIEW_SIDE, PREVIEW_SIDE, |_, _| {
+    let noise = RgbImage::from_fn(side, side, |_, _| {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let [red, green, blue, _] = state.to_be_bytes();
         Rgb([red, green, blue])
     });
-    let sent = prepare(&write(&noise.into(), ImageFormat::Png)).unwrap();
+    write(&noise.into(), ImageFormat::Png)
+}
+
+#[test]
+fn the_heaviest_preview_fits_in_a_message() {
+    let sent = prepare(&noise(PREVIEW_SIDE)).unwrap();
     assert!((1..=MAX_PREVIEW).contains(&sent.preview.len()));
+}
+
+#[test]
+fn the_picture_of_a_person_is_a_small_clean_square() {
+    // Red, green and blue: only the middle remains.
+    let wide = RgbImage::from_fn(1200, 400, |x, _| {
+        let mut colour = [0; 3];
+        colour[x as usize / 400] = 255;
+        Rgb(colour)
+    });
+    let photo = with_exif(&write(&wide.into(), ImageFormat::Jpeg));
+    let made = avatar(&photo).unwrap();
+    assert_eq!((made.width, made.height), (AVATAR_SIDE, AVATAR_SIDE));
+    assert!(hides_nothing(&made.data) && made.preview.is_empty());
+    let shown = view(&made.data, AVATAR_SIDE).unwrap();
+    for pixel in shown.pixels.chunks(4 * 100) {
+        assert!(
+            pixel[1] > 200 && pixel[0] < 50 && pixel[2] < 50,
+            "{pixel:?}"
+        );
+    }
+    let still = avatar(&moving_gif()).unwrap();
+    assert_eq!((still.width, still.height, still.animated), (20, 20, false));
+    assert_eq!(still.format, Format::Jpeg);
+}
+
+#[test]
+fn the_heaviest_picture_of_a_person_fits_in_an_envelope() {
+    let made = avatar(&noise(AVATAR_SIDE)).unwrap();
+    assert!((1..=MAX_AVATAR).contains(&made.data.len()));
+    let pixels = [0, 0, 0, 0].repeat(300 * 200);
+    let made = avatar_pixels(300, 200, pixels).unwrap();
+    assert_eq!((made.width, made.height), (200, 200));
 }
 
 #[test]
 fn a_small_photo_is_not_enlarged() {
     let sent = prepare(&write(&halves(30, 20), ImageFormat::Png)).unwrap();
     assert_eq!((sent.width, sent.height), (30, 20));
+    assert!(!sent.reduced);
     let thin = prepare(&write(&halves(5000, 1), ImageFormat::Png)).unwrap();
     assert_eq!((thin.width, thin.height), (PHOTO_SIDE, 1));
+}
+
+#[test]
+fn a_full_photo_keeps_its_pixels_and_nothing_else() {
+    let photo = with_exif(&write(&halves(3000, 1500), ImageFormat::Jpeg));
+    let sent = tacita_media::prepare(&photo, Size::Full).unwrap();
+    assert_eq!((sent.width, sent.height), (1500, 3000));
+    assert!(!sent.reduced && hides_nothing(&sent.data));
+    assert!(sent.data.len() > prepare(&photo).unwrap().data.len());
+}
+
+/// Otherwise they could not open it.
+#[test]
+fn a_full_photo_is_not_larger_than_others_can_read() {
+    for (width, height, expected) in [
+        (4000, 4000, (4000, 4000)),
+        (8000, 4000, (5656, 2828)),
+        (70_000, 2, (65_535, 1)),
+    ] {
+        let pixels = vec![200; width as usize * height as usize * 4];
+        let sent = prepare_pixels(width, height, pixels, Size::Full).unwrap();
+        assert_eq!((sent.width, sent.height), expected);
+        assert_eq!(sent.reduced, (width, height) != expected);
+        assert!(view(&sent.data, 100).is_ok());
+    }
 }
 
 #[test]
@@ -234,9 +302,9 @@ fn photos_in_black_and_white_are_photos_too() {
 #[test]
 fn pixels_read_by_the_system_are_enough() {
     let pixels = halves(30, 20).into_rgba8().into_raw();
-    let sent = prepare_pixels(30, 20, pixels.clone()).unwrap();
+    let sent = prepare_pixels(30, 20, pixels.clone(), Size::Usual).unwrap();
     assert_eq!((sent.width, sent.height), (30, 20));
-    let error = prepare_pixels(30, 21, pixels).err();
+    let error = prepare_pixels(30, 21, pixels, Size::Usual).err();
     assert_eq!(error, Some(Error::Unreadable));
 }
 

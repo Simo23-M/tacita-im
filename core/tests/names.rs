@@ -66,6 +66,10 @@ fn a_name_is_optional() {
     let (mut alice, mut bob) = accepted("", " ");
     let events = deliver(&mut bob, &mut alice);
     assert!(matches!(events[..], [Event::Connected(_)]));
+    let answer = alice.next_to_send(&[]).unwrap().unwrap();
+    alice.sent(answer.id).unwrap();
+    let event = bob.receive(answer.to.queue(), answer.id, &answer.payload);
+    assert!(matches!(event, Ok(Some(Event::Arrived(_)))));
     assert_eq!(alice.unsent(), Ok(0));
     assert_eq!(bob.chats().unwrap()[0].own_name, "");
 }

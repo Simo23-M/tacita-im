@@ -28,12 +28,12 @@ use std::fmt;
 
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
-    BasicCredential, Capabilities, CapabilitiesPolicy, Ciphersuite, CreationFromExternalError,
-    CredentialWithKey, ExtensionType, GroupId, KeyPackage, KeyPackageIn, LeafNode, LeafNodeIndex,
-    LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig,
-    MlsMessageBodyIn, MlsMessageIn, MlsMessageOut, OpenMlsProvider, ProcessMessageError,
-    ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome, Welcome,
-    WelcomeError,
+    BasicCredential, Capabilities, CapabilitiesPolicy, Ciphersuite, CommitBuilderStageError,
+    CreationFromExternalError, CredentialWithKey, ExtensionType, GroupId, KeyPackage, KeyPackageIn,
+    LeafNode, LeafNodeIndex, LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
+    OpenMlsProvider, ProcessMessageError, ProcessedMessageContent, ProtocolMessage,
+    ProtocolVersion, SelfUpdateError, StagedWelcome, Welcome, WelcomeError,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::RustCrypto;
@@ -48,13 +48,16 @@ use serde::de::DeserializeOwned;
 use crate::store::Transaction;
 use crate::{Error, Result};
 
+use groups::Owner;
+
 /// See ADR 0001.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
 /// Of an Ed25519 signature, in bytes.
 pub(crate) const SIGNATURE_LEN: usize = 64;
 
-/// Both devices of a 1:1 conversation. Multi-device support will change this.
+/// Both devices of a 1:1 conversation. When the two people have more, they go on in a group
+/// of [`groups`] (ADR 0039).
 const MEMBERS: usize = 2;
 
 /// Devices that renew their keys say so in the capabilities that MLS lets them sign,
@@ -158,11 +161,20 @@ impl ConversationId {
     }
 }
 
+/// What an identity consists of. Deliberately without `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Secret {
+    pub private: [u8; 32],
+    pub public: [u8; 32],
+}
+
 /// The device whose keys and conversations are in the database.
 pub struct Device<'a> {
     db: &'a Transaction<'a>,
     provider: Provider<'a>,
     signer: SignatureKeyPair,
+    /// Set if this is not the first device of its owner.
+    owner: Option<Owner>,
 }
 
 impl<'a> Device<'a> {
@@ -173,8 +185,18 @@ impl<'a> Device<'a> {
             storage: SqliteStorageProvider::new(&db.sql),
         };
         let scheme = CIPHERSUITE.signature_algorithm();
-        let sql = "SELECT identity FROM device";
-        let identity: Option<Vec<u8>> = db.sql.query_row(sql, [], |row| row.get(0)).optional()?;
+        let sql = "SELECT identity, person, signature FROM device";
+        let row = db.sql.query_row(sql, [], |row| {
+            let owner: Option<Vec<u8>> = row.get(1)?;
+            let owner = owner.map(|person| {
+                Ok::<_, rusqlite::Error>(Owner {
+                    person: Identity::from_bytes(&person),
+                    signature: row.get(2)?,
+                })
+            });
+            Ok((row.get::<_, Vec<u8>>(0)?, owner.transpose()?))
+        });
+        let (identity, owner) = row.optional()?.unzip();
         let signer = match identity {
             Some(identity) => SignatureKeyPair::read(&provider.storage, &identity, scheme)
                 .ok_or(Error::Damaged)?,
@@ -191,11 +213,76 @@ impl<'a> Device<'a> {
             db,
             provider,
             signer,
+            owner: owner.flatten(),
         })
     }
 
     pub fn identity(&self) -> Identity {
         Identity::from_bytes(self.signer.public())
+    }
+
+    /// Whose device this is: the identity of their first one, which is what people compare.
+    pub fn person(&self) -> Identity {
+        match &self.owner {
+            Some(owner) => owner.person.clone(),
+            None => self.identity(),
+        }
+    }
+
+    pub(crate) fn owner(&self) -> Option<&Owner> {
+        self.owner.as_ref()
+    }
+
+    /// From now on this is another device of `owner`, who has signed for it.
+    pub(crate) fn set_owner(&self, owner: &Owner) -> Result<()> {
+        owner.check(&self.identity())?;
+        let sql = "UPDATE device SET person = ?1, signature = ?2";
+        self.db
+            .sql
+            .execute(sql, params![owner.person.as_bytes(), owner.signature])?;
+        Ok(())
+    }
+
+    /// To write in a backup, and nowhere else.
+    pub(crate) fn secret(&self) -> Result<Secret> {
+        // The library gives the private half only as what it stores, which stays the same
+        // because existing databases have it.
+        #[derive(serde::Deserialize)]
+        struct Stored {
+            private: Vec<u8>,
+            public: Vec<u8>,
+        }
+        let failed = Error::Crypto("read the identity");
+        let stored = Json::to_vec(&self.signer).ok();
+        let stored = stored.and_then(|bytes| Json::from_slice::<Stored>(&bytes).ok());
+        let halves = stored.and_then(|it| {
+            let (private, public) = (it.private.try_into().ok()?, it.public.try_into().ok()?);
+            Some(Secret { private, public })
+        });
+        halves.ok_or(failed)
+    }
+
+    /// Takes the identity of a device that is lost, at this time in seconds since 1970. This
+    /// one must not have done anything with its own.
+    pub(crate) fn become_again(self, secret: &Secret, now: u64) -> Result<()> {
+        let scheme = CIPHERSUITE.signature_algorithm();
+        let (private, public) = (secret.private.to_vec(), secret.public.to_vec());
+        let signer = SignatureKeyPair::from_raw(scheme, private, public);
+        let storage = &self.provider.storage;
+        SignatureKeyPair::delete(storage, self.signer.public(), scheme)?;
+        signer.store(storage)?;
+        let sql = "UPDATE device SET identity = ?1, restarted = ?2";
+        self.db.sql.execute(sql, params![signer.public(), now])?;
+        // Both halves must be of the same key.
+        let test = b"tacita recovery test";
+        let device = Self { signer, ..self };
+        device.identity().check(test, &device.sign(test)?)
+    }
+
+    /// When the person began again on this device, in seconds since 1970, or 0.
+    pub(crate) fn restarted(&self) -> Result<u64> {
+        let sql = "SELECT restarted FROM device";
+        Ok(self.db.sql.query_row(sql, [], |row| row.get(0))?)
     }
 
     /// Signs something outside MLS. The message must start with a text that says what it is
@@ -231,10 +318,14 @@ impl<'a> Device<'a> {
         Ok(self.provider.storage().delete_key_package(&reference)?)
     }
 
-    /// Forgets a conversation and all its keys.
+    /// Forgets a conversation and all its keys, if it has any here.
     pub fn delete_conversation(&self, conversation: &ConversationId) -> Result<()> {
         self.forget_renewal(conversation)?;
-        Ok(self.group(conversation)?.delete(self.provider.storage())?)
+        match self.group(conversation) {
+            Ok(mut group) => Ok(group.delete(self.provider.storage())?),
+            Err(Error::UnknownConversation) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Starts a conversation and returns the welcome message for the other side.
@@ -319,7 +410,7 @@ impl<'a> Device<'a> {
     }
 
     /// Decrypts a message, after applying the renewal that may come with it. Any other
-    /// change to the group is [`Error::Rejected`] until multi-device exists.
+    /// change to the group is [`Error::Rejected`].
     ///
     /// After an error the caller must undo its transaction, or a renewal could remain
     /// applied without its message.
@@ -350,7 +441,7 @@ impl<'a> Device<'a> {
     fn renew(&self, conversation: &ConversationId, group: &mut MlsGroup) -> Result<()> {
         let renewal = group
             .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
-            .map_err(|_| Error::Crypto("renew keys"))?;
+            .map_err(renewal_error)?;
         // At once, without asking anyone: in this epoch nobody else can.
         group
             .merge_pending_commit(&self.provider)
@@ -463,6 +554,17 @@ fn welcome_error(error: WelcomeError<rusqlite::Error>) -> Error {
             error.into()
         }
         _ => Error::Rejected,
+    }
+}
+
+/// So that a full disk is called by its name.
+fn renewal_error(error: SelfUpdateError<rusqlite::Error>) -> Error {
+    match error {
+        SelfUpdateError::StorageError(error)
+        | SelfUpdateError::CommitBuilderStageError(CommitBuilderStageError::KeyStoreError(error)) => {
+            error.into()
+        }
+        _ => Error::Crypto("renew keys"),
     }
 }
 

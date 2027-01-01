@@ -1,9 +1,9 @@
 //! Where those who take part in a call meet, or a device and the browser that shows its
-//! chats. See ADR 0028, 0031 and 0033.
+//! chats. See ADR 0028, 0031, 0033 and 0034.
 //!
 //! A room exists while at least one of them is in it, and only in memory. The relay passes
 //! packets from each to all the others without knowing what they are, or when the call
-//! starts and ends. It never keeps a packet for later: whoever is slow, or missing,
+//! starts and ends. Only a camera is different: it is seen by all, and they answer to it alone. It never keeps a packet for later: whoever is slow, or missing,
 //! loses them. Only between a device and a browser nothing is lost while both are there:
 //! whoever writes waits for whoever reads.
 //!
@@ -41,7 +41,7 @@ const SILENCE: Duration = Duration::from_secs(30);
 const SLOWNESS: Duration = Duration::from_secs(10);
 /// More would fill the network for messages too.
 const MAX_ROOMS: usize = 1000;
-/// Bytes each can send in a second to a group: twice what a voice needs.
+/// Bytes each can send in a second to a group, or to a camera: twice what a voice needs.
 const GROUP_RATE: u32 = 16 * 1024;
 /// Bytes a browser or its device can send in a second. A photo takes a moment.
 const BROWSER_RATE: u32 = 1024 * 1024;
@@ -54,6 +54,8 @@ const ASK: Duration = Duration::from_secs(10);
 pub enum Kind {
     Pair,
     Group,
+    /// Whoever creates it shows something to all the others, and it ends when they leave.
+    Camera,
     /// A device and a browser.
     Browser,
 }
@@ -63,7 +65,7 @@ impl Kind {
     fn seats(self) -> usize {
         match self {
             Self::Pair | Self::Browser => 2,
-            Self::Group => 32,
+            Self::Group | Self::Camera => 32,
         }
     }
 
@@ -71,7 +73,7 @@ impl Kind {
     /// voices of a group.
     fn waiting(self) -> usize {
         match self {
-            Self::Pair => 150,
+            Self::Pair | Self::Camera => 150,
             Self::Group => 800,
             Self::Browser => 16,
         }
@@ -79,7 +81,7 @@ impl Kind {
 
     pub fn max_packet(self) -> usize {
         match self {
-            Self::Pair | Self::Group => MAX_PACKET,
+            Self::Pair | Self::Group | Self::Camera => MAX_PACKET,
             Self::Browser => MAX_BROWSER_PACKET,
         }
     }
@@ -89,7 +91,7 @@ impl Kind {
 #[derive(Clone)]
 pub struct Rooms {
     state: Arc<Mutex<State>>,
-    /// Bytes each side of a call between two can send in a second.
+    /// Bytes each side of a call between two, or a camera, can send in a second.
     rate: u32,
 }
 
@@ -103,6 +105,8 @@ struct State {
 /// How to reach someone.
 struct Place {
     number: u64,
+    /// Whoever has created the room, or could have.
+    first: bool,
     packets: Sender<Bytes>,
 }
 
@@ -115,11 +119,12 @@ impl Rooms {
     }
 
     /// How many bytes each can send in a second. In a group each is heard by many, so there
-    /// is only room for the voice.
-    pub fn rate(&self, kind: Kind) -> u32 {
+    /// is only room for the voice. Only whoever has asked for a camera receives it.
+    fn rate(&self, kind: Kind, first: bool) -> u32 {
         match kind {
+            Kind::Camera if first => self.rate,
             Kind::Pair => self.rate,
-            Kind::Group => self.rate.min(GROUP_RATE),
+            Kind::Group | Kind::Camera => self.rate.min(GROUP_RATE),
             Kind::Browser => BROWSER_RATE,
         }
     }
@@ -134,19 +139,35 @@ impl Rooms {
             Some(places) if places.len() >= kind.seats() && !places.contains_key(&seat) => {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
             }
+            // The camera of someone else, or its own.
+            Some(places) if kind == Kind::Camera => {
+                let first = places.iter().find(|(_, place)| place.first);
+                if first.is_some_and(|(first, _)| (*first == seat) != create) {
+                    return Err(StatusCode::CONFLICT);
+                }
+            }
             _ => {}
         }
         state.joined += 1;
         let number = state.joined;
         let (packets, arriving) = mpsc::channel(kind.waiting());
         let places = state.rooms.entry((kind, room)).or_default();
-        places.insert(seat, Place { number, packets });
+        let first = create;
+        places.insert(
+            seat,
+            Place {
+                number,
+                first,
+                packets,
+            },
+        );
         Ok(Seat {
             place: Taken {
                 rooms: self.clone(),
                 room: (kind, room),
                 seat,
                 number,
+                first,
             },
             arriving,
         })
@@ -159,15 +180,20 @@ struct Taken {
     room: (Kind, Id),
     seat: Id,
     number: u64,
+    first: bool,
 }
 
 impl Taken {
+    fn rate(&self) -> u32 {
+        self.rooms.rate(self.room.0, self.first)
+    }
+
     /// Gives a packet that has just arrived to the others.
     async fn pass_on(&self, packet: Bytes, allowance: &mut Allowance) {
         let delay = allowance.take(packet.len(), Instant::now());
         match self.room.0 {
-            Kind::Pair | Kind::Group if delay.is_zero() => self.offer(&packet),
-            Kind::Pair | Kind::Group => {}
+            Kind::Pair | Kind::Group | Kind::Camera if delay.is_zero() => self.offer(&packet),
+            Kind::Pair | Kind::Group | Kind::Camera => {}
             Kind::Browser => {
                 if !delay.is_zero() {
                     sleep(delay).await;
@@ -196,7 +222,8 @@ impl Taken {
     fn offer(&self, packet: &Bytes) {
         let state = lock(&self.rooms.state);
         for (seat, place) in state.rooms.get(&self.room).into_iter().flatten() {
-            if *seat != self.seat {
+            let audience = self.room.0 != Kind::Camera || self.first || place.first;
+            if *seat != self.seat && audience {
                 let _ = place.packets.try_send(packet.clone());
             }
         }
@@ -215,6 +242,10 @@ impl Drop for Taken {
             .is_some_and(|it| it.number == self.number)
         {
             places.remove(&self.seat);
+            // There is nothing more to see. This sends away the others.
+            if self.room.0 == Kind::Camera && self.first {
+                places.clear();
+            }
         }
         if places.is_empty() {
             state.rooms.remove(&self.room);
@@ -229,6 +260,11 @@ pub struct Seat {
 }
 
 impl Seat {
+    /// How many bytes it can send in a second.
+    pub fn rate(&self) -> u32 {
+        self.place.rate()
+    }
+
     /// Passes packets both ways until the connection ends or its place is taken.
     pub async fn pass_on(self, connection: impl AsyncRead + AsyncWrite) {
         let Self { place, arriving } = self;
@@ -252,7 +288,7 @@ impl Seat {
 
 /// Ends when the page does, or says something that is not a packet.
 async fn read_page(mut reader: SplitStream<WebSocket>, place: &Taken) -> Option<()> {
-    let mut allowance = Allowance::new(place.rooms.rate(place.room.0), Instant::now());
+    let mut allowance = Allowance::new(place.rate(), Instant::now());
     loop {
         match timeout(SILENCE, reader.next()).await.ok()??.ok()? {
             Message::Binary(packet) => place.pass_on(packet, &mut allowance).await,
@@ -276,7 +312,7 @@ async fn write_page(
 }
 
 async fn read(mut reader: impl AsyncRead + Unpin, place: &Taken) -> io::Result<()> {
-    let mut allowance = Allowance::new(place.rooms.rate(place.room.0), Instant::now());
+    let mut allowance = Allowance::new(place.rate(), Instant::now());
     loop {
         let read = async {
             let length = usize::from(reader.read_u16().await?);
@@ -509,8 +545,40 @@ mod tests {
         assert_eq!(sit(40, true).err(), Some(StatusCode::TOO_MANY_REQUESTS));
         drop((others, more));
         gone(&rooms).await;
-        assert_eq!(rooms.rate(Kind::Group), GROUP_RATE);
-        assert_eq!(Rooms::new(100).rate(Kind::Group), 100);
+        assert_eq!(rooms.rate(Kind::Group, true), GROUP_RATE);
+        assert_eq!(Rooms::new(100).rate(Kind::Group, true), 100);
+    }
+
+    #[tokio::test]
+    async fn a_camera_is_seen_by_all_and_hears_all() {
+        let rooms = rooms();
+        let sit = |seat, new| sit(&rooms, Kind::Camera, seat, new);
+        assert_eq!(sit(1, false).err(), Some(StatusCode::NOT_FOUND));
+        let mut camera = sit(0, true).unwrap();
+        let mut others = [1, 2].map(|seat| sit(seat, false).unwrap());
+        send(&mut others[0], b"I see").await;
+        assert_eq!(receive(&mut camera).await.unwrap(), b"I see");
+        send(&mut camera, b"picture").await;
+        for other in &mut others {
+            assert_eq!(receive(other).await.unwrap(), b"picture", "only this");
+        }
+        // Nobody takes the place of the camera, or becomes another one.
+        assert_eq!(sit(3, true).err(), Some(StatusCode::CONFLICT));
+        assert_eq!(sit(1, true).err(), Some(StatusCode::CONFLICT));
+        assert_eq!(sit(0, false).err(), Some(StatusCode::CONFLICT));
+        let mut again = sit(0, true).unwrap();
+        assert!(receive(&mut camera).await.is_err(), "sent away");
+        send(&mut again, b"back").await;
+        assert_eq!(receive(&mut others[1]).await.unwrap(), b"back");
+        drop(again);
+        assert_eq!(receive(&mut others[0]).await.unwrap(), b"back");
+        for other in &mut others {
+            let end = timeout(Duration::from_secs(1), receive(other)).await;
+            assert!(end.expect("at once").is_err(), "nothing to see");
+        }
+        gone(&rooms).await;
+        assert_eq!(rooms.rate(Kind::Camera, true), MAX_RATE as u32);
+        assert_eq!(rooms.rate(Kind::Camera, false), GROUP_RATE);
     }
 
     #[test]

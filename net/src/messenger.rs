@@ -6,33 +6,37 @@
 
 mod calls;
 mod group_calls;
+mod nicknames;
+mod recovery;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tacita_core::address::{QueueId, RelayAddress};
 use tacita_core::call::{CallSecret, RoomId, Side};
 use tacita_core::client::calls::IncomingCall;
-use tacita_core::client::files::{Direction, Outcome, Work};
+use tacita_core::client::files::{Direction, Manner, Outcome, Work};
 use tacita_core::client::groups::GroupChange;
 use tacita_core::client::{Client, Event};
-use tacita_core::content::{CallOutcome, Content};
-use tacita_core::device::ConversationId;
+use tacita_core::content::CallOutcome;
+use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::Domain;
-use tacita_core::invite::{Invite, PublicId};
+use tacita_core::invite::{Invite, LinkCode, PublicId};
 use tacita_core::mailbox::Mailbox;
 use tacita_core::media::About;
+use tacita_core::poll::Poll;
 
 use crate::call::{self, Call, Ending, Phase, State};
 use crate::dns;
-use crate::group_call::Attendee;
+use crate::group_call::{Attendee, NoCamera};
 use crate::link::lock;
 use crate::relay::{self, Connection};
 use crate::video::Picture;
 pub use calls::AnyCall;
+pub use nicknames::Answer;
 
 /// How long a request for new envelopes stays open. Short enough to soon notice a
 /// connection that died in silence.
@@ -44,6 +48,10 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// How often a company's device looks whether to prove its domain again.
 const PROVE_POLL: Duration = Duration::from_secs(60 * 60);
+
+/// The longest wait for messages to disappear, and the shortest: times are in seconds.
+const TIME_POLL: Duration = Duration::from_secs(60);
+const SHORTEST: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -84,8 +92,8 @@ pub enum Update {
     ///
     /// [`Tag::to_number`]: tacita_core::group_call::Tag::to_number
     Voice(u64, u64, Vec<u8>),
-    /// What the camera of the other side sees. The same.
-    Picture(Picture),
+    /// What the camera of someone sees. The same, and who it is from.
+    Picture(u64, Picture),
 }
 
 /// The call of this moment, or the one that has just ended.
@@ -97,6 +105,8 @@ pub struct CallStatus {
     pub state: State,
     /// Who else is in the call, if it is of a group.
     pub people: Option<Vec<Attendee>>,
+    /// Why this device cannot show anything in the call of a group.
+    pub no_camera: Option<NoCamera>,
     /// Why the relay cannot be used, with [`Ending::Failed`].
     pub problem: Option<relay::Error>,
 }
@@ -139,11 +149,10 @@ impl Messenger {
 
     /// Like [`Messenger::start`], but asks other DNS servers. For tests.
     pub fn start_asking(
-        mut client: Client,
+        client: Client,
         resolvers: Vec<SocketAddr>,
         on_update: impl Fn(Update) + Send + Sync + 'static,
     ) -> Result<Self> {
-        let mailboxes = client.mailboxes()?;
         let messenger = Self(Arc::new(Shared {
             client: Mutex::new(Some(client)),
             on_update: Box::new(on_update),
@@ -158,13 +167,15 @@ impl Messenger {
         thread::spawn(move || shared.keep_sending());
         let shared = messenger.0.clone();
         thread::spawn(move || shared.keep_proving());
+        let shared = messenger.0.clone();
+        thread::spawn(move || shared.keep_nickname());
+        let shared = messenger.0.clone();
+        thread::spawn(move || shared.keep_time());
         for direction in [Direction::Up, Direction::Down] {
             let shared = messenger.0.clone();
             thread::spawn(move || shared.keep_moving(direction));
         }
-        for mailbox in mailboxes {
-            messenger.receive_on(mailbox);
-        }
+        messenger.0.receive_on_new()?;
         Ok(messenger)
     }
 
@@ -177,11 +188,19 @@ impl Messenger {
         self.0.with_client(work)
     }
 
+    /// The same, for changes that the other devices of this person, or the other sides of
+    /// the chats, should know.
+    pub fn change<T>(&self, work: impl FnOnce(&mut Client) -> tacita_core::Result<T>) -> Result<T> {
+        let result = self.with_client(work)?;
+        self.0.alarm.ring();
+        Ok(result)
+    }
+
     /// Creates an invite for one person. Saves nothing if the relay does not answer.
     pub fn invite(&self, relay: &RelayAddress) -> Result<Invite> {
         Connection::new(relay).check()?;
         let invite = self.with_client(|client| client.invite(relay))?;
-        self.receive_on_new(invite.destination.address().queue())?;
+        self.0.receive_on_new()?;
         Ok(invite)
     }
 
@@ -197,7 +216,7 @@ impl Messenger {
                 .map(|chat| chat.queue)
                 .ok_or(tacita_core::Error::UnknownConversation)
         })?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -207,7 +226,7 @@ impl Messenger {
     pub fn publish(&self, relay: &RelayAddress) -> Result<PublicId> {
         Connection::new(relay).check()?;
         let id = self.with_client(|client| client.publish(relay))?;
-        self.receive_on_new(id.destination.address().queue())?;
+        self.0.receive_on_new()?;
         // The old one, if any, must be deleted.
         self.0.alarm.ring();
         Ok(id)
@@ -231,7 +250,7 @@ impl Messenger {
     ) -> Result<QueueId> {
         Connection::new(relay).check()?;
         let queue = self.with_client(|client| client.request(id, relay, own_name, text))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -239,7 +258,7 @@ impl Messenger {
     /// See [`Client::accept_stranger`].
     pub fn accept_stranger(&self, number: i64) -> Result<QueueId> {
         let queue = self.with_client(|client| client.accept_stranger(number))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -249,6 +268,36 @@ impl Messenger {
         self.with_client(|client| client.introduce(queue, name))?;
         self.0.alarm.ring();
         Ok(())
+    }
+
+    /// See [`Client::set_profile_name`].
+    pub fn set_profile_name(&self, name: &str) -> Result<()> {
+        self.with_client(|client| client.set_profile_name(name))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// See [`Client::set_profile_picture`].
+    pub fn set_profile_picture(&self, picture: &[u8]) -> Result<()> {
+        self.with_client(|client| client.set_profile_picture(picture))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
+    /// Adds a relay to those to propose. Saves nothing if it does not answer, so that nobody
+    /// finds out only when they need it. See [`Client::add_relay`].
+    pub fn add_relay(&self, relay: &RelayAddress) -> Result<()> {
+        Connection::new(relay).check()?;
+        self.with_client(|client| client.add_relay(relay))
+    }
+
+    /// Chooses the global relay, or none. Changes nothing if it does not answer, or if it
+    /// cannot keep nicknames. See [`Client::set_global`].
+    pub fn set_global(&self, relay: Option<&RelayAddress>) -> Result<()> {
+        if let Some(relay) = relay {
+            Connection::new(relay).check_names()?;
+        }
+        self.change(|client| client.set_global(relay))
     }
 
     /// Creates a group with only this device in it. Saves nothing if the relay does not
@@ -261,7 +310,7 @@ impl Messenger {
     ) -> Result<QueueId> {
         Connection::new(relay).check_slots()?;
         let queue = self.with_client(|client| client.create_group(relay, name, own_name))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         Ok(queue)
     }
 
@@ -275,7 +324,7 @@ impl Messenger {
     /// See [`Client::join_group`].
     pub fn join_group(&self, group: &ConversationId, own_name: &str) -> Result<QueueId> {
         let queue = self.with_client(|client| client.join_group(group, own_name))?;
-        self.receive_on_new(queue)?;
+        self.0.receive_on_new()?;
         self.0.alarm.ring();
         Ok(queue)
     }
@@ -285,6 +334,45 @@ impl Messenger {
         self.with_client(|client| client.change_group(group, change))?;
         self.0.alarm.ring();
         Ok(())
+    }
+
+    /// Lets another device ask to be of this person. Saves nothing if the relay does not
+    /// answer. See [`Client::start_linking`].
+    pub fn start_linking(&self, relay: &RelayAddress) -> Result<LinkCode> {
+        Connection::new(relay).check()?;
+        let code = self.with_client(|client| client.start_linking(relay))?;
+        self.0.receive_on_new()?;
+        Ok(code)
+    }
+
+    /// See [`Client::stop_linking`].
+    pub fn stop_linking(&self) -> Result<()> {
+        self.change(Client::stop_linking)
+    }
+
+    /// See [`Client::approve`].
+    pub fn approve(&self, candidate: i64, own_name: &str) -> Result<()> {
+        self.change(|client| client.approve(candidate, own_name))?;
+        self.0.receive_on_new()
+    }
+
+    /// Asks to be a device of someone. Saves nothing if the relay does not answer. See
+    /// [`Client::link_to`].
+    pub fn link_to(&self, code: &LinkCode, name: &str) -> Result<String> {
+        Connection::new(code.destination.address().relay()).check()?;
+        let digits = self.change(|client| client.link_to(code, name))?;
+        self.0.receive_on_new()?;
+        Ok(digits)
+    }
+
+    /// See [`Client::cancel_link`].
+    pub fn cancel_link(&self) -> Result<()> {
+        self.change(Client::cancel_link)
+    }
+
+    /// See [`Client::unlink`].
+    pub fn unlink(&self, device: &Identity) -> Result<()> {
+        self.change(|client| client.unlink(device))
     }
 
     /// Asks the DNS for the proof that the domain names this device, and makes this the
@@ -318,6 +406,46 @@ impl Messenger {
         Ok(())
     }
 
+    /// Writes with an answer or mentions. See [`Client::say`].
+    pub fn say(
+        &self,
+        conversation: &ConversationId,
+        text: &str,
+        answers: Option<i64>,
+        mentions: &[Identity],
+    ) -> Result<()> {
+        self.change(|client| client.say(conversation, text, answers, mentions))
+    }
+
+    /// Asks a question to a chat. See [`Client::ask`].
+    pub fn ask(
+        &self,
+        conversation: &ConversationId,
+        poll: Poll,
+        answers: Option<i64>,
+    ) -> Result<()> {
+        self.change(|client| client.ask(conversation, poll, answers))
+    }
+
+    /// Sends a message again in other chats. See [`Client::forward`].
+    pub fn forward(&self, message: i64, to: &[QueueId]) -> Result<()> {
+        if self.with_client(|client| client.has_file(message))? {
+            let chats = self.with_client(Client::chats)?;
+            let chosen = chats.iter().filter(|chat| to.contains(&chat.queue));
+            for conversation in chosen.filter_map(|chat| chat.conversation.as_ref()) {
+                self.0.check_files(conversation)?;
+            }
+        }
+        self.change(|client| client.forward(message, to))
+    }
+
+    /// Answers a message. See [`Client::reply`].
+    pub fn reply(&self, conversation: &ConversationId, to: i64, text: &str) -> Result<()> {
+        self.with_client(|client| client.reply(conversation, to, text))?;
+        self.0.alarm.ring();
+        Ok(())
+    }
+
     /// Saves a file, which leaves as soon as the relay can be reached, followed by the
     /// message that tells of it. See [`Client::send_file`].
     pub fn send_file(
@@ -325,11 +453,20 @@ impl Messenger {
         conversation: &ConversationId,
         about: About,
         data: &[u8],
+        manner: Manner,
     ) -> Result<()> {
         self.0.check_files(conversation)?;
-        self.with_client(|client| client.send_file(conversation, about, data))?;
+        self.with_client(|client| client.send_file(conversation, about, data, manner))?;
         self.0.alarm.ring();
         Ok(())
+    }
+
+    /// See [`Client::open_once`].
+    pub fn open_once(&self, message: i64) -> Result<Vec<u8>> {
+        let data = self.with_client(|client| client.open_once(message))?;
+        // Perhaps the relay still has it.
+        self.0.alarm.ring();
+        Ok(data)
     }
 
     /// See [`Client::fetch_file`].
@@ -365,6 +502,14 @@ impl Messenger {
             if let AnyCall::Group(call) = &active.call {
                 call.mute(muted);
             }
+        }
+    }
+
+    /// Says whether this device's camera is on.
+    pub fn film(&self, on: bool) {
+        if let Some(active) = &mut lock(&self.0.call).active {
+            active.films = on;
+            active.call.film(on);
         }
     }
 
@@ -432,29 +577,7 @@ impl Messenger {
             receivers.generation += 1;
             receivers.queues.clear();
         }
-        for mailbox in self.with_client(Client::mailboxes)? {
-            self.receive_on(mailbox);
-        }
-        Ok(())
-    }
-
-    fn receive_on_new(&self, queue: QueueId) -> Result<()> {
-        let mailboxes = self.with_client(Client::mailboxes)?;
-        let mut new = mailboxes.into_iter();
-        if let Some(mailbox) = new.find(|mailbox| mailbox.address().queue() == queue) {
-            self.receive_on(mailbox);
-        }
-        Ok(())
-    }
-
-    fn receive_on(&self, mailbox: Mailbox) {
-        let mut receivers = lock(&self.0.receivers);
-        if !receivers.queues.insert(mailbox.address().queue()) {
-            return;
-        }
-        let generation = receivers.generation;
-        let shared = self.0.clone();
-        thread::spawn(move || shared.keep_receiving(&mailbox, generation));
+        self.0.receive_on_new()
     }
 }
 
@@ -595,6 +718,29 @@ impl Shared {
         }
     }
 
+    /// Removes the messages whose time is over.
+    fn keep_time(&self) {
+        loop {
+            let rings = self.alarm.rings();
+            let limit = match self.with_client(Client::expire) {
+                Err(Error::Closed) => return,
+                // Perhaps the disk is full.
+                Err(_) => Some(TIME_POLL),
+                Ok(expired) => {
+                    for chat in expired.chats {
+                        (self.on_update)(Update::Received(Event::Changed(chat)));
+                    }
+                    let left = expired
+                        .next
+                        .map(|next| next.duration_since(SystemTime::now()));
+                    // Not for long: while the device sleeps this time does not pass.
+                    left.map(|left| left.unwrap_or_default().clamp(SHORTEST, TIME_POLL))
+                }
+            };
+            self.alarm.wait(rings, limit);
+        }
+    }
+
     /// If this is a company's device, proves its domain again when it is time.
     fn keep_proving(&self) {
         let mut failed: Option<Instant> = None;
@@ -674,6 +820,8 @@ impl Shared {
                     self.received(event);
                 }
             }
+            // The nickname may have come here from a device that has just been removed.
+            self.alarm.ring();
         }
     }
 
@@ -697,6 +845,20 @@ impl Shared {
             }
         }
         problem.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    /// Starts receiving on the mailboxes that nobody is looking at.
+    fn receive_on_new(self: &Arc<Self>) -> Result<()> {
+        let mailboxes = self.with_client(Client::mailboxes)?;
+        let mut receivers = lock(&self.receivers);
+        let generation = receivers.generation;
+        for mailbox in mailboxes {
+            if receivers.queues.insert(mailbox.address().queue()) {
+                let shared = self.clone();
+                thread::spawn(move || shared.keep_receiving(&mailbox, generation));
+            }
+        }
+        Ok(())
     }
 
     fn keep_receiving(self: &Arc<Self>, mailbox: &Mailbox, generation: u64) {
@@ -758,8 +920,14 @@ impl Shared {
         let event = self.with_client(|client| client.receive(queue, id, &payload))?;
         // If this fails the envelope comes back and is recognised.
         let _ = connection.confirm(queue, key, id);
+        // Perhaps there is something to answer, a change to make or a file to fetch, or a
+        // chat that has begun on another device of this person.
+        self.alarm.ring();
+        self.receive_on_new()?;
         if let Some(Event::Call(conversation, incoming)) = event {
             self.clone().receive_call(conversation, incoming)?;
+        } else if let Some(Event::CallElsewhere(conversation, record)) = event {
+            self.call_taken(conversation, record);
         } else if let Some(Event::GroupCall(group, call)) = event {
             // It may ask the relay, and the queue of the group must not wait.
             let shared = self.clone();
@@ -768,14 +936,6 @@ impl Shared {
                 shared.report_if_failed(received);
             });
         } else if let Some(event) = event {
-            if matches!(
-                event,
-                Event::Connected(_) | Event::Group(_) | Event::Message(_, Content::Media(_))
-            ) {
-                // Perhaps a name was waiting to be sent, a change to be made or a file to
-                // be fetched.
-                self.alarm.ring();
-            }
             self.received(event);
         }
         Ok(true)

@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{User, connect, start_limited_relay, start_relay};
-use tacita_core::client::files::FileState;
+use tacita_core::client::files::{FileState, Manner};
 use tacita_core::client::{Event, Message};
 use tacita_core::media::{About, Format, Kind, PART};
 use tacita_net::messenger::{Error, Messenger, Update};
@@ -23,12 +23,14 @@ fn photo(caption: &str) -> About {
         duration: 0,
         preview: Vec::new(),
         caption: caption.into(),
+        name: String::new(),
     }
 }
 
 fn send(user: &User, data: &[u8]) -> Result<(), Error> {
     let conversation = user.chats()[0].conversation.clone().unwrap();
-    user.messenger.send_file(&conversation, photo(""), data)
+    user.messenger
+        .send_file(&conversation, photo(""), data, Manner::default())
 }
 
 fn last(messenger: &Messenger) -> Option<Message> {

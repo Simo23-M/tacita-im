@@ -10,6 +10,7 @@ use axum::middleware::{self, Next};
 use common::{User, connect};
 use tacita_core::address::RelayAddress;
 use tacita_core::client::Event;
+use tacita_core::client::files::Manner;
 use tacita_net::messenger::Update;
 use tacita_relay::Peer;
 use tacita_relay::limits::{Clients, Limits};
@@ -71,12 +72,13 @@ fn no_connection_touches_two_queues() {
         duration: 1000,
         preview: Vec::new(),
         caption: String::new(),
+        name: String::new(),
     };
     for chat in [0, 1] {
         let conversation = alice.chats()[chat].conversation.clone().unwrap();
         let messenger = &alice.messenger;
         messenger
-            .send_file(&conversation, about.clone(), b"voice")
+            .send_file(&conversation, about.clone(), b"voice", Manner::default())
             .unwrap();
     }
     for friend in [&bob, &carol] {

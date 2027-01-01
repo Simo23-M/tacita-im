@@ -10,6 +10,7 @@ import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
 import 'group.dart';
+import 'relays.dart';
 import 'scan.dart';
 
 class NewChatScreen extends StatelessWidget {
@@ -80,14 +81,11 @@ mixin Submitting<T extends StatefulWidget> on State<T> {
     }
   }
 
-  /// Fills a field with what was used last.
-  Future<void> propose(
-    Future<String?> Function() read,
-    TextEditingController field,
-  ) async {
+  /// Fills a field with the name of the profile.
+  Future<void> proposeName(Tacita tacita, TextEditingController field) async {
     try {
-      final last = await read();
-      if (mounted && last != null && field.text.isEmpty) field.text = last;
+      final name = (await tacita.profile()).name;
+      if (mounted && field.text.isEmpty) field.text = name;
     } catch (_) {
       // Only a convenience: the field stays empty.
     }
@@ -130,9 +128,7 @@ class _InviteScreenState extends State<InviteScreen> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    final model = ModelScope.of(context);
-    unawaited(propose(model.tacita.lastName, _name));
-    unawaited(propose(model.tacita.lastRelay, _relay));
+    unawaited(proposeName(ModelScope.of(context).tacita, _name));
   }
 
   @override
@@ -220,7 +216,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(propose(ModelScope.of(context).tacita.lastName, _name));
+    unawaited(proposeName(ModelScope.of(context).tacita, _name));
   }
 
   @override
@@ -259,7 +255,12 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
 
   Future<void> _read() => submit((model) async {
     final code = await model.tacita.readCode(text: _invite.text);
-    if (mounted) setState(() => _code = code);
+    if (!mounted) return;
+    if (code.kind == CodeKind.device) {
+      problem = Strings.of(context).codeOfDevice;
+      return;
+    }
+    setState(() => _code = code);
   });
 
   Future<void> _accept() => submit((model) async {
@@ -286,7 +287,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final code = _code;
-    final public = code?.public ?? false;
+    final public = code?.kind == CodeKind.publicId;
     return Scaffold(
       appBar: AppBar(title: Text(strings.haveInvite)),
       body: SafeArea(
@@ -335,16 +336,7 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
                 help: strings.nameHelp,
               ),
               const SizedBox(height: 24),
-              Label(strings.firstMessageLabel),
-              TextField(
-                controller: _message,
-                enableIMEPersonalizedLearning: false,
-                textCapitalization: TextCapitalization.sentences,
-                keyboardType: TextInputType.multiline,
-                minLines: 2,
-                maxLines: 6,
-                decoration: InputDecoration(helperText: strings.requestHelp),
-              ),
+              FirstMessageField(_message),
             ],
             const SizedBox(height: 32),
             ValueListenableBuilder(
@@ -372,6 +364,35 @@ class _AcceptScreenState extends State<AcceptScreen> with Submitting {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// What to say to someone who has not accepted anything yet.
+class FirstMessageField extends StatelessWidget {
+  const FirstMessageField(this.controller, {this.autofocus = false, super.key});
+
+  final TextEditingController controller;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Label(strings.firstMessageLabel),
+        TextField(
+          controller: controller,
+          autofocus: autofocus,
+          enableIMEPersonalizedLearning: false,
+          textCapitalization: TextCapitalization.sentences,
+          keyboardType: TextInputType.multiline,
+          minLines: 2,
+          maxLines: 6,
+          decoration: InputDecoration(helperText: strings.requestHelp),
+        ),
+      ],
     );
   }
 }
@@ -424,34 +445,6 @@ class NameField extends StatelessWidget {
             suffixIcon: button,
             counterText: '',
           ),
-        ),
-      ],
-    );
-  }
-}
-
-class RelayField extends StatelessWidget {
-  const RelayField(this.controller, {super.key});
-
-  final TextEditingController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = Strings.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Label(strings.relayLabel),
-        TextField(
-          controller: controller,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          keyboardType: TextInputType.multiline,
-          minLines: 2,
-          maxLines: 4,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
-          decoration: InputDecoration(helperText: strings.relayHelp),
         ),
       ],
     );

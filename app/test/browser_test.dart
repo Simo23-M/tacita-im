@@ -36,8 +36,40 @@ void main() {
       duration: 3,
       size: 4,
       preview: Uint8List.fromList([1, 2, 3]),
+      once: 10,
+      name: 'a.pdf',
     );
     final message = ChatMessage(
+      number: 5000000001,
+      known: true,
+      deleted: true,
+      edited: true,
+      editableUntil: 5000000003,
+      forwarded: true,
+      mentions: const ['Dan', 'Eve'],
+      mentionsYou: true,
+      poll: const Poll(
+        options: [
+          PollOption(text: 'a', count: 3, yours: true, people: ['Dan']),
+        ],
+        multiple: true,
+        voters: 4,
+      ),
+      lasting: 60,
+      reactions: const [
+        Reaction(emoji: '👍', count: 2, yours: true, people: ['Bob']),
+      ],
+      quote: const Quote(
+        number: 9,
+        author: 'Dan',
+        outgoing: true,
+        text: 'q',
+        file: FileKind.video,
+        once: true,
+      ),
+      spent: true,
+      later: true,
+      arrived: true,
       text: 'è 🙂',
       author: 'Bob',
       event: const GroupEvent(
@@ -45,6 +77,7 @@ void main() {
         person: 'Carol',
         aboutYou: true,
         name: 'x',
+        lasting: 61,
       ),
       invite: const GroupInvite(group: 'g', name: 'n', open: true),
       file: file,
@@ -68,18 +101,31 @@ void main() {
         state: ChatState.closed,
         blocked: true,
         mustWait: true,
+        picture: 'tag',
         unread: 9,
+        answered: true,
+        mutedUntil: 5000000002,
+        lasting: 62,
+        place: Place.archived,
+        mentioned: true,
+        revised: const Revised(count: 3, last: 5000000004),
+        restored: true,
         last: message,
       ),
-      const CodeInfo(host: 'h', public: true),
+      FoundMessage(chat: 'c', message: message),
+      const CodeInfo(host: 'h', kind: CodeKind.publicId),
       const ContactRequest(id: 1, name: 'n', text: 't', time: 2, seen: true),
       const DnsRecord(name: 'n', value: 'v'),
+      const KnownRelay(address: 'k@h', host: 'h', chats: 2, global: true),
+      Profile(name: 'n', picture: Uint8List.fromList([4]), receipts: true),
       Draft(
         kind: FileKind.sticker,
         format: FileFormat.webp,
         width: 1,
         height: 2,
         duration: 3,
+        reduced: true,
+        name: 'b',
         preview: Uint8List(1),
         data: Uint8List(70000),
       ),
@@ -91,7 +137,13 @@ void main() {
         changing: true,
       ),
       QrCode(size: 2, border: 4, squares: Uint8List.fromList([1, 0, 0, 1])),
-      const SafetyCodes(yours: 'y', theirs: 't'),
+      const SafetyCodes(yours: 'y', theirs: 't', devices: 2),
+      const NicknameInfo(name: 'n', host: 'h', here: true, lost: false),
+      const SearchResult(
+        name: 'n',
+        found: [FoundPerson(host: 'h', code: 'c', own: false, chat: 'd')],
+        silent: [SilentRelay(host: 'i', problem: Problem.oldRelay)],
+      ),
       const Sticker(id: 1, width: 2, height: 3),
       null,
       true,
@@ -111,8 +163,13 @@ void main() {
     expect((read.text, read.time, read.call), ('è 🙂', -8, message.call));
     expect(read.file!.message, 5000000000);
     expect(read.file!.preview, [1, 2, 3]);
+    expect((read.number, read.quote), (message.number, message.quote));
+    expect(read.reactions.single.people, ['Bob']);
+    expect((read.known, read.deleted), (true, true));
+    expect((read.spent, read.later, read.arrived), (true, true, true));
     expect((again[2]! as ChatSummary).company, company);
-    expect((again[7]! as GroupInfo).members.single.theirName, 'a');
+    expect((again[2]! as ChatSummary).mutedUntil, 5000000002);
+    expect(again.whereType<GroupInfo>().single.members.single.theirName, 'a');
   });
 
   test('what is not a message is refused', () {
@@ -167,7 +224,7 @@ void main() {
     }
 
     test('sends a message once, whatever happens to the connection', () async {
-      final sent = remote.send(chat: 'Bob', text: 'one');
+      final sent = remote.send(chat: 'Bob', mentions: const [], text: 'one');
       expect(toHost, isEmpty, reason: 'not linked yet');
       host.greet(AppUpdate.online);
       deliver();
@@ -197,11 +254,11 @@ void main() {
         0,
         0,
         'send',
-        ['Bob', 'two'],
+        ['Bob', 'two', null, <String>[]],
       ]);
       await host.receive(again);
       expect(tacita.sent, ['one']);
-      final last = remote.lastName();
+      final last = remote.profile();
       await answer();
       deliver();
       await last;
@@ -363,7 +420,7 @@ void main() {
             0,
             0,
             'send',
-            ['Bob', 'from the page'],
+            ['Bob', 'from the page', null, <String>[]],
           ]),
         );
       await tester.pumpAndSettle();

@@ -12,5 +12,7 @@ Future<void> main() async {
   journal.listen();
   await RustLib.init();
   journal.core = coreTroubles;
-  runApp(TacitaApp(open: openTacita, system: System.find()));
+  runApp(
+    TacitaApp(open: openTacita, erase: eraseTacita, system: System.find()),
+  );
 }

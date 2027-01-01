@@ -36,6 +36,7 @@ impl Shared {
             state: State::new(Phase::Reaching),
             record,
             muted: false,
+            films: false,
         });
         Ok(())
     }
@@ -61,6 +62,9 @@ impl Shared {
             group_call::Event::Voice(from, number, voice) => {
                 (this.on_update)(Update::Voice(from.to_number(), number, voice));
             }
+            group_call::Event::Picture(from, picture) => {
+                (this.on_update)(Update::Picture(from.to_number(), picture));
+            }
             group_call::Event::Changed(state) => {
                 // Kept until the call no longer needs this.
                 let _ = &turn;
@@ -80,6 +84,7 @@ impl Shared {
                         ..State::new(state.phase)
                     },
                     people: Some(state.people),
+                    no_camera: state.no_camera,
                     problem: problem.take(),
                 };
                 this.group_call_changed(room, record, status);
@@ -157,6 +162,7 @@ impl Shared {
         };
         let call = self.run_group_call(group, to.room, Entrance::Join, Some(to.record))?;
         call.mute(old.muted);
+        call.film(old.films);
         old.call.leave();
         old.call = AnyCall::Group(call);
         old.room = to.room;
@@ -177,6 +183,10 @@ impl Shared {
         record: Option<i64>,
     ) -> bool {
         let mut calls = lock(&self.call);
+        if record.is_some_and(|record| calls.is_taken(record)) {
+            call.leave();
+            return false;
+        }
         if calls.active.is_some() {
             drop(calls);
             call.leave();
@@ -192,6 +202,7 @@ impl Shared {
             state: State::new(Phase::Ringing),
             record,
             muted: false,
+            films: false,
         });
         true
     }
@@ -205,15 +216,20 @@ impl Shared {
         let mut calls = lock(&self.call);
         let current = calls.active.as_mut().filter(|call| call.room == room);
         let is_current = current.is_some();
-        if let Some(call) = current {
-            call.state = status.state;
-        }
+        let before = current.map(|call| std::mem::replace(&mut call.state, status.state).phase);
         if is_current && ending.is_some() {
             calls.active = None;
         }
         drop(calls);
         let group = status.conversation.clone();
         let talked = status.state.talked;
+        let decided = matches!(
+            status.state.phase,
+            Phase::Talking | Phase::Ended(Ending::Declined)
+        );
+        if let (Some(Phase::Ringing), true, Some(record)) = (before, decided, record) {
+            self.call_is_ours(record);
+        }
         let missed = !status.outgoing
             && talked == Duration::ZERO
             && matches!(ending, Some(Ending::Unanswered | Ending::Failed));

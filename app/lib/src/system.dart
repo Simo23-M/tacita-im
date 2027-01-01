@@ -22,6 +22,8 @@ class BackgroundStatus {
     required this.on,
     required this.allowed,
     required this.battery,
+    this.asked = true,
+    this.notice = false,
   });
 
   final bool on;
@@ -31,6 +33,13 @@ class BackgroundStatus {
 
   /// Whether the system lets the app work while the phone sleeps.
   final bool battery;
+
+  /// Whether the person has already been asked if they want it. Always, where notifications
+  /// arrive in any case.
+  final bool asked;
+
+  /// Whether the system shows a fixed notice that only its settings can hide.
+  final bool notice;
 }
 
 /// What only the system can do. The other side is `Bridge.kt` on Android, `system.cc` on
@@ -89,6 +98,17 @@ class System {
   Future<Uint8List?> pick({bool video = false}) =>
       _files('pick', {'video': video});
 
+  /// The name and the content of any file that the person chooses, or null.
+  Future<({String name, Uint8List data})?> pickFile() async {
+    try {
+      final file = await _files<Map<Object?, Object?>>('pickFile');
+      if (file == null) return null;
+      return (name: file['name']! as String, data: file['data']! as Uint8List);
+    } on Problem catch (problem) {
+      throw problem == Problem.badPicture ? Problem.emptyFile : problem;
+    }
+  }
+
   /// One for the whole app, so that only one thing at a time is heard.
   final player = Player();
   final recorder = Recorder();
@@ -108,6 +128,19 @@ class System {
         'data': data,
       }) ??
       false;
+
+  /// Where the core can write a copy of the chats, or read one: a file of the app itself,
+  /// which does not exist now. Encrypted, and there only while a screen needs it.
+  Future<String> copyPath() async => (await _files<String>('copyPath'))!;
+
+  /// Writes that copy where the person chooses, and tells whether it did.
+  Future<bool> saveCopy(String name) async =>
+      await _files<bool>('saveCopy', name) ?? false;
+
+  /// Puts there the one that the person chooses, and tells whether they did.
+  Future<bool> pickCopy() async => await _files<bool>('pickCopy') ?? false;
+
+  Future<void> dropCopy() => _channel.invokeMethod('dropCopy');
 
   Future<T?> _files<T>(String method, [Object? arguments]) async {
     try {
@@ -132,41 +165,62 @@ class System {
 
   Future<BackgroundStatus> turnOff() => _status('turnOff');
 
+  /// Remembers that the person has been asked if they want it.
+  Future<BackgroundStatus> asked() => _status('asked');
+
+  /// Keeps what is on the screen out of screenshots and recordings, where the system can.
+  Future<void> hideFromCapture(bool on) =>
+      _channel.invokeMethod('hideFromCapture', on);
+
+  /// Whether the system can recognise the person, for example by a fingerprint.
+  Future<bool> canRecognise() async =>
+      !isDesktop &&
+      (await _channel.invokeMethod<bool>('canRecognise') ?? false);
+
+  /// Asks the system to do it, and tells whether it was them.
+  Future<bool> recognise(String reason) async =>
+      await _channel.invokeMethod<bool>('recognise', reason) ?? false;
+
   Future<void> allowBattery() => _channel.invokeMethod('allowBattery');
 
   Future<void> openSettings() => _channel.invokeMethod('notificationSettings');
 
-  /// Shows or updates the notification of a chat. Rings only if [alert] is set. With
-  /// [missedCall] the latest of what is unread is a call.
+  /// Where the person can hide the fixed notice.
+  Future<void> openNoticeSettings() => _channel.invokeMethod('noticeSettings');
+
+  /// Shows or updates the notification of a chat, with how many [news] there are. Rings only
+  /// if [alert] is set.
   Future<void> notify({
     required String chat,
     required String name,
-    required int unread,
+    required int count,
     required bool alert,
-    bool missedCall = false,
+    News news = News.messages,
   }) => _channel.invokeMethod('notify', {
     'chat': chat,
     'name': name,
-    'unread': unread,
+    'count': count,
     'alert': alert,
-    'missedCall': missedCall,
+    'news': news.name,
     // Android has its own texts, because it also uses them without Dart.
-    if (isDesktop) ..._texts(name, unread, missedCall),
+    if (isDesktop) ..._texts(name, count, news),
   });
 
   /// The same for the requests of strangers, all together.
   Future<void> notifyRequests(int count, {required bool alert}) => notify(
     chat: requestsNotification,
     name: systemStrings.requests,
-    unread: count,
+    count: count,
     alert: alert,
   );
 
-  Map<String, String> _texts(String name, int unread, bool missedCall) => {
+  Map<String, String> _texts(String name, int count, News news) => {
     'title': name.isEmpty ? systemStrings.appName : name,
-    'body': missedCall
-        ? systemStrings.pastCallMissed
-        : systemStrings.newMessages(unread),
+    'body': switch (news) {
+      News.messages => systemStrings.newMessages(count),
+      News.missedCall => systemStrings.pastCallMissed,
+      News.edits => systemStrings.messagesEdited(count),
+    },
   };
 
   Future<void> cancel(String chat) => _channel.invokeMethod('cancel', chat);
@@ -177,8 +231,21 @@ class System {
       on: status['on']!,
       allowed: status['allowed']!,
       battery: status['battery']!,
+      asked: status['asked'] ?? true,
+      notice: status['notice'] ?? false,
     );
   }
+}
+
+/// What a notification of a chat is about. Android knows them by these names.
+enum News {
+  messages,
+
+  /// The latest of what is unread is a call.
+  missedCall,
+
+  /// Messages that had already been read.
+  edits,
 }
 
 /// Stands for the requests where notifications expect the id of a chat.

@@ -9,6 +9,9 @@
     <!-- To record voices and video notes, and to call. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- To open the app with a fingerprint, if someone locks it. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- To call: without a window, to anyone's headphones, and on a locked phone. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

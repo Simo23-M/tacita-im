@@ -6,7 +6,8 @@
 //! The key package travels in the invite, so the relay never sees it. It works
 //! once, and therefore so does the invite.
 //!
-//! A [`PublicId`] has the same form without the key package, and works for everyone.
+//! A [`PublicId`] has the same form without the key package, and works for everyone. So has
+//! a [`LinkCode`], for the devices of one person.
 
 use std::fmt;
 use std::str::FromStr;
@@ -25,6 +26,9 @@ const VERSION: u8 = 1;
 
 /// The same for public ids, so that one is never taken for an invite.
 const PUBLIC_VERSION: u8 = 2;
+
+/// The same for the codes that link a device.
+const LINK_VERSION: u8 = 3;
 
 /// Far more than an invite needs; limits what a hostile one can cost.
 const MAX_LEN: usize = 16 * 1024;
@@ -118,12 +122,51 @@ impl FromStr for PublicId {
     }
 }
 
-/// Either of the two ways to reach someone, for whoever has a text and does not know which
-/// one it is.
+/// Lets another device ask to be of the same person. Their first device shows it for a few
+/// minutes, and has the last word. See ADR 0039.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LinkCode {
+    /// Where the new device presents itself.
+    pub destination: Destination,
+    /// The first device, which is the identity of the person.
+    pub person: Identity,
+}
+
+impl fmt::Display for LinkCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = [
+            &[LINK_VERSION],
+            self.destination.to_bytes().as_slice(),
+            self.person.as_bytes(),
+        ]
+        .concat();
+        write!(f, "{PREFIX}{}", BASE32_NOPAD.encode(&bytes))
+    }
+}
+
+/// Accepts only the exact form that `Display` writes.
+impl FromStr for LinkCode {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let bytes = decode(text)?;
+        let (destination, person, rest) = read(&bytes, LINK_VERSION)?;
+        if !rest.is_empty() {
+            return Err(Error::Malformed);
+        }
+        Ok(Self {
+            destination,
+            person,
+        })
+    }
+}
+
+/// What a text that starts like ours can be, for whoever does not know which one it is.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Code {
     Invite(Invite),
     PublicId(PublicId),
+    Link(LinkCode),
 }
 
 impl Code {
@@ -143,6 +186,7 @@ impl Code {
         match self {
             Self::Invite(invite) => &invite.destination,
             Self::PublicId(id) => &id.destination,
+            Self::Link(code) => &code.destination,
         }
     }
 }
@@ -152,8 +196,12 @@ impl FromStr for Code {
 
     fn from_str(text: &str) -> Result<Self> {
         match text.parse() {
-            Err(Error::Unsupported) => text.parse().map(Self::PublicId),
-            invite => invite.map(Self::Invite),
+            Err(Error::Unsupported) => {}
+            invite => return invite.map(Self::Invite),
+        }
+        match text.parse() {
+            Err(Error::Unsupported) => text.parse().map(Self::Link),
+            id => id.map(Self::PublicId),
         }
     }
 }

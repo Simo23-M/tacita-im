@@ -146,7 +146,7 @@ void main() {
     final shown = tester.widget<SelectableText>(find.byType(SelectableText));
     expect(
       system.links.single.queryParameters['body'],
-      'It is slow\n\n```\n${shown.data}\n```',
+      'It is slow\n\n```\n${shown.textSpan!.toPlainText()}\n```',
     );
 
     await press(tester, 'Add technical details');

@@ -8,7 +8,8 @@ import '../model.dart';
 import '../system.dart';
 import '../theme.dart';
 
-/// Receiving messages while the app is closed: one switch, and what may hinder it.
+/// Receiving messages while the app is closed: one switch, and what may hinder it or be
+/// in the way.
 class NotificationsScreen extends StatelessWidget {
   const NotificationsScreen({super.key});
 
@@ -53,6 +54,16 @@ class NotificationsScreen extends StatelessWidget {
                       action: strings.allow,
                       onPressed: model.system!.allowBattery,
                     ),
+                  if (status case BackgroundStatus(
+                    on: true,
+                    allowed: true,
+                    notice: true,
+                  ))
+                    _Obstacle(
+                      text: strings.fixedNotice,
+                      action: strings.hideNotice,
+                      onPressed: model.system!.openNoticeSettings,
+                    ),
                 ],
               ),
       ),
@@ -60,6 +71,34 @@ class NotificationsScreen extends StatelessWidget {
   }
 }
 
+/// Whether to receive messages while the app is closed. The system asks for its permission
+/// only after a yes.
+class BackgroundDialog extends StatelessWidget {
+  const BackgroundDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = Strings.of(context);
+    return AlertDialog(
+      icon: const Icon(Icons.notifications_none),
+      title: Text(strings.askBackground),
+      scrollable: true,
+      content: Text(strings.askBackgroundBody),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(strings.notNow),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(strings.turnOn),
+        ),
+      ],
+    );
+  }
+}
+
+/// Something that only the settings of the system can change.
 class _Obstacle extends StatelessWidget {
   const _Obstacle({
     required this.text,

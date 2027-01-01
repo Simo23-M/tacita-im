@@ -6,6 +6,10 @@
 //! judges every commit by itself with `is_allowed`, so not even an administrator with
 //! a modified app can do more than the rules say.
 //!
+//! A person can have several devices, each a member with its own keys. The first is the
+//! person's identity, and signs for the others: see [`Owner`]. So the members are devices,
+//! while administrators and everything that people see are persons. See ADR 0039.
+//!
 //! Only one commit can follow each epoch. Before sending one, a device writes it in the
 //! epoch's *slot* on the relay, which only the first to come can fill.
 
@@ -18,11 +22,12 @@ use openmls::prelude::{
 };
 
 use super::{
-    CIPHERSUITE, ConversationId, Device, Identity, decode, decode_key_package, decode_welcome,
-    encode, welcome_error,
+    CIPHERSUITE, ConversationId, Device, Identity, SIGNATURE_LEN, decode, decode_key_package,
+    decode_welcome, encode, welcome_error,
 };
 use crate::address::RelayAddress;
 use crate::call::RoomId;
+use crate::client::timer::MAX_LASTING;
 use crate::content::clean_name;
 use crate::group_call::{GroupKey, KEY_LEN};
 use crate::mailbox::{Destination, Mailbox};
@@ -31,15 +36,35 @@ use crate::{Error, Result};
 /// Each message is sent once to every member, so large groups would cost too much.
 pub const MAX_MEMBERS: usize = 32;
 
+/// Of one person, the first included.
+pub const MAX_DEVICES: usize = 5;
+
+/// Of all the members together, for the same reason as [`MAX_MEMBERS`].
+const MAX_LEAVES: usize = 64;
+
 /// Numbers in MLS's range for private use.
 const RULES: u16 = 0xF7AD;
 const CARD: u16 = 0xF7AE;
+/// Not an extension: who lists it understands members that have an [`Owner`].
+const OWNERS: u16 = 0xF7AF;
+/// The same for groups whose messages disappear: see [`Rules::lasting`].
+const TIMERS: u16 = 0xF7B0;
 
 /// First byte of rules and cards, so that their format can change.
 const VERSION: u8 = 1;
+/// Of the card of a device that has an [`Owner`].
+const OWNED: u8 = 2;
+/// Of rules with a [`Rules::lasting`].
+const TIMED: u8 = 2;
+
+/// What an owner signs, before their identity and that of the device.
+const VOUCH: &[u8] = b"tacita device v1";
 
 /// An Ed25519 public key.
 const IDENTITY_LEN: usize = 32;
+
+/// Instead of whether the group is open: see [`Rules::pair`].
+const PAIR: u8 = 2;
 
 /// How many changes to the group a message may be late by and still be read. More would
 /// keep old keys for longer.
@@ -57,6 +82,33 @@ pub struct Rules {
     pub admins: Vec<Identity>,
     /// Whether the others can add people too.
     pub open: bool,
+    /// Whether it is the chat of two people with several devices. Then nobody else can ever
+    /// enter, and these rules never change.
+    pub pair: bool,
+    /// How many seconds the next messages last, or zero for ever. See ADR 0044.
+    pub lasting: u32,
+}
+
+/// Whose device it is, if it is not their first: that one has signed for it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub person: Identity,
+    pub(crate) signature: [u8; SIGNATURE_LEN],
+}
+
+impl Owner {
+    /// Fails if the owner has not signed for this device.
+    pub(crate) fn check(&self, device: &Identity) -> Result<()> {
+        if self.person == *device || self.person.as_bytes().len() != IDENTITY_LEN {
+            return Err(Error::Rejected);
+        }
+        let message = vouch(&self.person, device);
+        self.person.check(&message, &self.signature)
+    }
+}
+
+fn vouch(person: &Identity, device: &Identity) -> Vec<u8> {
+    [VOUCH, person.as_bytes(), device.as_bytes()].concat()
 }
 
 /// What a member tells the others about itself.
@@ -66,12 +118,24 @@ pub struct Card {
     pub name: String,
     /// Where the member receives the messages of this group.
     pub destination: Destination,
+    pub owner: Option<Owner>,
 }
 
+/// One device of someone.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Member {
     pub identity: Identity,
     pub card: Card,
+}
+
+impl Member {
+    /// Whose device it is: the identity of their first one.
+    pub fn person(&self) -> &Identity {
+        match &self.card.owner {
+            Some(owner) => &owner.person,
+            None => &self.identity,
+        }
+    }
 }
 
 /// The state of a group in one epoch.
@@ -86,12 +150,39 @@ impl Roster {
         self.members.iter().find(|m| m.identity == *identity)
     }
 
-    pub fn is_admin(&self, identity: &Identity) -> bool {
-        self.rules.admins.contains(identity)
+    pub fn is_admin(&self, person: &Identity) -> bool {
+        self.rules.admins.contains(person)
     }
 
-    pub fn may_add(&self, identity: &Identity) -> bool {
-        self.is_admin(identity) || self.rules.open
+    pub fn may_add(&self, person: &Identity) -> bool {
+        self.is_admin(person) || self.rules.open
+    }
+
+    /// The people, each once, in the order in which they entered.
+    pub fn people(&self) -> Vec<&Identity> {
+        let mut people = Vec::new();
+        for member in &self.members {
+            if !people.contains(&member.person()) {
+                people.push(member.person());
+            }
+        }
+        people
+    }
+
+    pub fn has(&self, person: &Identity) -> bool {
+        self.devices_of(person).next().is_some()
+    }
+
+    pub fn devices_of(&self, person: &Identity) -> impl Iterator<Item = &Member> {
+        let theirs = move |member: &&Member| member.person() == person;
+        self.members.iter().filter(theirs)
+    }
+
+    /// How someone is called here: what their first device says, if it is here.
+    pub fn name_of(&self, person: &Identity) -> &str {
+        let first = self.member(person);
+        let any = first.or_else(|| self.devices_of(person).next());
+        any.map_or("", |member| &member.card.name)
     }
 }
 
@@ -100,10 +191,15 @@ impl Roster {
 pub enum Change {
     /// The key package that the person made for this group.
     Add(Vec<u8>),
+    /// A person, with all their devices.
     Remove(Identity),
+    /// One device, of the same person.
+    RemoveDevice(Identity),
     Rename(String),
     Admin(Identity, bool),
     Open(bool),
+    /// How many seconds the next messages last, or zero for ever.
+    Lasting(u32),
     /// Changes this member's name, or with `None` only its keys.
     Renew(Option<String>),
 }
@@ -117,18 +213,26 @@ const OPEN: u8 = 5;
 const RESTRICT: u8 = 6;
 const RENEW: u8 = 7;
 const INTRODUCE: u8 = 8;
+const REMOVE_DEVICE: u8 = 9;
+const LAST: u8 = 10;
 
 /// How a change waits in this device's database. It is never sent in this form.
 impl Change {
     pub(crate) fn encode(&self) -> Vec<u8> {
+        let number;
         let (kind, data) = match self {
             Self::Add(key_package) => (ADD, key_package.as_slice()),
             Self::Remove(identity) => (REMOVE, identity.as_bytes()),
+            Self::RemoveDevice(identity) => (REMOVE_DEVICE, identity.as_bytes()),
             Self::Rename(name) => (RENAME, name.as_bytes()),
             Self::Admin(identity, true) => (APPOINT, identity.as_bytes()),
             Self::Admin(identity, false) => (DISMISS, identity.as_bytes()),
             Self::Open(true) => (OPEN, &[][..]),
             Self::Open(false) => (RESTRICT, &[][..]),
+            Self::Lasting(seconds) => {
+                number = seconds.to_be_bytes();
+                (LAST, &number[..])
+            }
             Self::Renew(None) => (RENEW, &[][..]),
             Self::Renew(Some(name)) => (INTRODUCE, name.as_bytes()),
         };
@@ -142,11 +246,16 @@ impl Change {
         Ok(match *kind {
             ADD => Self::Add(data.to_vec()),
             REMOVE => Self::Remove(identity()),
+            REMOVE_DEVICE => Self::RemoveDevice(identity()),
             RENAME => Self::Rename(name()?),
             APPOINT => Self::Admin(identity(), true),
             DISMISS => Self::Admin(identity(), false),
             OPEN => Self::Open(true),
             RESTRICT => Self::Open(false),
+            LAST => {
+                let seconds = data.try_into().map_err(|_| Error::Damaged)?;
+                Self::Lasting(u32::from_be_bytes(seconds))
+            }
             RENEW => Self::Renew(None),
             INTRODUCE => Self::Renew(Some(name()?)),
             _ => return Err(Error::Damaged),
@@ -165,7 +274,7 @@ pub struct Commit {
 struct Plan {
     after: Roster,
     adds: Option<KeyPackage>,
-    removes: Option<LeafNodeIndex>,
+    removes: Vec<LeafNodeIndex>,
 }
 
 /// What a message received in a group turned out to be.
@@ -185,6 +294,7 @@ fn is_allowed(before: &Roster, by: &Identity, after: &Roster) -> bool {
     let Some(author) = before.member(by) else {
         return false;
     };
+    let person = author.person();
     let relay = author.card.destination.address().relay();
     let unique = |identities: Vec<&Identity>| {
         let mut sorted: Vec<_> = identities.iter().map(|i| i.as_bytes()).collect();
@@ -192,11 +302,14 @@ fn is_allowed(before: &Roster, by: &Identity, after: &Roster) -> bool {
         sorted.windows(2).all(|pair| pair[0] != pair[1])
     };
     let admins = &after.rules.admins;
-    let makes_sense = after.members.len() <= MAX_MEMBERS
+    let people = after.people();
+    let makes_sense = after.members.len() <= MAX_LEAVES
+        && people.len() <= MAX_MEMBERS
+        && (people.iter()).all(|person| after.devices_of(person).count() <= MAX_DEVICES)
         && unique(after.members.iter().map(|m| &m.identity).collect())
         && unique(admins.iter().collect())
         && !admins.is_empty()
-        && admins.iter().all(|admin| after.member(admin).is_some())
+        && admins.iter().all(|admin| after.has(admin))
         // Contacting another relay would show it people's IP addresses (ADR 0007).
         && (after.members.iter()).all(|m| m.card.destination.address().relay() == relay)
         // MLS does not let members remove themselves.
@@ -205,32 +318,86 @@ fn is_allowed(before: &Roster, by: &Identity, after: &Roster) -> bool {
         return false;
     }
 
-    let removes = (before.members.iter()).any(|m| after.member(&m.identity).is_none());
-    let mut adds = false;
+    // Everyone decides about their own devices, and nobody else about one alone.
+    let theirs = |member: &&Member| member.person() != person;
+    let gone = (before.members.iter()).filter(|m| after.member(&m.identity).is_none());
+    // Only the first removes the others: whoever steals another cannot lock its owner out.
+    if by != person && gone.clone().any(|member| member.person() == person) {
+        return false;
+    }
+    let mut removed = gone.filter(theirs);
+    let mut added = (after.members.iter())
+        .filter(|member| before.member(&member.identity).is_none())
+        .filter(theirs);
+    if before.rules.pair {
+        let completes = before.people().len() == 1 && people.len() == 2;
+        if before.rules != after.rules
+            || removed.next().is_some()
+            || (added.next().is_some() && !completes)
+        {
+            return false;
+        }
+    }
+    let removes = removed.clone().next().is_some();
+    let adds = added.clone().next().is_some();
+    if !removed.all(|member| !after.has(member.person()))
+        || !added.all(|member| !before.has(member.person()))
+    {
+        return false;
+    }
     for member in &after.members {
         let Some(previous) = before.member(&member.identity) else {
-            adds = true;
             continue;
         };
         // The address never changes, and only its owner changes a name.
         if previous.card.destination != member.card.destination
+            || previous.card.owner != member.card.owner
             || (previous.card.name != member.card.name && member.identity != *by)
         {
             return false;
         }
     }
-    (!adds || before.may_add(by))
-        && (before.is_admin(by) || (!removes && before.rules == after.rules))
+    before.rules.pair
+        || ((!adds || before.may_add(person))
+            && (before.is_admin(person) || (!removes && before.rules == after.rules)))
 }
 
 impl Device<'_> {
-    /// Creates a group with this device as its only member and administrator.
+    /// Creates a group with this device as its only member, and its owner as administrator.
     pub fn create_group(&self, name: &str, card: &Card) -> Result<ConversationId> {
-        let rules = Rules {
+        self.create(card, |person| Rules {
             name: clean_name(name),
-            admins: vec![self.identity()],
+            admins: vec![person],
             open: false,
+            pair: false,
+            lasting: 0,
+        })
+    }
+
+    /// The same for the chat with one other person.
+    pub fn create_pair(&self, card: &Card) -> Result<ConversationId> {
+        self.create(card, |person| Rules {
+            name: String::new(),
+            admins: vec![person],
+            open: false,
+            pair: true,
+            lasting: 0,
+        })
+    }
+
+    /// Signs that another device has the same owner as this one, their first.
+    pub(crate) fn vouch_for(&self, device: &Identity) -> Result<Owner> {
+        let person = self.identity();
+        let signature = self.sign(&vouch(&person, device))?;
+        Ok(Owner { person, signature })
+    }
+
+    fn create(&self, card: &Card, rules: impl FnOnce(Identity) -> Rules) -> Result<ConversationId> {
+        let person = match &card.owner {
+            Some(owner) => owner.person.clone(),
+            None => self.identity(),
         };
+        let rules = rules(person);
         let config = MlsGroupCreateConfig::builder()
             .ciphersuite(CIPHERSUITE)
             .use_ratchet_tree_extension(true)
@@ -257,13 +424,18 @@ impl Device<'_> {
         encode(&bundle.key_package().clone().into())
     }
 
-    /// Who made a key package for a group.
+    /// Who made a key package for a group. Fails with [`Error::Unsupported`] if they would
+    /// not understand that others have several devices.
     pub fn read_group_key_package(&self, key_package: &[u8]) -> Result<Member> {
-        read_leaf(self.check_key_package(key_package)?.leaf_node())
+        let key_package = self.check_key_package(key_package)?;
+        if !understands(key_package.leaf_node(), OWNERS) {
+            return Err(Error::Unsupported);
+        }
+        read_leaf(key_package.leaf_node())
     }
 
-    /// Joins `group`, but only if the welcome comes from `inviter`: anyone who knows the
-    /// address could send another.
+    /// Joins `group`, but only if the welcome comes from `inviter` or another device of
+    /// theirs: anyone who knows the address could send another.
     pub fn join_group(
         &self,
         welcome: &[u8],
@@ -282,7 +454,10 @@ impl Device<'_> {
                 .map_err(welcome_error)?;
         let sender = staged.welcome_sender().map_err(|_| Error::Rejected)?;
         let expected = staged.group_context().group_id().as_slice() == group.as_bytes()
-            && read_leaf(sender)?.identity == *inviter;
+            && match read_leaf(sender)? {
+                member if member.identity == *inviter => true,
+                member => member.person() == inviter,
+            };
         if !expected {
             return Err(Error::Rejected);
         }
@@ -293,6 +468,23 @@ impl Device<'_> {
 
     pub fn roster(&self, group: &ConversationId) -> Result<Roster> {
         read_roster(&self.group(group)?)
+    }
+
+    /// Whether every member understands that people can have several devices.
+    pub fn knows_owners(&self, group: &ConversationId) -> Result<bool> {
+        Ok(all_understand(&self.group(group)?, OWNERS))
+    }
+
+    /// Whether every member understands that messages can disappear.
+    pub fn knows_timers(&self, group: &ConversationId) -> Result<bool> {
+        Ok(all_understand(&self.group(group)?, TIMERS))
+    }
+
+    /// Whether this device still has to tell the group what it understands.
+    pub fn hides_skills(&self, group: &ConversationId) -> Result<bool> {
+        let group = self.group(group)?;
+        let leaf = group.own_leaf_node();
+        Ok(!leaf.is_some_and(|leaf| [OWNERS, TIMERS].iter().all(|&kind| understands(leaf, kind))))
     }
 
     /// Whether this device is still a member.
@@ -311,6 +503,17 @@ impl Device<'_> {
         let after = plan.after;
         // A renewal is worth making even though the roster stays the same.
         let pointless = after == before && !matches!(change, Change::Renew(None));
+        // An older version would refuse the change, and stay behind.
+        if after.members.iter().any(|m| m.card.owner.is_some()) && !self.knows_owners(id)? {
+            return Ok(None);
+        }
+        if after.rules.lasting > 0 {
+            let new = plan.adds.as_ref().map(KeyPackage::leaf_node);
+            if !all_understand(&group, TIMERS) || new.is_some_and(|leaf| !understands(leaf, TIMERS))
+            {
+                return Ok(None);
+            }
+        }
         if pointless || !is_allowed(&before, &self.identity(), &after) {
             return Ok(None);
         }
@@ -327,13 +530,15 @@ impl Device<'_> {
                 .propose_group_context_extensions(after.rules.to_extensions()?)
                 .map_err(|_| Error::Crypto("change group rules"))?;
         }
+        let mut parameters = LeafNodeParameters::builder()
+            .with_capabilities(capabilities())
+            .with_capabilities_policy(CapabilitiesPolicy::Widen);
         if let Change::Renew(Some(_)) = change
             && let Some(me) = after.member(&self.identity())
         {
-            let parameters =
-                LeafNodeParameters::builder().with_extensions(me.card.to_extensions()?);
-            commit = commit.leaf_node_parameters(parameters.build());
+            parameters = parameters.with_extensions(me.card.to_extensions()?);
         }
+        commit = commit.leaf_node_parameters(parameters.build());
         let failed = |_| Error::Crypto("change group");
         let bundle = commit
             .load_psks(self.provider.storage())
@@ -357,20 +562,19 @@ impl Device<'_> {
     /// What a change would do, or `None` if it is about someone who is not a member.
     fn plan(&self, group: &MlsGroup, before: &Roster, change: &Change) -> Result<Option<Plan>> {
         let mut after = before.clone();
-        let (mut adds, mut removes) = (None, None);
+        let (mut adds, mut removes) = (None, Vec::new());
         match change {
             Change::Add(key_package) => {
                 let key_package = self.check_key_package(key_package)?;
                 after.members.push(read_leaf(key_package.leaf_node())?);
                 adds = Some(key_package);
             }
-            Change::Remove(identity) => {
-                let Some(index) = find(group, identity) else {
-                    return Ok(None);
-                };
-                after.members.retain(|member| member.identity != *identity);
-                after.rules.admins.retain(|admin| admin != identity);
-                removes = Some(index);
+            Change::Remove(person) => {
+                after.members.retain(|member| member.person() != person);
+                after.rules.admins.retain(|admin| admin != person);
+            }
+            Change::RemoveDevice(device) => {
+                after.members.retain(|member| member.identity != *device);
             }
             Change::Rename(name) => after.rules.name = clean_name(name),
             Change::Admin(identity, true) => {
@@ -380,6 +584,7 @@ impl Device<'_> {
             }
             Change::Admin(identity, false) => after.rules.admins.retain(|a| a != identity),
             Change::Open(open) => after.rules.open = *open,
+            Change::Lasting(seconds) => after.rules.lasting = *seconds,
             Change::Renew(None) => {}
             Change::Renew(Some(name)) => {
                 let me = self.identity();
@@ -388,6 +593,14 @@ impl Device<'_> {
                         member.card.name = clean_name(name);
                     }
                 }
+            }
+        }
+        for member in &before.members {
+            if after.member(&member.identity).is_none() {
+                let Some(index) = find(group, &member.identity) else {
+                    return Ok(None);
+                };
+                removes.push(index);
             }
         }
         Ok(Some(Plan {
@@ -559,25 +772,43 @@ fn find(group: &MlsGroup, identity: &Identity) -> Option<LeafNodeIndex> {
 
 fn read_leaf(leaf: &LeafNode) -> Result<Member> {
     let identity = leaf.signature_key().as_slice();
-    let extensions = leaf.capabilities().extensions();
-    let understands = |kind| extensions.contains(&ExtensionType::Unknown(kind));
     // The credential repeats the key: anything else could be shown as a false identity.
     if leaf.credential().serialized_content() != identity
         || identity.len() != IDENTITY_LEN
-        || !understands(RULES)
-        || !understands(CARD)
+        || !understands(leaf, RULES)
+        || !understands(leaf, CARD)
     {
         return Err(Error::Rejected);
     }
     let card = leaf.extensions().unknown(CARD).ok_or(Error::Rejected)?;
-    Ok(Member {
+    let member = Member {
         identity: Identity::from_bytes(identity),
         card: Card::from_bytes(&card.0)?,
+    };
+    // From here on whose device it is can be believed.
+    if let Some(owner) = &member.card.owner {
+        owner.check(&member.identity)?;
+    }
+    Ok(member)
+}
+
+/// Whether every member does.
+fn all_understand(group: &MlsGroup, kind: u16) -> bool {
+    group.members().all(|member| {
+        let leaf = group.public_group().leaf(member.index);
+        leaf.is_some_and(|leaf| understands(leaf, kind))
     })
 }
 
+fn understands(leaf: &LeafNode, kind: u16) -> bool {
+    let extensions = leaf.capabilities().extensions();
+    extensions.contains(&ExtensionType::Unknown(kind))
+}
+
 fn capabilities() -> Capabilities {
-    let extensions = [RULES, CARD].map(ExtensionType::Unknown).to_vec();
+    let extensions = [RULES, CARD, OWNERS, TIMERS]
+        .map(ExtensionType::Unknown)
+        .to_vec();
     Capabilities::builder().extensions(extensions).build()
 }
 
@@ -591,7 +822,15 @@ fn required() -> Extension {
 impl Rules {
     fn to_extensions(&self) -> Result<Extensions<GroupContext>> {
         let count = u8::try_from(self.admins.len()).map_err(|_| Error::Rejected)?;
-        let mut bytes = vec![VERSION, u8::from(self.open), count];
+        let kind = match (self.pair, self.open) {
+            (true, _) => PAIR,
+            (false, open) => u8::from(open),
+        };
+        // Whoever does not know what it means has never seen a group with it.
+        let mut bytes = match self.lasting {
+            0 => vec![VERSION, kind, count],
+            lasting => [&[TIMED, kind, count][..], &lasting.to_be_bytes()].concat(),
+        };
         for admin in &self.admins {
             bytes.extend_from_slice(admin.as_bytes());
         }
@@ -613,9 +852,18 @@ impl Rules {
             return Err(Error::Rejected);
         }
         let bytes = &extensions.unknown(RULES).ok_or(Error::Rejected)?.0;
-        let (&[version, open, count], rest) = bytes.split_first_chunk().ok_or(Error::Malformed)?;
-        if version != VERSION {
-            return Err(Error::Unsupported);
+        let (&[version, kind, count], rest) = bytes.split_first_chunk().ok_or(Error::Malformed)?;
+        let (lasting, rest) = match version {
+            VERSION => (0, rest),
+            TIMED => {
+                let (lasting, rest) = rest.split_first_chunk().ok_or(Error::Malformed)?;
+                (u32::from_be_bytes(*lasting), rest)
+            }
+            _ => return Err(Error::Unsupported),
+        };
+        // There is only one way to write that they last for ever.
+        if (version == TIMED && lasting == 0) || lasting > MAX_LASTING {
+            return Err(Error::Rejected);
         }
         let (admins, name) = rest
             .split_at_checked(usize::from(count) * IDENTITY_LEN)
@@ -626,19 +874,25 @@ impl Rules {
                 .chunks(IDENTITY_LEN)
                 .map(Identity::from_bytes)
                 .collect(),
-            open: match open {
-                0 => false,
+            open: match kind {
+                0 | PAIR => false,
                 1 => true,
                 _ => return Err(Error::Malformed),
             },
+            pair: kind == PAIR,
+            lasting,
         })
     }
 }
 
 impl Card {
     fn to_extensions(&self) -> Result<Extensions<LeafNode>> {
-        let mut bytes = vec![VERSION];
+        let mut bytes = vec![self.owner.as_ref().map_or(VERSION, |_| OWNED)];
         bytes.extend(self.destination.to_bytes());
+        if let Some(owner) = &self.owner {
+            bytes.extend_from_slice(owner.person.as_bytes());
+            bytes.extend_from_slice(&owner.signature);
+        }
         bytes.extend_from_slice(self.name.as_bytes());
         Extensions::single(Extension::Unknown(CARD, UnknownExtension(bytes)))
             .map_err(|_| Error::Crypto("write member card"))
@@ -646,13 +900,25 @@ impl Card {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let (&version, rest) = bytes.split_first().ok_or(Error::Malformed)?;
-        if version != VERSION {
+        if !matches!(version, VERSION | OWNED) {
             return Err(Error::Unsupported);
         }
-        let (destination, name) = Destination::read_from(rest)?;
+        let (destination, mut name) = Destination::read_from(rest)?;
+        let mut owner = None;
+        if version == OWNED {
+            let split = name.split_first_chunk::<IDENTITY_LEN>();
+            let (person, rest) = split.ok_or(Error::Malformed)?;
+            let (signature, rest) = rest.split_first_chunk().ok_or(Error::Malformed)?;
+            owner = Some(Owner {
+                person: Identity::from_bytes(person),
+                signature: *signature,
+            });
+            name = rest;
+        }
         Ok(Self {
             name: read_name(name)?,
             destination,
+            owner,
         })
     }
 }
@@ -683,6 +949,7 @@ mod tests {
         Card {
             name: name.into(),
             destination: mailbox.destination().unwrap(),
+            owner: None,
         }
     }
 
@@ -703,6 +970,8 @@ mod tests {
                 name: "Gita".into(),
                 admins: vec![who(0), who(1)],
                 open: false,
+                pair: false,
+                lasting: 0,
             },
             members: people[..3].to_vec(),
         };
@@ -779,6 +1048,103 @@ mod tests {
         assert!(is_allowed(&open, &who(0), &after));
         after.members.push(member(200));
         assert!(!is_allowed(&open, &who(0), &after), "too many");
+    }
+
+    /// The same person as `first`, with another device.
+    fn second(number: u8, first: u8) -> Member {
+        let mut device = member(number);
+        device.card.owner = Some(Owner {
+            person: Identity::from_bytes(&[first; IDENTITY_LEN]),
+            signature: [0; SIGNATURE_LEN],
+        });
+        device
+    }
+
+    #[test]
+    fn each_decides_only_about_their_own_devices() {
+        // 0 is an administrator with a second device, 10. 1 has none, and 11 could be.
+        let group = Roster {
+            rules: Rules {
+                name: "Gita".into(),
+                admins: vec![member(0).identity],
+                open: false,
+                pair: false,
+                lasting: 0,
+            },
+            members: vec![member(0), second(10, 0), member(1)],
+        };
+        assert_eq!(group.people().len(), 2);
+        let check = |before: &Roster, by: u8, change: &dyn Fn(&mut Vec<Member>)| {
+            let mut after = before.clone();
+            change(&mut after.members);
+            is_allowed(before, &Identity::from_bytes(&[by; IDENTITY_LEN]), &after)
+        };
+        let remove = |number: u8| {
+            move |members: &mut Vec<Member>| {
+                members.retain(|m| m.identity.as_bytes() != [number; IDENTITY_LEN]);
+            }
+        };
+        let add = |new: Member| move |members: &mut Vec<Member>| members.push(new.clone());
+        assert!(check(&group, 1, &add(second(11, 1))));
+        assert!(!check(&group, 0, &add(second(11, 1))));
+        assert!(!check(&group, 1, &add(second(12, 0))));
+        // A second device can do what the first does, except removing devices.
+        assert!(check(&group, 10, &add(second(12, 0))));
+        assert!(check(&group, 10, &add(member(2))));
+        assert!(check(&group, 10, &remove(1)));
+        assert!(check(&group, 0, &remove(10)));
+        assert!(!check(&group, 10, &remove(0)));
+        assert!(!check(&group, 1, &remove(10)));
+        // People go away whole.
+        let mut larger = group.clone();
+        larger.members.push(second(11, 1));
+        assert!(!check(&larger, 0, &remove(11)) && !check(&larger, 0, &remove(1)));
+        assert!(check(&larger, 0, &|members| members.truncate(2)));
+        // A device cannot pass to someone else.
+        assert!(!check(&group, 10, &|members| members[1] = second(10, 1)));
+        let many = |members: &mut Vec<Member>| {
+            members.extend((20..).take(MAX_DEVICES - 1).map(|n| second(n, 0)));
+        };
+        assert!(!check(&group, 0, &many));
+
+        // Nobody can come between two people, nor can one put the other out.
+        let mut pair = group;
+        pair.rules.pair = true;
+        assert!(check(&pair, 1, &add(second(11, 1))) && check(&pair, 0, &remove(10)));
+        assert!(!check(&pair, 0, &add(member(2))) && !check(&pair, 0, &remove(1)));
+        let mut after = pair.clone();
+        after.rules.name = "Mare".into();
+        assert!(!is_allowed(&pair, &member(0).identity, &after));
+        pair.members.pop();
+        assert!(check(&pair, 10, &add(member(1))));
+    }
+
+    #[test]
+    fn a_device_belongs_to_someone_only_if_they_have_signed() {
+        let work = |db: &Transaction| {
+            let device = Device::open(db)?;
+            let (person, other) = (device.identity(), member(1).identity);
+            let owner = device.vouch_for(&other)?;
+            assert_eq!(owner.check(&other), Ok(()));
+            // Not for another device, not by another person, not for oneself.
+            assert_eq!(owner.check(&member(2).identity), Err(Error::Rejected));
+            assert_eq!(owner.check(&person), Err(Error::Rejected));
+            let mut false_owner = owner.clone();
+            false_owner.person = member(3).identity;
+            assert_eq!(false_owner.check(&other), Err(Error::Rejected));
+
+            // In a group nobody believes a card without that signature.
+            let mut forged = card("Mallory");
+            forged.owner = Some(Owner {
+                person: member(3).identity,
+                ..owner
+            });
+            let key_package = device.group_key_package(&forged)?;
+            let read = device.read_group_key_package(&key_package);
+            assert!(matches!(read, Err(Error::Rejected)));
+            Ok(())
+        };
+        Store::in_memory().unwrap().transaction(work).unwrap();
     }
 
     /// Two members, both administrators or only the first.
@@ -896,6 +1262,48 @@ mod tests {
     }
 
     /// Someone who claims in the credential to be another member.
+    #[test]
+    fn a_group_waits_for_all_to_understand_that_messages_disappear() {
+        let before = |db: &Transaction| {
+            let device = Device::open(db)?;
+            let old = [RULES, CARD, OWNERS].map(ExtensionType::Unknown).to_vec();
+            let bundle = KeyPackage::builder()
+                .leaf_node_capabilities(Capabilities::builder().extensions(old).build())
+                .capabilities_policy(CapabilitiesPolicy::Widen)
+                .leaf_node_extensions(card("Old").to_extensions()?)
+                .build(
+                    CIPHERSUITE,
+                    &device.provider,
+                    &device.signer,
+                    device.credential(),
+                );
+            encode(&bundle.unwrap().key_package().clone().into())
+        };
+        let old = Store::in_memory().unwrap().transaction(before).unwrap();
+        let mut pair = Pair::new(false);
+        let done = pair.alice(|device, group| {
+            assert!(device.knows_timers(group)? && !device.hides_skills(group)?);
+            let try_to = |change| {
+                let possible = device.propose(group, &change)?.is_some();
+                match possible {
+                    true => device.apply(group)?,
+                    false => device.withdraw(group)?,
+                }
+                Ok::<_, Error>(possible)
+            };
+            // Whoever does not understand cannot enter a group that has it.
+            assert!(try_to(Change::Lasting(60))?);
+            assert!(!try_to(Change::Add(old.clone()))?);
+            assert!(try_to(Change::Lasting(0))?);
+            // And as long as they are there it cannot begin.
+            assert!(try_to(Change::Add(old.clone()))?);
+            assert!(!device.knows_timers(group)?);
+            assert!(!try_to(Change::Lasting(60))?);
+            Ok(device.roster(group)?.rules.lasting)
+        });
+        assert_eq!(done, Ok(0));
+    }
+
     fn impostor(victim: &Identity) -> KeyPackage {
         let work = |db: &Transaction| {
             let device = Device::open(db)?;
@@ -921,6 +1329,8 @@ mod tests {
             name: name.into(),
             admins: vec![Identity::from_bytes(admins)],
             open: false,
+            pair: false,
+            lasting: 0,
         };
         rules.to_extensions().unwrap()
     }

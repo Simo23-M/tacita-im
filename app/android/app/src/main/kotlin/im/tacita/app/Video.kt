@@ -10,7 +10,7 @@ import io.flutter.view.TextureRegistry.SurfaceProducer
 class Video(private val app: App, private val engine: FlutterEngine) {
     private val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "im.tacita.app/video")
     private var camera: CallCamera? = null
-    private var view: CallView? = null
+    private val views = mutableMapOf<Int, CallView>()
 
     init {
         channel.setMethodCallHandler(::handle)
@@ -28,13 +28,15 @@ class Video(private val app: App, private val engine: FlutterEngine) {
                 result.success(null)
             }
             "look" -> {
-                lookAway()
+                val lane = call.arguments as Int
                 val screen = engine.renderer.createSurfaceProducer()
-                view = CallView(screen) { width, height -> tell("seen", width, height) }
+                views[lane] = CallView(lane, screen) { width, height ->
+                    tell("seen", mapOf("lane" to lane, "width" to width, "height" to height))
+                }
                 result.success(screen.id())
             }
             "lookAway" -> {
-                lookAway()
+                views.remove(call.arguments as Int)?.close()
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -46,7 +48,8 @@ class Video(private val app: App, private val engine: FlutterEngine) {
         val activity = app.activity ?: return result.success(null)
         val screen = engine.renderer.createSurfaceProducer()
         val camera = CallCamera(activity, screen, object : CallCamera.Listener {
-            override fun onSize(width: Int, height: Int) = tell("filmed", width, height)
+            override fun onSize(width: Int, height: Int) =
+                tell("filmed", mapOf("width" to width, "height" to height))
 
             override fun onBroken() = channel.invokeMethod("broken", null)
         })
@@ -64,11 +67,5 @@ class Video(private val app: App, private val engine: FlutterEngine) {
         camera = null
     }
 
-    private fun lookAway() {
-        view?.close()
-        view = null
-    }
-
-    private fun tell(what: String, width: Int, height: Int) =
-        channel.invokeMethod(what, mapOf("width" to width, "height" to height))
+    private fun tell(what: String, size: Map<String, Int>) = channel.invokeMethod(what, size)
 }

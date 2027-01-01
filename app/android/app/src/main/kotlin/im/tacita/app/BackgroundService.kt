@@ -49,6 +49,7 @@ class BackgroundService : Service() {
     companion object {
         private const val CONNECTION = 1
         private const val ON = "background"
+        private const val ASKED = "asked"
         private const val CHECK_EVERY = AlarmManager.INTERVAL_FIFTEEN_MINUTES
         private const val CHECK_LASTS = 20_000L
 
@@ -64,6 +65,12 @@ class BackgroundService : Service() {
             alarms(context).cancel(check(context))
             context.stopService(Intent(context, BackgroundService::class.java))
         }
+
+        /** Whether the person has been asked if they want it. Who turned it on needs no question. */
+        fun wasAsked(context: Context) = settings(context).getBoolean(ASKED, false) || isOn(context)
+
+        fun setAsked(context: Context) =
+            settings(context).edit(commit = true) { putBoolean(ASKED, true) }
 
         fun startIfOn(context: Context) {
             if (!isOn(context)) return

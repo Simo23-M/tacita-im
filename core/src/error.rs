@@ -61,8 +61,38 @@ pub enum Error {
     #[error("the file is not on this device")]
     NoFile,
 
+    /// It is from before messages had an id, or has not left yet.
+    #[error("this message cannot be answered or changed")]
+    CannotAnswer,
+
+    /// Those who have read it count on what it says. See [`EDITABLE`](crate::client::EDITABLE).
+    #[error("this message can no longer be edited")]
+    TooLate,
+
     #[error("the domain is not valid")]
     InvalidDomain,
+
+    #[error(
+        "a nickname has 3 to 32 letters without accents, digits or _, and begins with a letter"
+    )]
+    InvalidNickname,
+
+    /// Too short, too long, or with a mistake.
+    #[error("the recovery key is not valid")]
+    InvalidRecovery,
+
+    #[error("the relay has nothing for this recovery key")]
+    UnknownRecovery,
+
+    /// See ADR 0041.
+    #[error("there is no user on the global relay")]
+    NoUser,
+
+    #[error("a code has from 4 to 32 digits")]
+    InvalidLockCode,
+
+    #[error("someone in the group has a version that would not understand")]
+    OldMembers,
 
     /// Companies write only to those who write to them (ADR 0023).
     #[error("a company must wait for the other side to write")]
@@ -83,6 +113,17 @@ pub enum Error {
     #[error("calls are only between two people")]
     NoCalls,
 
+    /// It has chats of its own, which would then belong to two people (ADR 0039).
+    #[error("only a device without chats can become the device of someone else")]
+    InUseAlready,
+
+    /// Only the first can add or remove the others.
+    #[error("this is not the first device of its owner")]
+    NotFirst,
+
+    #[error("there are too many devices")]
+    TooManyDevices,
+
     #[error("the passphrase must not be empty")]
     EmptyPassphrase,
 
@@ -102,6 +143,18 @@ pub enum Error {
          start a new one in another folder"
     )]
     OldConversation,
+
+    /// The key is not the one of this file, or it is not a copy of the chats.
+    #[error("the key does not open this file")]
+    WrongBackupKey,
+
+    /// It opens, but something in it is missing or has changed.
+    #[error("the copy of the chats is damaged")]
+    DamagedBackup,
+
+    /// Reading or writing a file outside of the database.
+    #[error("the file cannot be read or written ({0})")]
+    File(std::io::ErrorKind),
 
     /// What was read from the database does not make sense.
     #[error("the database is damaged")]
@@ -143,6 +196,12 @@ impl From<rusqlite::Error> for Error {
             // A missing row or a value of the wrong type or length.
             _ => Self::Damaged,
         }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::File(error.kind())
     }
 }
 

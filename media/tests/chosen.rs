@@ -10,7 +10,11 @@ use image::codecs::tiff::TiffEncoder;
 use image::{
     AnimationDecoder as _, DynamicImage, ImageEncoder as _, ImageFormat, Rgb, Rgb32FImage, RgbImage,
 };
-use tacita_media::{Error, Format, prepare, sticker, sticker_pixels, view};
+use tacita_media::{Error, Format, Prepared, Size, sticker, sticker_pixels, view};
+
+fn prepare(data: &[u8]) -> Result<Prepared, Error> {
+    tacita_media::prepare(data, Size::Usual)
+}
 
 const RED: [u8; 3] = [255, 0, 0];
 const BLUE: [u8; 3] = [0, 0, 255];

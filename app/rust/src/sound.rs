@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
-use tacita_net::call::{Call, Phase};
+use tacita_net::call::Phase;
 use tacita_net::messenger::{AnyCall, CallStatus, Messenger};
 use tacita_voice::{Sound, Tone};
 
@@ -30,9 +30,9 @@ fn current() -> Option<Arc<CallSound>> {
     current.clone()
 }
 
-/// The call that the devices serve now, if it can have pictures.
-pub fn call() -> Option<Call> {
-    current()?.call()?.pair()
+/// The call that the devices serve now.
+pub fn call() -> Option<AnyCall> {
+    current()?.call()
 }
 
 fn replace(sound: Option<Arc<CallSound>>) {

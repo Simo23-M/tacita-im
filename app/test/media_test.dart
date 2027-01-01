@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:tacita/src/app.dart';
 import 'package:tacita/src/file_view.dart';
 import 'package:tacita/src/media_image.dart';
 import 'package:tacita/src/rust/api.dart';
+import 'package:tacita/src/screens/send_file.dart';
 import 'package:tacita/src/screens/viewer.dart';
 
 import 'fake.dart';
@@ -65,6 +68,69 @@ void main() {
     expect(find.byTooltip('Attach'), findsOne);
     expect(find.text('Look'), findsOne);
     expect(find.bySemanticsLabel(RegExp('Sending')), findsOne);
+  });
+
+  testWidgets('a large photo can be sent whole', (tester) async {
+    system.picture = Uint8List.fromList('large'.codeUnits);
+    final tacita = await open(tester);
+    await choose(tester, 'Photo, GIF or video');
+    expect(find.textContaining('200 × 100'), findsOne);
+    // If it cannot be done the smaller one is still there.
+    tacita.failure = Problem.fileTooLarge;
+    await tap(tester, find.text('Full resolution'));
+    expect(find.text('This file is too large.'), findsOne);
+    tacita.failure = null;
+    await tap(tester, find.text('Full resolution'));
+    expect(find.textContaining('4000 × 2000'), findsOne);
+    await tap(tester, find.text('Smaller'));
+    expect(find.textContaining('200 × 100'), findsOne);
+    await tap(tester, find.text('Full resolution'));
+    await tap(tester, find.byTooltip('Send'));
+    expect(tacita.sentFiles.single.$1.width, 4000);
+  });
+
+  testWidgets('nothing leaves while the whole photo is being made', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final tacita = FakeTacita()..add('Bob', ChatState.ready);
+    final whole = Completer<Draft>();
+    final data = 'large'.codeUnits;
+    final draft = await tacita.prepare(data: data, purpose: PictureUse.photo);
+    await tester.pumpWidget(
+      TacitaApp(open: () async => tacita, system: system.attach(tester)),
+    );
+    await settle(tester);
+    unawaited(
+      Navigator.of(tester.element(find.text('Bob'))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SendFileScreen(
+            chat: 'Bob',
+            draft: draft,
+            whole: () => whole.future,
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tap(tester, find.text('Full resolution'));
+    expect(find.textContaining('Preparing'), findsOne);
+    await tap(tester, find.byTooltip('Send'));
+    expect(tacita.sentFiles, isEmpty);
+    // It may finish after the screen is closed.
+    await tap(tester, find.byType(BackButton).last);
+    whole.complete(draft);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a small photo leaves nothing to choose', (tester) async {
+    system.picture = Uint8List.fromList([1]);
+    await open(tester);
+    await choose(tester, 'Photo, GIF or video');
+    expect(find.text('Full resolution'), findsNothing);
   });
 
   testWidgets('choosing nothing, or nothing good, sends nothing', (
@@ -203,9 +269,13 @@ void main() {
   ) async {
     final tacita = _Limited();
     await tester.runAsync(() async {
-      for (final sticker in [true, false]) {
-        final draft = await prepare(tacita, _bitmap, sticker: sticker);
-        expect(draft.kind, sticker ? FileKind.sticker : FileKind.photo);
+      for (final (purpose, kind) in [
+        (PictureUse.sticker, FileKind.sticker),
+        (PictureUse.photo, FileKind.photo),
+        (PictureUse.fullPhoto, FileKind.photo),
+      ]) {
+        final draft = await prepare(tacita, _bitmap, purpose: purpose);
+        expect(draft.kind, kind);
         expect(draft.data, [255, 0, 0, 255]);
       }
       // Nobody can read this one.
@@ -222,7 +292,10 @@ void main() {
 
   testWidgets('what moves goes on until it is hidden', (tester) async {
     final tacita = FakeTacita();
-    final draft = await tacita.prepare(data: 'moves'.codeUnits, sticker: false);
+    final draft = await tacita.prepare(
+      data: 'moves'.codeUnits,
+      purpose: PictureUse.photo,
+    );
     final image = Image(image: MediaImage.draft(tacita, draft, side: 9));
     await tester.pumpWidget(MaterialApp(home: image));
     for (var frame = 0; frame < 5; frame++) {
@@ -255,7 +328,7 @@ class _Limited extends FakeTacita {
   @override
   Future<Draft> prepare({
     required List<int> data,
-    required bool sticker,
+    required PictureUse purpose,
   }) async => throw Problem.badPicture;
 
   @override
@@ -263,10 +336,10 @@ class _Limited extends FakeTacita {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
+    required PictureUse purpose,
   }) {
     expect((width, height), (1, 1));
-    return super.prepare(data: pixels, sticker: sticker);
+    return super.prepare(data: pixels, purpose: purpose);
   }
 }
 

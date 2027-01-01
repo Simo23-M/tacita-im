@@ -4,13 +4,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
 import '../badge.dart';
+import '../confirm.dart';
+import '../lasting.dart';
 import '../layout.dart';
 import '../model.dart';
+import '../mute.dart';
 import '../problem.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'chats.dart';
+import 'find.dart';
 import 'name_editor.dart';
+import 'details.dart';
 import 'new_chat.dart';
 
 /// Only people that there is already a chat with.
@@ -35,7 +40,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(propose(ModelScope.of(context).tacita.lastName, _name));
+    unawaited(proposeName(ModelScope.of(context).tacita, _name));
   }
 
   @override
@@ -134,7 +139,7 @@ class _JoinDialogState extends State<_JoinDialog> with Submitting {
     super.didChangeDependencies();
     if (_proposed) return;
     _proposed = true;
-    unawaited(propose(ModelScope.of(context).tacita.lastName, _name));
+    unawaited(proposeName(ModelScope.of(context).tacita, _name));
   }
 
   @override
@@ -229,7 +234,8 @@ class _GroupScreenState extends State<GroupScreen> {
 
   Future<void> _remove(GroupMember member) async {
     final strings = Strings.of(context);
-    final confirmed = await _confirm(
+    final confirmed = await confirm(
+      context,
       title: strings.removeMember,
       body: strings.removeMemberBody(member.name),
       action: strings.removeMember,
@@ -238,52 +244,6 @@ class _GroupScreenState extends State<GroupScreen> {
     await _change(
       (tacita) => tacita.removeFromGroup(group: widget.id, member: member.id),
     );
-  }
-
-  Future<void> _leave({required bool closed}) async {
-    final model = ModelScope.of(context);
-    final strings = Strings.of(context);
-    final navigator = Navigator.of(context);
-    final confirmed = await _confirm(
-      title: closed ? strings.deleteGroup : strings.leaveGroup,
-      body: closed ? strings.deleteClosedBody : strings.leaveGroupBody,
-      action: closed ? strings.delete : strings.leave,
-    );
-    if (!confirmed || !mounted) return;
-    try {
-      await model.delete(widget.id);
-      navigator.popUntil((route) => route.isFirst);
-    } catch (error) {
-      if (mounted) setState(() => _problem = error);
-    }
-  }
-
-  Future<bool> _confirm({
-    required String title,
-    required String body,
-    required String action,
-  }) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(Strings.of(context).cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-    return confirmed ?? false;
   }
 
   @override
@@ -304,6 +264,13 @@ class _GroupScreenState extends State<GroupScreen> {
             Expanded(
               child: PageList(
                 children: [
+                  if (chat != null && !closed) ...[
+                    MuteTile(chat),
+                    if (group != null)
+                      LastingTile(chat, allowed: group.youAdmin),
+                  ],
+                  if (chat != null && chat.last != null) FindTile(chat),
+                  if (chat != null) const SizedBox(height: 24),
                   if (group != null && group.members.isNotEmpty && !closed) ...[
                     if (group.changing)
                       Padding(
@@ -421,7 +388,7 @@ class _GroupScreenState extends State<GroupScreen> {
                     const SizedBox(height: 40),
                   ],
                   OutlinedButton(
-                    onPressed: () => unawaited(_leave(closed: closed)),
+                    onPressed: () => unawaited(deleteChat(context, chat!)),
                     style: OutlinedButton.styleFrom(foregroundColor: error),
                     child: Text(
                       closed ? strings.deleteGroup : strings.leaveGroup,

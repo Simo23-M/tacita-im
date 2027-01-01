@@ -5,14 +5,17 @@
 use rusqlite::{OptionalExtension as _, params};
 
 use super::groups::Membership;
-use super::{Author, Client, Event, company, destination, enqueue, record};
+use super::{
+    Author, Client, Event, Origin, check_writable, circles, company, devices, enqueue, record,
+    relay_of, set_id,
+};
 use crate::address::RelayAddress;
 use crate::call::{CallSecret, RoomId};
-use crate::content::{CallOutcome, Content, GROUP_CALL_RECORD, PastGroupCall};
+use crate::content::{CallOutcome, Content, GROUP_CALL_RECORD, MessageId, PastGroupCall};
 use crate::device::{ConversationId, Device};
 use crate::group_call::{GroupCipher, GroupKey};
-use crate::mailbox::Mailbox;
 use crate::store::Transaction;
+use crate::sync::Sync;
 use crate::{Error, Result};
 
 /// A call that the other side has started.
@@ -22,7 +25,10 @@ pub struct IncomingCall {
     pub record: i64,
     /// Where the room is.
     pub relay: RelayAddress,
+    /// What this device needs to answer.
     pub secret: CallSecret,
+    /// The same for all the devices of the two sides, and only a name.
+    pub call: RoomId,
 }
 
 /// A call in a group that may still be going on.
@@ -72,8 +78,12 @@ impl Client {
     pub fn start_group_call(&mut self, group: &ConversationId, room: RoomId) -> Result<i64> {
         self.store.transaction(|db| {
             let (membership, device) = member(db, group)?;
-            membership.broadcast(db, &device, &Content::GroupCall(room))?;
-            Ok(opened(db, group, Author::Me, room)?.record)
+            let id = membership
+                .broadcast(db, &device, &Content::GroupCall(room))?
+                .id;
+            let record = opened(db, group, Author::Me, room)?.record;
+            set_id(db, record, id)?;
+            Ok(record)
         })
     }
 
@@ -148,8 +158,27 @@ impl Client {
             if !may_call(db, conversation)? {
                 return Err(Error::NoCalls);
             }
-            let peer = destination(db, conversation)?;
-            Ok(peer.address().relay().clone())
+            check_writable(db, conversation)?;
+            relay_of(db, conversation)
+        })
+    }
+
+    /// What to call each device of the other side with.
+    pub fn call_secrets(
+        &mut self,
+        conversation: &ConversationId,
+        secret: &CallSecret,
+    ) -> Result<Vec<CallSecret>> {
+        self.store.transaction(|db| {
+            let Some(circle) = circles::ready(db, conversation)? else {
+                return Ok(vec![secret.clone()]);
+            };
+            let peer = circles::peer(db, conversation)?;
+            let roster = Device::open(db)?.roster(&circle.id)?;
+            let theirs = roster.members.iter().filter(|it| *it.person() == peer);
+            theirs
+                .map(|device| secret.for_device(&device.identity))
+                .collect()
         })
     }
 
@@ -165,22 +194,32 @@ impl Client {
             if !may_call(db, conversation)? {
                 return Err(Error::NoCalls);
             }
-            enqueue(db, conversation, &Content::Call(secret.clone()))?;
-            add_record(db, conversation, Author::Me)
+            let id = enqueue(db, conversation, &Content::Call(secret.clone()))?.id;
+            add_record(db, conversation, Author::Me, id)
         })
     }
 
     /// Notes how a call went. Has no effect if its chat has been deleted.
     pub fn call_ended(&mut self, record: i64, outcome: CallOutcome) -> Result<()> {
         self.store.transaction(|db| {
-            // Whoever did not answer should find out, as with a message.
-            let known = outcome != CallOutcome::Unanswered;
-            let content = Content::CallRecord(outcome).encode();
-            db.sql.execute(
-                "UPDATE messages SET content = ?2, note = ?3 WHERE number = ?1",
-                params![record, content, known],
-            )?;
-            Ok(())
+            went(db, record, outcome)?;
+            // Every device finds out by itself that nobody has answered.
+            if outcome == CallOutcome::Unanswered {
+                return Ok(());
+            }
+            match name_of(db, record)? {
+                Some((chat, id)) => devices::tell(db, &Sync::Called(chat, id, outcome)),
+                None => Ok(()),
+            }
+        })
+    }
+
+    /// Tells the other devices of this person that they can stop ringing, because this one
+    /// has answered.
+    pub fn call_answered(&mut self, record: i64) -> Result<()> {
+        self.store.transaction(|db| match name_of(db, record)? {
+            Some((chat, id)) => devices::tell(db, &Sync::Answered(chat, id)),
+            None => Ok(()),
         })
     }
 
@@ -188,9 +227,10 @@ impl Client {
     /// called at the same time.
     pub fn forget_call(&mut self, record: i64) -> Result<()> {
         self.store.transaction(|db| {
-            db.sql
-                .execute("DELETE FROM messages WHERE number = ?1", [record])?;
-            Ok(())
+            if let Some((chat, id)) = name_of(db, record)? {
+                devices::tell(db, &Sync::Dropped(chat, id))?;
+            }
+            drop_record(db, record)
         })
     }
 }
@@ -222,17 +262,26 @@ pub(super) fn opened(
 /// The other side is calling.
 pub(super) fn arrived(
     db: &Transaction,
-    mailbox: &Mailbox,
+    relay: &RelayAddress,
     conversation: &ConversationId,
-    secret: CallSecret,
+    (origin, secret): (Origin, CallSecret),
+    id: MessageId,
 ) -> Result<Event> {
     if !may_call(db, conversation)? {
         return Ok(Event::Refused(Error::NoCalls));
     }
+    let record = add_record(db, conversation, Author::Peer, id)?;
+    if devices::catch_up(db, conversation, id)? {
+        return Ok(Event::Elsewhere(conversation.clone()));
+    }
     let call = IncomingCall {
-        record: add_record(db, conversation, Author::Peer)?,
-        relay: mailbox.address().relay().clone(),
-        secret,
+        record,
+        relay: relay.clone(),
+        call: secret.room(),
+        secret: match origin {
+            Origin::Circle => secret.for_device(&Device::open(db)?.identity())?,
+            _ => secret,
+        },
     };
     Ok(Event::Call(conversation.clone(), call))
 }
@@ -245,7 +294,59 @@ fn may_call(db: &Transaction, conversation: &ConversationId) -> Result<bool> {
     Ok(!company && Membership::find(db, conversation)?.is_none())
 }
 
-fn add_record(db: &Transaction, conversation: &ConversationId, author: Author) -> Result<i64> {
+/// This person is calling with another device.
+pub(super) fn by_us(db: &Transaction, conversation: &ConversationId, id: MessageId) -> Result<()> {
+    add_record(db, conversation, Author::Me, id)?;
+    devices::catch_up(db, conversation, id).map(drop)
+}
+
+pub(super) fn drop_record(db: &Transaction, record: i64) -> Result<()> {
+    let sql = "DELETE FROM messages WHERE number = ?1";
+    db.sql.execute(sql, [record])?;
+    Ok(())
+}
+
+fn add_record(
+    db: &Transaction,
+    conversation: &ConversationId,
+    author: Author,
+    id: MessageId,
+) -> Result<i64> {
     let content = Content::CallRecord(CallOutcome::Unanswered);
-    record(db, conversation, author, &content)
+    let record = record(db, conversation, author, &content)?;
+    set_id(db, record, id)?;
+    Ok(record)
+}
+
+/// Notes how a call went, on any device of this person. One that did not take part says
+/// nothing against one that did.
+pub(super) fn went(db: &Transaction, record: i64, outcome: CallOutcome) -> Result<()> {
+    // Whoever did not answer should find out, as with a message.
+    let known = outcome != CallOutcome::Unanswered;
+    if !known {
+        let sql = "SELECT content FROM messages WHERE number = ?1";
+        let row = |row: &rusqlite::Row| row.get::<_, Vec<u8>>(0);
+        let content = db.sql.query_row(sql, [record], row).optional()?;
+        let answered = content.is_some_and(|content| {
+            let content = Content::decode(&content);
+            !matches!(content, Ok(Content::CallRecord(CallOutcome::Unanswered)))
+        });
+        if answered {
+            return Ok(());
+        }
+    }
+    let content = Content::CallRecord(outcome).encode();
+    let sql = "UPDATE messages SET content = ?2, note = ?3 WHERE number = ?1";
+    db.sql.execute(sql, params![record, content, known])?;
+    Ok(())
+}
+
+/// What the other devices call a record.
+fn name_of(db: &Transaction, record: i64) -> Result<Option<(ConversationId, MessageId)>> {
+    let sql = "SELECT conversation, id FROM messages WHERE number = ?1 AND id IS NOT NULL";
+    let row = db.sql.query_row(sql, [record], |row| {
+        let (chat, id) = (row.get(0)?, row.get(1)?);
+        Ok((ConversationId::from_bytes(chat), MessageId::from_bytes(id)))
+    });
+    Ok(row.optional()?)
 }

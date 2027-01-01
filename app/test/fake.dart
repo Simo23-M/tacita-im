@@ -8,6 +8,7 @@ import 'package:tacita/src/rust/api.dart';
 const goodRelay = 'key@relay.example';
 const goodInvite = 'invite';
 const goodId = 'id';
+const goodDevice = 'device';
 
 /// Runs these same tests on what a browser shows: `--dart-define=BROWSER=true`.
 const inBrowser = bool.fromEnvironment('BROWSER');
@@ -135,6 +136,11 @@ class FakeTacita implements Tacita {
         state: state,
         last: messageLists[name]?.firstOrNull,
         unread: unread[name] ?? 0,
+        answered: true,
+        lasting: 0,
+        place: Place.listed,
+        mentioned: false,
+        restored: false,
       );
 
   void setState(String chat, ChatState state) {
@@ -151,6 +157,11 @@ class FakeTacita implements Tacita {
       mustWait: false,
       state: state,
       unread: 0,
+      answered: true,
+      lasting: 0,
+      place: Place.listed,
+      mentioned: false,
+      restored: false,
     );
   }
 
@@ -178,16 +189,216 @@ class FakeTacita implements Tacita {
         company: companies[chat.id],
         blocked: blocked.contains(chat.id),
         mustWait: waiting.contains(chat.id),
+        picture: faces.contains(chat.id) ? 'tag' : null,
         state: blocked.contains(chat.id) ? ChatState.closed : chat.state,
         last: messageLists[chat.id]?.firstOrNull,
         unread: unread[chat.id] ?? 0,
+        answered: !unanswered.contains(chat.id),
+        mutedUntil: muted[chat.id],
+        lasting: lasting[chat.id] ?? 0,
+        place: places[chat.id] ?? Place.listed,
+        mentioned: mentioned.contains(chat.id),
+        revised: revised[chat.id],
+        restored: restoredChats.contains(chat.id),
       ),
   ]);
+
+  /// The chats where nothing has come from the other side.
+  final unanswered = <String>{};
+
+  /// Until when each chat is quiet.
+  final muted = <String, int>{};
+
+  @override
+  Future<void> mute({required String chat, int? until}) async {
+    _answer(null);
+    until == null ? muted.remove(chat) : muted[chat] = until;
+  }
+
+  /// Those that are not among the others, those where this person is mentioned, and those from
+  /// a copy.
+  final places = <String, Place>{};
+  final mentioned = <String>{};
+  final revised = <String, Revised>{};
+  final restoredChats = <String>{};
+
+  @override
+  Future<void> setPlace({required String chat, required Place place}) async {
+    _answer(null);
+    places[chat] = place;
+  }
+
+  /// The questions asked, with their answers and whether many can be chosen.
+  final polls = <(String, List<String>, bool)>[];
+
+  @override
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  }) async {
+    _answer(null);
+    polls.add((question, options, multiple));
+    answered.add(answers);
+  }
+
+  @override
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  }) async {
+    _answer(null);
+    acts.add('vote $message ${choices.join(' ')}'.trim());
+  }
+
+  @override
+  Future<void> edit({
+    required String chat,
+    required int message,
+    required String text,
+  }) async {
+    _answer(null);
+    acts.add('edit $message $text');
+  }
+
+  @override
+  Future<void> forward({
+    required int message,
+    required List<String> chats,
+  }) async {
+    _answer(null);
+    acts.add('forward $message to ${chats.join(', ')}');
+  }
+
+  @override
+  Future<List<FoundMessage>> findMessages({
+    required String text,
+    String? chat,
+  }) async => _answer([
+    for (final MapEntry(:key, :value) in messageLists.entries)
+      if (chat == null || chat == key)
+        for (final message in value)
+          if (message.text.contains(text))
+            FoundMessage(chat: key, message: message),
+  ]);
+
+  /// Whether the last copy has the files, and what opens the one that is there.
+  bool? copiedFiles;
+  static const copyKey = 'ABCD EFGH';
+
+  @override
+  Future<String> backUp({required String path, required bool withFiles}) async {
+    _answer(null);
+    copiedFiles = withFiles;
+    return copyKey;
+  }
+
+  @override
+  Future<Restored> restore({required String path, required String key}) async {
+    _answer(null);
+    if (key != copyKey) throw Problem.wrongBackupKey;
+    add('Old', ChatState.closed, ['once'.from(outgoing: false, number: 1)]);
+    restoredChats.add('Old');
+    return const Restored(chats: 1, present: 2);
+  }
+
+  /// How long the messages of each chat last.
+  final lasting = <String, int>{};
+
+  @override
+  Future<void> setLasting({required String chat, required int seconds}) async {
+    _answer(null);
+    lasting[chat] = seconds;
+  }
+
+  /// The code that opens the app, and how many times it was wrong.
+  String? code;
+  AppLock? codeLock;
+  int wrongCodes = 0;
+
+  @override
+  Future<AppLock?> appLock() async => _answer(code == null ? null : codeLock);
+
+  @override
+  Future<void> setAppCode({required String code, required AppLock lock}) async {
+    _answer(null);
+    if (code.length < 4) throw Problem.invalidCode;
+    this.code = code;
+    codeLock = lock;
+  }
+
+  @override
+  Future<void> setAppLock({required AppLock lock}) async {
+    _answer(null);
+    codeLock = lock;
+  }
+
+  @override
+  Future<void> removeAppLock() async {
+    _answer(null);
+    code = null;
+  }
+
+  @override
+  Future<CodeAnswer> tryAppCode({required String code}) async {
+    _answer(null);
+    if (code == this.code) return const CodeAnswer(right: true);
+    final wait = ++wrongCodes > 4;
+    return CodeAnswer(right: false, waitUntil: wait ? 1767000000 : null);
+  }
+
+  /// What was asked for messages, in words.
+  final acts = <String>[];
+
+  @override
+  Future<void> deleteMessage({
+    required String chat,
+    required int message,
+    required bool everywhere,
+  }) async {
+    _answer(null);
+    acts.add('delete $message${everywhere ? ' everywhere' : ''}');
+    messageLists[chat]!.removeWhere((it) => it.number == message);
+  }
+
+  @override
+  Future<void> react({
+    required String chat,
+    required int message,
+    required String emoji,
+  }) async {
+    _answer(null);
+    acts.add('react $message $emoji'.trim());
+  }
+
+  @override
+  Future<Draft> prepareDocument({
+    required String name,
+    required List<int> data,
+  }) async {
+    _answer(null);
+    if (data.isEmpty) throw Problem.emptyFile;
+    return Draft(
+      kind: FileKind.document,
+      format: FileFormat.unknown,
+      width: 0,
+      height: 0,
+      duration: 0,
+      reduced: false,
+      name: name,
+      preview: Uint8List(0),
+      data: Uint8List.fromList(data),
+    );
+  }
 
   @override
   Future<void> markRead({required String chat}) async {
     if (readOnly) throw Problem.storage;
     unread.remove(chat);
+    revised.remove(chat);
   }
 
   @override
@@ -200,11 +411,25 @@ class FakeTacita implements Tacita {
   }) async => _answer(messageLists[chat]!.take(limit).toList());
 
   @override
-  Future<void> send({required String chat, required String text}) async {
+  Future<void> send({
+    required String chat,
+    required String text,
+    required List<String> mentions,
+    int? answers,
+  }) async {
     _answer(null);
+    await sending?.future;
     sent.add(text);
+    called.add(mentions);
+    answered.add(answers);
     messageLists[chat]!.insert(0, text.from(outgoing: true, waiting: true));
   }
+
+  /// Whom each text calls.
+  final called = <List<String>>[];
+
+  /// Holds what is being sent, as a slow device would, until it completes.
+  Completer<void>? sending;
 
   /// The call that the core would report.
   CallInfo? call;
@@ -222,6 +447,7 @@ class FakeTacita implements Tacita {
     bool films = false,
     bool sees = false,
     List<CallPerson>? people,
+    NoCamera? noCamera,
     Problem? problem,
   }) {
     call = CallInfo(
@@ -233,6 +459,7 @@ class FakeTacita implements Tacita {
       talked: talked,
       films: films,
       sees: sees,
+      noCamera: noCamera,
       problem: problem,
     );
     update(AppUpdate.call);
@@ -278,8 +505,12 @@ class FakeTacita implements Tacita {
       callChanges.add(filming ? 'film' : 'stop filming');
 
   @override
-  Future<void> lookAtCall({required bool looking}) async =>
-      callChanges.add(looking ? 'look' : 'look away');
+  Future<void> lookAtCall({String? person, required int lane}) async =>
+      callChanges.add(['look', ?person].join(' '));
+
+  @override
+  Future<void> lookAway({required int lane}) async =>
+      callChanges.add('look away');
 
   /// What was sent, with its caption.
   final sentFiles = <(Draft, String)>[];
@@ -294,25 +525,29 @@ class FakeTacita implements Tacita {
     pixels: Uint8List.fromList([255, 0, 0, 255, 0, 0, 255, 255]),
   );
 
-  /// Nothing cannot be read, and what begins with `m` moves.
+  /// Nothing cannot be read, what begins with `m` moves, and with `l` is a large photo.
   @override
   Future<Draft> prepare({
     required List<int> data,
-    required bool sticker,
+    required PictureUse purpose,
   }) async {
     _answer(null);
     if (data.isEmpty) throw Problem.badPicture;
     final moves = data.first == 'm'.codeUnitAt(0);
+    final large = data.first == 'l'.codeUnitAt(0);
+    final whole = large && purpose == PictureUse.fullPhoto;
     return Draft(
-      kind: sticker
+      kind: purpose == PictureUse.sticker
           ? FileKind.sticker
           : moves
           ? FileKind.animation
           : FileKind.photo,
       format: moves ? FileFormat.gif : FileFormat.jpeg,
-      width: 200,
-      height: 100,
+      width: whole ? 4000 : 200,
+      height: whole ? 2000 : 100,
       duration: 0,
+      name: '',
+      reduced: large && !whole,
       preview: Uint8List(1),
       data: Uint8List.fromList(data),
     );
@@ -323,8 +558,8 @@ class FakeTacita implements Tacita {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
-  }) => prepare(data: pixels, sticker: sticker);
+    required PictureUse purpose,
+  }) => prepare(data: pixels, purpose: purpose);
 
   /// Videos begin with a `v`.
   @override
@@ -345,6 +580,8 @@ class FakeTacita implements Tacita {
       width: moment.width,
       height: moment.height,
       duration: duration,
+      name: '',
+      reduced: false,
       preview: Uint8List(1),
       data: Uint8List.fromList(data),
     );
@@ -361,6 +598,8 @@ class FakeTacita implements Tacita {
     width: 0,
     height: 0,
     duration: duration,
+    name: '',
+    reduced: false,
     preview: Uint8List.fromList(levels),
     data: Uint8List.fromList(data),
   );
@@ -370,14 +609,19 @@ class FakeTacita implements Tacita {
     required String chat,
     required Draft draft,
     required String caption,
+    int? answers,
+    int? once,
   }) async {
     _answer(null);
     sentFiles.add((draft, caption));
+    answered.add(answers);
+    sentOnce.add(once);
     final message = fileMessage(
       draft.kind,
       state: FileState.sending,
       caption: caption,
       outgoing: true,
+      once: once,
     );
     messageLists[chat]!.insert(0, message);
   }
@@ -427,26 +671,119 @@ class FakeTacita implements Tacita {
   }
 
   @override
-  Future<void> addReceivedSticker({required int message}) async =>
-      addSticker(draft: await prepare(data: [message], sticker: true));
+  Future<void> addReceivedSticker({required int message}) async => addSticker(
+    draft: await prepare(data: [message], purpose: PictureUse.sticker),
+  );
 
   @override
-  Future<void> sendSticker({required String chat, required int id}) async =>
-      sendFile(
-        chat: chat,
-        draft: await prepare(data: [id], sticker: true),
-        caption: '',
-      );
+  Future<void> sendSticker({
+    required String chat,
+    required int id,
+    int? answers,
+  }) async => sendFile(
+    chat: chat,
+    draft: await prepare(data: [id], purpose: PictureUse.sticker),
+    caption: '',
+    answers: answers,
+  );
 
   @override
   Future<void> forgetSticker({required int id}) async =>
       stickerList.removeWhere((sticker) => sticker.id == id);
 
-  @override
-  Future<String?> lastRelay() async => goodRelay;
+  /// The message that each of those sent answers, and how it can be opened.
+  final answered = <int?>[];
+  final sentOnce = <int?>[];
+
+  /// The photos opened, which cannot be again.
+  final openedOnce = <int>[];
 
   @override
-  Future<String?> lastName() async => yourNames.values.lastOrNull;
+  Future<Picture> openOnce({required int message, required int side}) async {
+    _answer(null);
+    if (openedOnce.contains(message)) throw Problem.noFile;
+    openedOnce.add(message);
+    for (final list in messageLists.values) {
+      final at = list.indexWhere((it) => it.file?.message == message);
+      if (at >= 0) list[at] = spentPhoto(outgoing: false);
+    }
+    return _picture;
+  }
+
+  String profileName = '';
+  Uint8List profilePicture = Uint8List(0);
+  bool receipts = true;
+
+  @override
+  Future<Profile> profile() async => _answer(
+    Profile(
+      name: profileName.isEmpty
+          ? yourNames.values.lastOrNull ?? ''
+          : profileName,
+      picture: profilePicture,
+      receipts: receipts,
+    ),
+  );
+
+  @override
+  Future<void> setProfileName({required String name}) async {
+    _answer(null);
+    profileName = name;
+  }
+
+  @override
+  Future<void> setProfilePicture({required List<int> picture}) async {
+    _answer(null);
+    profilePicture = Uint8List.fromList(picture);
+  }
+
+  @override
+  Future<void> setReceipts({required bool wanted}) async {
+    _answer(null);
+    receipts = wanted;
+  }
+
+  /// The chats where the other person has a picture.
+  final faces = <String>{};
+
+  @override
+  Future<Picture?> chatPicture({
+    required String chat,
+    required int side,
+  }) async => faces.contains(chat) ? _picture : null;
+
+  /// Where people register, if there is such a relay.
+  String? globalAddress;
+
+  /// The first is the one to propose.
+  final relayList = [goodRelay];
+
+  @override
+  Future<List<KnownRelay>> relays() async => _answer([
+    for (final address in relayList)
+      KnownRelay(
+        address: address,
+        host: address.split('@').last,
+        chats: address == goodRelay ? chatList.length : 0,
+        global: address == globalAddress,
+      ),
+  ]);
+
+  @override
+  Future<void> addRelay({required String relay}) async {
+    _answer(null);
+    if (!relay.contains('@')) throw Problem.invalidRelay;
+    relayList.add(relay);
+  }
+
+  @override
+  Future<void> removeRelay({required String relay}) async =>
+      relayList.remove(relay);
+
+  @override
+  Future<void> preferRelay({required String relay}) async => relayList
+    ..remove(relay)
+    ..insert(0, relay);
 
   /// The id of a new chat is `new`.
   @override
@@ -480,6 +817,11 @@ class FakeTacita implements Tacita {
     mustWait: false,
     state: chat.state,
     unread: 0,
+    answered: true,
+    lasting: 0,
+    place: chat.place,
+    mentioned: chat.mentioned,
+    restored: chat.restored,
   );
 
   @override
@@ -500,10 +842,99 @@ class FakeTacita implements Tacita {
 
   @override
   Future<CodeInfo> readCode({required String text}) async => switch (text) {
-    goodInvite => const CodeInfo(host: 'relay.example', public: false),
-    goodId => const CodeInfo(host: 'relay.example', public: true),
+    goodInvite => const CodeInfo(host: 'relay.example', kind: CodeKind.invite),
+    goodId => const CodeInfo(host: 'relay.example', kind: CodeKind.publicId),
+    goodDevice => const CodeInfo(host: 'relay.example', kind: CodeKind.device),
     _ => throw Problem.invalidInvite,
   };
+
+  /// The devices of this person, and those that wait for an answer.
+  final deviceList = <OwnDevice>[];
+  final candidates = <NewDevice>[];
+
+  /// What was asked about devices, in words.
+  final deviceChanges = <String>[];
+  String? digits;
+  bool unlinked = false;
+  bool closed = false;
+
+  @override
+  void dispose() => closed = true;
+
+  @override
+  bool get isDisposed => closed;
+
+  @override
+  Future<List<OwnDevice>> devices() async => _answer([...deviceList]);
+
+  @override
+  Future<DeviceCode> deviceCode({required String relay}) async {
+    _answer(null);
+    if (relay != goodRelay) throw Problem.invalidRelay;
+    deviceChanges.add('show');
+    return DeviceCode(
+      text: goodDevice,
+      qr: await inviteQr(chat: ''),
+    );
+  }
+
+  @override
+  Future<void> hideDeviceCode() async => deviceChanges.add('hide');
+
+  @override
+  Future<List<NewDevice>> newDevices() async => _answer([...candidates]);
+
+  @override
+  Future<void> approveDevice({
+    required int id,
+    required String thisName,
+  }) async {
+    _answer(null);
+    deviceChanges.add('approve $id from $thisName');
+    final device = candidates.removeLast();
+    candidates.add(
+      NewDevice(
+        id: id,
+        name: device.name,
+        digits: device.digits,
+        approved: true,
+      ),
+    );
+  }
+
+  @override
+  Future<void> refuseDevice({required int id}) async {
+    _answer(null);
+    deviceChanges.add('refuse $id');
+    candidates.removeWhere((device) => device.id == id);
+  }
+
+  @override
+  Future<void> unlinkDevice({required String id}) async {
+    _answer(null);
+    deviceChanges.add('unlink $id');
+    deviceList.removeWhere((device) => device.id == id);
+  }
+
+  @override
+  Future<String> linkTo({required String code, required String name}) async {
+    _answer(null);
+    if (code != goodDevice) throw Problem.invalidInvite;
+    deviceChanges.add('ask as $name');
+    return digits = '1234 5678';
+  }
+
+  @override
+  Future<String?> linkDigits() async => _answer(digits);
+
+  @override
+  Future<void> cancelLink() async {
+    deviceChanges.add('cancel');
+    digits = null;
+  }
+
+  @override
+  Future<bool> isUnlinked() async => unlinked;
 
   @override
   Future<String> request({
@@ -576,6 +1007,125 @@ class FakeTacita implements Tacita {
   @override
   Future<String?> publicId() async => ownId;
 
+  /// Whether it came with the app.
+  bool globalFixed = true;
+
+  @override
+  Future<GlobalRelay> globalRelay() async =>
+      _answer(GlobalRelay(address: globalAddress, fixed: globalFixed));
+
+  @override
+  Future<void> setGlobalRelay({String? address}) async {
+    _answer(null);
+    if (address != null && !address.contains('@')) throw Problem.invalidRelay;
+    globalAddress = address;
+  }
+
+  /// Whether they are on another device now.
+  bool moved = false;
+
+  /// The only one that works.
+  String? recoveryKey;
+  int _recoveryKeys = 0;
+
+  @override
+  Future<RecoveryState> recovery() async => _answer(switch (recoveryKey) {
+    _ when await user() != UserState.registered => RecoveryState.unavailable,
+    null => RecoveryState.missing,
+    _ => RecoveryState.ready,
+  });
+
+  @override
+  Future<String> createRecoveryKey() async {
+    _answer(null);
+    return recoveryKey = 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-000${++_recoveryKeys}';
+  }
+
+  @override
+  Future<void> recover({required String key}) async {
+    _answer(null);
+    if (key.length < 28) throw Problem.invalidRecovery;
+    if (key != recoveryKey) throw Problem.unknownRecovery;
+    ownNickname = const NicknameInfo(
+      name: 'ann',
+      host: 'global',
+      here: true,
+      lost: false,
+    );
+  }
+
+  /// What [nickname] answers, and what each search finds.
+  NicknameInfo ownNickname = const NicknameInfo(here: false, lost: false);
+  final people = <String, List<FoundPerson>>{};
+  final silentRelays = <SilentRelay>[];
+  final searches = <String>[];
+
+  @override
+  Future<UserState> user() async => _answer(switch (ownNickname) {
+    _ when globalAddress == null => UserState.unneeded,
+    _ when moved => UserState.moved,
+    NicknameInfo(name: _?, lost: false) => UserState.registered,
+    _ => UserState.missing,
+  });
+
+  @override
+  Future<NicknameInfo> nickname() async => _answer(ownNickname);
+
+  @override
+  Future<void> takeNickname({
+    required String name,
+    required String relay,
+  }) async {
+    _answer(null);
+    if (name.length < 3) throw Problem.invalidNickname;
+    if (people.containsKey(name)) throw Problem.nicknameTaken;
+    if (globalAddress == null &&
+        ownNickname.host == null &&
+        relay != goodRelay) {
+      throw Problem.invalidRelay;
+    }
+    ownNickname = NicknameInfo(
+      name: name,
+      host: globalAddress == null ? 'relay.example' : 'global',
+      here: true,
+      lost: false,
+    );
+    if (globalAddress != null) ownId ??= 'TACITA:FIRST';
+  }
+
+  @override
+  Future<void> receiveNicknameHere() async {
+    _answer(null);
+    ownNickname = NicknameInfo(
+      name: ownNickname.name,
+      host: ownNickname.host,
+      here: true,
+      lost: false,
+    );
+  }
+
+  @override
+  Future<void> dropNickname() async {
+    _answer(null);
+    ownNickname = NicknameInfo(
+      host: ownNickname.host,
+      here: false,
+      lost: false,
+    );
+  }
+
+  @override
+  Future<SearchResult> search({required String name}) async {
+    _answer(null);
+    if (name.length < 3) throw Problem.invalidNickname;
+    searches.add(name);
+    return SearchResult(
+      name: name.toLowerCase(),
+      found: people[name.toLowerCase()] ?? const [],
+      silent: [...silentRelays],
+    );
+  }
+
   @override
   Future<QrCode?> publicIdQr() async =>
       ownId == null ? null : inviteQr(chat: '');
@@ -583,7 +1133,9 @@ class FakeTacita implements Tacita {
   @override
   Future<void> createPublicId({required String relay}) async {
     _answer(null);
-    if (relay != goodRelay) throw Problem.invalidRelay;
+    if (relay != goodRelay && (relay.isNotEmpty || ownId == null)) {
+      throw Problem.invalidRelay;
+    }
     ownId = ownId == null ? 'TACITA:FIRST' : 'TACITA:SECOND';
   }
 
@@ -616,7 +1168,10 @@ class FakeTacita implements Tacita {
 
   @override
   Future<SafetyCodes?> codes({required String chat}) async =>
-      const SafetyCodes(yours: '11 22', theirs: '33 44');
+      SafetyCodes(yours: '11 22', theirs: '33 44', devices: theirDevices);
+
+  /// From how many the other people read.
+  int theirDevices = 1;
 
   @override
   Future<void> setVerified({
@@ -730,12 +1285,6 @@ class FakeTacita implements Tacita {
 
   @override
   Future<void> refresh() async => refreshes++;
-
-  @override
-  void dispose() {}
-
-  @override
-  bool get isDisposed => false;
 }
 
 /// The pictures of these tests are not real, and a page reads some by itself.
@@ -759,9 +1308,25 @@ class _Page extends RemoteTacita {
       _fake.picture(message: message, side: side);
 
   @override
+  Future<Picture> openOnce({required int message, required int side}) =>
+      _fake.openOnce(message: message, side: side);
+
+  @override
+  Future<Picture?> chatPicture({required String chat, required int side}) =>
+      _fake.chatPicture(chat: chat, side: side);
+
+  @override
   Future<Animation?> animation({required int message, required int side}) =>
       _fake.animation(message: message, side: side);
 }
+
+int _last = 1000;
+
+/// For messages that the others would not recognise.
+int _next() => ++_last;
+
+/// So far away that a test can always edit.
+const _never = 253402300799;
 
 extension Texts on String {
   ChatMessage from({
@@ -769,7 +1334,34 @@ extension Texts on String {
     bool waiting = false,
     int time = 1767000000,
     String? author,
+    int? number,
+    bool? arrived,
+    Quote? quote,
+    List<Reaction> reactions = const [],
+    bool deleted = false,
+    int lasting = 0,
+    bool edited = false,
+    int? editableUntil,
+    bool forwarded = false,
+    List<String> mentions = const [],
+    bool mentionsYou = false,
+    Poll? poll,
   }) => ChatMessage(
+    poll: poll,
+    edited: edited,
+    editableUntil: editableUntil ?? (outgoing ? _never : null),
+    forwarded: forwarded,
+    mentions: mentions,
+    mentionsYou: mentionsYou,
+    number: number ?? _next(),
+    known: number != null,
+    deleted: deleted,
+    lasting: lasting,
+    reactions: reactions,
+    arrived: arrived,
+    quote: quote,
+    spent: false,
+    later: false,
     text: this,
     author: author,
     outgoing: outgoing,
@@ -802,7 +1394,21 @@ ChatMessage fileMessage(
   int size = 3 * 1024 * 1024,
   int width = 200,
   int height = 100,
+  int? once,
+  String name = '',
 }) => ChatMessage(
+  number: message,
+  known: true,
+  deleted: false,
+  edited: false,
+  editableUntil: outgoing ? _never : null,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
+  lasting: 0,
+  reactions: const [],
+  spent: false,
+  later: false,
   text: caption,
   file: ChatFile(
     message: message,
@@ -814,10 +1420,31 @@ ChatMessage fileMessage(
     height: height,
     duration: 0,
     size: size,
-    preview: Uint8List(1),
+    preview: once == null ? Uint8List(1) : Uint8List(0),
+    once: once,
+    name: name,
   ),
   outgoing: outgoing,
   waiting: state == FileState.sending,
+  time: 1767000000,
+);
+
+/// A photo to open once of which nothing is left.
+ChatMessage spentPhoto({required bool outgoing}) => ChatMessage(
+  number: 7,
+  known: true,
+  deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
+  lasting: 0,
+  reactions: const [],
+  text: '',
+  spent: true,
+  later: false,
+  outgoing: outgoing,
+  waiting: false,
   time: 1767000000,
 );
 
@@ -846,6 +1473,7 @@ GroupMember member(
   bool verified = false,
   String? theirName,
 }) => GroupMember(
+  mention: theirName ?? name,
   id: name,
   name: name,
   theirName: theirName,
@@ -862,17 +1490,47 @@ ChatMessage event(
   String? person,
   bool aboutYou = false,
   String name = '',
+  bool? sent,
+  int lasting = 0,
 }) => ChatMessage(
+  number: _next(),
+  known: false,
+  deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
+  lasting: 0,
+  reactions: const [],
+  spent: false,
+  later: false,
   text: '',
   author: author,
-  event: GroupEvent(kind: kind, person: person, aboutYou: aboutYou, name: name),
-  outgoing: author == null,
+  event: GroupEvent(
+    kind: kind,
+    person: person,
+    aboutYou: aboutYou,
+    name: name,
+    lasting: lasting,
+  ),
+  outgoing: sent ?? author == null,
   waiting: false,
   time: 1767000000,
 );
 
 ChatMessage groupInvite(String name, {bool open = true, bool sent = false}) =>
     ChatMessage(
+      number: _next(),
+      known: false,
+      deleted: false,
+      edited: false,
+      forwarded: false,
+      mentions: const [],
+      mentionsYou: false,
+      lasting: 0,
+      reactions: const [],
+      spent: false,
+      later: false,
       text: '',
       invite: GroupInvite(group: name, name: name, open: open),
       outgoing: sent,
@@ -885,6 +1543,17 @@ ChatMessage pastCall(
   bool outgoing = true,
   int talked = 0,
 }) => ChatMessage(
+  number: _next(),
+  known: false,
+  deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
+  lasting: 0,
+  reactions: const [],
+  spent: false,
+  later: false,
   text: '',
   call: PastCall(outcome: outcome, talked: talked),
   outgoing: outgoing,
@@ -897,6 +1566,17 @@ ChatMessage pastGroupCall({
   bool outgoing = false,
   int talked = 0,
 }) => ChatMessage(
+  number: _next(),
+  known: false,
+  deleted: false,
+  edited: false,
+  forwarded: false,
+  mentions: const [],
+  mentionsYou: false,
+  lasting: 0,
+  reactions: const [],
+  spent: false,
+  later: false,
   text: '',
   groupCall: PastGroupCall(over: over, talked: talked),
   outgoing: outgoing,

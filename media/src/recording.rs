@@ -21,6 +21,7 @@ pub fn voice(data: Vec<u8>, levels: &[u8]) -> Result<Prepared> {
     Ok(Prepared {
         format,
         animated: false,
+        reduced: false,
         width: 0,
         height: 0,
         data,
@@ -43,6 +44,7 @@ pub fn video(data: Vec<u8>, width: u32, height: u32, pixels: Vec<u8>) -> Result<
     Ok(Prepared {
         format: Format::Mp4,
         animated: true,
+        reduced: false,
         width,
         height,
         data,

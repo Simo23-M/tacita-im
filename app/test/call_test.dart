@@ -69,6 +69,7 @@ void main() {
     bool films = false,
     bool sees = false,
     List<CallPerson>? people,
+    NoCamera? noCamera,
     Problem? problem,
   }) async {
     tacita.setCall(
@@ -80,6 +81,7 @@ void main() {
       talked: talked,
       films: films,
       sees: sees,
+      noCamera: noCamera,
       problem: problem,
     );
     await settle(tester);
@@ -786,17 +788,160 @@ void main() {
     expect(find.byIcon(Icons.call_missed), findsOne);
   });
 
-  CallPerson person(String name, {bool muted = false}) =>
-      CallPerson(id: 'id of $name', name: name, muted: muted);
+  CallPerson person(
+    String name, {
+    bool muted = false,
+    bool films = false,
+    bool paused = false,
+  }) => CallPerson(
+    id: 'id of $name',
+    name: name,
+    muted: muted,
+    films: films,
+    paused: paused,
+  );
 
-  testWidgets('a group talks', (tester) async {
+  /// In the chat of a group.
+  Future<FakeTacita> openGroup(WidgetTester tester) async {
     final tacita = await open(tester);
     tacita
       ..addGroup('Friends', groupOf())
       ..update(AppUpdate.chats);
     await tester.pumpAndSettle();
     await tap(tester, find.widgetWithText(ListTile, 'Friends'));
-    expect(find.byTooltip('Video call'), findsNothing);
+    return tacita;
+  }
+
+  testWidgets('a group sees each other', (tester) async {
+    final tacita = await openGroup(tester);
+    final video = system.video;
+    Future<void> talk(List<CallPerson> people, {NoCamera? noCamera}) => change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      chat: 'Friends',
+      people: people,
+      noCamera: noCamera,
+    );
+    await tap(tester, find.byTooltip('Video call'));
+    expect(tacita.callChanges, ['video call Friends', 'film']);
+    await video.show(tester, 'filmed', const Size(480, 640));
+    await talk([]);
+    expect(find.text('Waiting for the others…'), findsOne);
+    expect(find.byType(Texture), findsOne);
+
+    final bob = person('Bob', films: true);
+    await talk([bob, person('Marta', muted: true)]);
+    expect(tacita.callChanges.last, 'look id of Bob');
+    // His place is there before his picture, and hers has no picture.
+    expect(find.text('Bob'), findsOne);
+    expect(find.text('You'), findsOne);
+    expect(find.text('Marta'), findsOne);
+    expect(find.byIcon(Icons.mic_off_outlined), findsOne);
+    expect(find.byType(Texture), findsOne);
+    await video.show(tester, 'seen', const Size(640, 480));
+    expect(find.bySemanticsLabel('Bob on video'), findsOne);
+    // One above the other on a phone.
+    Offset place(String name) => tester.getCenter(find.text(name));
+    expect(place('Bob').dy, lessThan(place('You').dy - 100));
+    expect(system.calls.watched, isTrue);
+
+    final marta = person('Marta', films: true);
+    await talk([bob, marta]);
+    final [first, second] = video.lanes;
+    await video.show(tester, 'seen', const Size(480, 640), lane: second);
+    expect(find.byType(Texture), findsNWidgets(3));
+    tacita.voices = ['id of Marta'];
+    await settle(tester);
+    expect(find.bySemanticsLabel(RegExp('^Marta\nSpeaking\$')), findsOne);
+    await talk([bob, person('Marta', films: true, paused: true)]);
+    expect(find.textContaining('Your network is too slow'), findsOne);
+    expect(find.byType(Texture), findsNWidgets(2));
+
+    // A tap leaves only the pictures.
+    await tester.tapAt(const Offset(180, 400));
+    await settle(tester);
+    expect(find.text('Leave'), findsNothing);
+    await tester.tapAt(const Offset(180, 400));
+    await settle(tester);
+
+    await talk([marta]);
+    expect(video.lanes, [second]);
+    expect(first, isNot(second));
+    await tap(tester, button('Camera'));
+    expect(video.filming, isNull);
+    expect(find.text('You'), findsNothing);
+    await talk([person('Marta')]);
+    expect(video.lanes, isEmpty);
+    expect(find.text('Leave'), findsOne);
+    expect(system.calls.watched, isFalse);
+
+    // Off the screen nobody looks.
+    await talk([marta]);
+    await tap(tester, find.byIcon(Icons.expand_more));
+    expect(video.lanes, isEmpty);
+    await end(tester, tacita);
+  });
+
+  testWidgets('a group can have too many cameras', (tester) async {
+    final tacita = await openGroup(tester);
+    Future<void> talk(NoCamera? why) => change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      chat: 'Friends',
+      people: [person('Bob')],
+      noCamera: why,
+    );
+    await tap(tester, find.byTooltip('Call'));
+    for (final (why, text) in [
+      (NoCamera.tooMany, 'Too many cameras'),
+      (NoCamera.oldRelay, 'relay must be updated'),
+    ]) {
+      await talk(null);
+      await tap(tester, button('Camera'));
+      expect(system.video.filming, 'front');
+      await talk(why);
+      expect(find.textContaining(text), findsOne);
+      expect(
+        (system.video.filming, tacita.callChanges.last),
+        (null, 'stop filming'),
+      );
+    }
+    await end(tester, tacita);
+  });
+
+  testWidgets('many cameras share the screen', (tester) async {
+    final tacita = await openGroup(tester);
+    await tap(tester, find.byTooltip('Call'));
+    final names = ['Ada', 'Bea', 'Carlo', 'Dino', 'Elsa', 'Furio'];
+    await change(
+      tester,
+      tacita,
+      CallPhase.talking,
+      chat: 'Friends',
+      people: [for (final name in names) person(name, films: true)],
+    );
+    double x(String name) => tester.getCenter(find.text(name)).dx;
+    // Two columns on a phone, and three on something wide.
+    expect(
+      (x('Ada') < 180, x('Bea') > 180, x('Carlo') < 180),
+      (true, true, true),
+    );
+    tester.view.physicalSize = const Size(780, 360);
+    await settle(tester);
+    // With room for the buttons too, until a tap.
+    expect(find.text('Leave'), findsOne);
+    await tester.tapAt(const Offset(390, 180));
+    await settle(tester);
+    expect(x('Bea'), inInclusiveRange(260, 520));
+    expect(x('Dino'), lessThan(260));
+    expect(tester.takeException(), isNull);
+    await end(tester, tacita);
+  });
+
+  testWidgets('a group talks', (tester) async {
+    final tacita = await openGroup(tester);
     await tap(tester, find.byTooltip('Call'));
     expect(tacita.callChanges, ['call Friends']);
 
@@ -809,7 +954,6 @@ void main() {
     );
     await talk([]);
     expect(find.text('Waiting for the others…'), findsOne);
-    expect(find.text('Camera'), findsNothing);
     await talk([person('Bob'), person('Marta', muted: true)]);
     expect(find.text('Waiting for the others…'), findsNothing);
     expect(find.text('Bob'), findsOne);

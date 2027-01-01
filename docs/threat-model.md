@@ -49,10 +49,23 @@ the app shows it in full.
 **A bulk scraper or spammer.** Must not enumerate phone numbers or usernames at
 scale, or write to people who never agreed to be contacted. Whoever creates a
 [public id](adr/0027-public-ids.md) agrees, until they remove it: strangers can then send
-one short request each, and at most 100 wait.
+one short request each, and at most 100 wait. The same goes for whoever has a
+[nickname](adr/0040-nicknames.md), which is every [user](adr/0041-users.md). Only a whole one
+can be looked for, and each address can do it 100 times an hour.
 
 **A thief with a locked device.** Must not read local history without unlocking it.
 Where a passphrase protects it, a weak one can be guessed offline.
+
+**Someone who picks up an unlocked device.** Must not see the chats if its owner has chosen a
+[code for the app](adr/0044-disappearing-and-locking.md), nor find it by trying. This does not stop
+whoever can read the app's memory or files.
+
+Whoever keeps a stolen device offline keeps what is on it, also after its owner has removed
+it from their devices ([ADR 0039](adr/0039-devices.md)). It receives nothing more.
+
+**Someone who finds a [copy of the chats](adr/0045-finding-and-keeping.md).** Must not read it without
+its key, nor change it without being noticed. With the key they read everything in it, but cannot
+write in anyone's name.
 
 **A temporary compromise of device keys.** Past messages already deleted from the
 device stay protected (forward secrecy), except for the first text sent to a public id
@@ -65,8 +78,9 @@ renews its keys, which happens as people write, if the attacker only listened
 - **A global adversary** correlating traffic across the network.
 - **Hiding a device's IP address from its own relay.** People who need that can
   use a VPN, or Tor through the app's SOCKS5 proxy setting.
-- **An unlocked or malware-infected device.**
-- **Recipients** who screenshot, copy or forward.
+- **An unlocked device without a code for the app, or an infected one.**
+- **Recipients** who screenshot, copy or forward, or whose app has been modified to ignore
+  that a message was [deleted](adr/0043-acts.md), [edited](adr/0047-telling-of-edits.md) or [should disappear](adr/0044-disappearing-and-locking.md).
 - **Legal or physical coercion** to unlock a device.
 - **Availability:** a hostile server can refuse to deliver. It cannot do so
   without the missing messages eventually being noticeable.
@@ -77,13 +91,18 @@ These limits must be stated plainly to users.
 
 | Who | What they can observe |
 |---|---|
-| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, how many parts of files you store and read |
+| Your relay | Your IP address, connection times (all day, if background messages are on), activity of the queues you read, padded message sizes, that something leaves shortly after something arrives, such as a [receipt](adr/0035-answers-and-receipts.md), how many parts of files you store and read |
 | A recipient's relay, once third-party relays exist | Activity of the recipient's queue and which relay forwarded a message, but not the sender's IP address |
 | Your relay, by correlation | Likely links between queues used by the same IP address or at the same times |
-| Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md)) |
+| Your relay, during a call | Which IP addresses are in the same room, two or those of a group, when, for how long, and how much their pictures move. In a group, also which address watches which camera. Not what they say or show, or who is speaking ([ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md), [ADR 0031](adr/0031-group-calls.md), [ADR 0034](adr/0034-group-video.md)) |
 | Your relay, if it finds your public id | That the id belongs to your IP address, and how many requests arrive. Not what they say |
+| The global relay | That a user exists, from the day they register until they delete themselves, how many there are, and the IP addresses each comes from. Not their name or picture ([ADR 0041](adr/0041-users.md)) |
+| Whoever has your recovery key | Everything needed to be you from then on, for the relay and for your contacts. Not your chats of before ([ADR 0042](adr/0042-recovery-keys.md)) |
+| The relay where you have a nickname, which is the global one if there is one | That someone at your IP address holds it. It is not told the nickname, but can guess it by trying ([ADR 0040](adr/0040-nicknames.md)) |
+| The global relay or, without one, every relay you know, when you search | That your IP address is looking for a nickname, and which one if it can guess it |
+| Your relay, if you have several devices | Their IP addresses, and likely that they are of one person: the same messages go to all. In a call, how many devices ring ([ADR 0039](adr/0039-devices.md)) |
 | The relay, when a browser is linked | That two IP addresses are the phone and the browser of one person, when, and how much passes between them |
-| Directory (opt-in) | Which phone numbers and usernames are registered |
+| Phone directory (opt-in, not built) | Which phone numbers are registered |
 | A public DNS server, for companies only | The IP address of the company's device and its domain, once a week. Never its customers |
 | SMS provider (opt-in) | Phone numbers being verified |
 | Apple, once there is an iOS app | Which devices receive Tacita pushes, and when |
@@ -126,7 +145,7 @@ protocol. We accept it and will not claim otherwise.
    fuzzed. Voices and videos are the exception: the system's decoders read them, and only
    after the person asks ([ADR 0025](adr/0025-voices-and-videos.md)). So are the voice and
    the pictures of a call, once it is answered ([ADR 0028](adr/0028-calls.md),
-   [ADR 0029](adr/0029-video-calls.md)). What a person chooses to send can be
+   [ADR 0029](adr/0029-video-calls.md), [ADR 0034](adr/0034-group-video.md)). What a person chooses to send can be
    in many more formats, and becomes one of these few ([ADR 0030](adr/0030-formats.md)).
 7. Files leave without what the phone hides in them: place, date, device
    ([ADR 0024](adr/0024-files.md)).

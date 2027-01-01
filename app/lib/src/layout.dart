@@ -31,8 +31,9 @@ class AppLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= _enough;
     // Without chats there is only one thing to do, and it gets all the space.
-    final any = ModelScope.of(context).chats?.isNotEmpty ?? false;
-    final split = wide && any;
+    final model = ModelScope.of(context);
+    final any = model.chats?.isNotEmpty ?? false;
+    final split = wide && any && !model.mustRegister;
     return SplitScope(
       split: split,
       child: split
@@ -122,8 +123,9 @@ extension Screens on NavigatorState {
     ),
   );
 
-  void openChat(String id) => open(
-    ChatScreen(key: ValueKey(id), id: id),
+  /// With [at] it goes to that message.
+  void openChat(String id, {int? at}) => open(
+    ChatScreen(key: ValueKey(id), id: id, at: at),
     arguments: _ChatId(id),
   );
 }

@@ -11,6 +11,17 @@ class FakeSystem {
   bool on = false;
   bool allowed = true;
   bool battery = true;
+
+  /// Whether the system shows a fixed notice, and how many times its settings were opened.
+  bool notice = false;
+  int noticeSettings = 0;
+
+  /// Whether the person was asked if they want notifications. Null is a system that does not
+  /// say, as Linux.
+  bool? asked;
+
+  /// Whether the screen is out of screenshots.
+  bool hidden = false;
   String? opened;
 
   /// The contact that will be chosen.
@@ -20,11 +31,21 @@ class FakeSystem {
   Uint8List? picture;
   String? failure;
 
+  /// The name and the content of the file that will be chosen.
+  Map<String, Object>? file;
+
   bool? askedForVideo;
 
   /// Whether the person chooses where to put a file, or changes their mind.
   bool saves = true;
   final saved = <String, Uint8List>{};
+  final savedCopies = <String>[];
+  int droppedCopies = 0;
+
+  /// Whether the phone can recognise who holds it, and whether it is its owner.
+  bool recognises = false;
+  bool owner = true;
+  int asks = 0;
 
   /// Unread messages in the notification of each chat.
   final shown = <String, int>{};
@@ -33,6 +54,9 @@ class FakeSystem {
 
   /// The chats whose notification says that a call was missed.
   final missed = <String>{};
+
+  /// The chats whose notification says that something was edited.
+  final edited = <String>{};
 
   /// The pages opened in the browser.
   final links = <Uri>[];
@@ -79,32 +103,58 @@ class FakeSystem {
         return hasBrowser;
       case 'describe':
         return 'Fake phone, Android 16';
+      case 'canRecognise':
+        return recognises;
+      case 'recognise':
+        asks++;
+        return owner;
       case 'pickContact':
         return contact;
       case 'pick':
         askedForVideo = call.arguments['video'] as bool;
         if (failure case final code?) throw PlatformException(code: code);
         return picture;
+      case 'pickFile':
+        if (failure case final code?) throw PlatformException(code: code);
+        return file;
       case 'saveFile':
         if (saves) {
           saved[call.arguments['name'] as String] =
               call.arguments['data'] as Uint8List;
         }
         return saves;
+      case 'copyPath':
+        return '/copy';
+      case 'saveCopy':
+        if (saves) savedCopies.add(call.arguments as String);
+        return saves;
+      case 'pickCopy':
+        return saves;
+      case 'dropCopy':
+        droppedCopies++;
+        return null;
       case 'takeOpened':
         final chat = opened;
         opened = null;
         return chat;
       case 'turnOn':
         on = allowed;
+      case 'asked':
+        asked = true;
+      case 'hideFromCapture':
+        hidden = call.arguments as bool;
+        return null;
       case 'turnOff':
         on = false;
       case 'allowBattery':
         batteryRequests++;
         return null;
+      case 'noticeSettings':
+        noticeSettings++;
+        return null;
       case 'notify':
         shown[call.arguments['chat'] as String] =
-            call.arguments['unread'] as int;
+            call.arguments['count'] as int;
         names[call.arguments['chat'] as String] =
             call.arguments['name'] as String;
         if (call.arguments case {
@@ -113,10 +163,10 @@ class FakeSystem {
         }) {
           text = (title, body);
         }
-        final missedCall = call.arguments['missedCall'] as bool;
-        (missedCall ? missed.add : missed.remove)(
-          call.arguments['chat'] as String,
-        );
+        final chat = call.arguments['chat'] as String;
+        final news = call.arguments['news'] as String;
+        (news == 'missedCall' ? missed.add : missed.remove)(chat);
+        (news == 'edits' ? edited.add : edited.remove)(chat);
         if (call.arguments['alert'] as bool) alerts++;
         return null;
       case 'cancel':
@@ -127,7 +177,13 @@ class FakeSystem {
       default:
         return null;
     }
-    return {'on': on, 'allowed': allowed, 'battery': battery};
+    return {
+      'on': on,
+      'allowed': allowed,
+      'battery': battery,
+      'asked': ?asked,
+      'notice': notice,
+    };
   }
 }
 
@@ -303,8 +359,9 @@ class FakeVideo {
   /// Which camera is open: `front` or `back`.
   String? filming;
 
-  /// Whether what arrives is being drawn.
-  bool looking = false;
+  /// Where what arrives is being drawn.
+  final lanes = <int>[];
+  bool get looking => lanes.isNotEmpty;
 
   late WidgetTester _tester;
 
@@ -316,9 +373,16 @@ class FakeVideo {
     );
   }
 
-  /// The first picture, of this camera (`filmed`) or of the other (`seen`).
-  Future<void> show(WidgetTester tester, String what, Size size) async {
+  /// The first picture, of this camera (`filmed`) or of another (`seen`), the last to be
+  /// looked at unless `lane` says which.
+  Future<void> show(
+    WidgetTester tester,
+    String what,
+    Size size, {
+    int? lane,
+  }) async {
     await _call(tester, _name, what, {
+      if (what == 'seen') 'lane': lane ?? lanes.last,
       'width': size.width.round(),
       'height': size.height.round(),
     });
@@ -345,11 +409,12 @@ class FakeVideo {
       case 'stop':
         filming = null;
       case 'look':
+        final lane = call.arguments as int;
+        lanes.add(lane);
         if (early) await show(_tester, 'seen', const Size(480, 640));
-        looking = true;
-        return 8;
+        return 1000 + lane;
       case 'lookAway':
-        looking = false;
+        lanes.remove(call.arguments);
     }
     return null;
   }

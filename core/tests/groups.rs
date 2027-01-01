@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use tacita_core::address::{QueueAddress, QueueId, RelayAddress};
 use tacita_core::call::RoomId;
-use tacita_core::client::files::{Direction, Outcome, Work};
+use tacita_core::client::files::{Direction, Manner, Outcome, Work};
 use tacita_core::client::groups::{Group, GroupChange, Person, SlotTask};
 use tacita_core::client::{Client, Event, Message};
 use tacita_core::content::{Content, Note, PastGroupCall};
@@ -396,7 +396,7 @@ fn who_is_removed_reads_nothing_more() {
         Err(Error::Closed)
     );
     assert_eq!(
-        world.clients[1].send_file(&group, photo(), b"still here"),
+        world.clients[1].send_file(&group, photo(), b"still here", Manner::default()),
         Err(Error::Closed)
     );
     assert_eq!(world.members(2, &group), ["Anna*", "Carla"]);
@@ -504,6 +504,7 @@ fn photo() -> About {
         duration: 0,
         preview: Vec::new(),
         caption: "Ciao".into(),
+        name: String::new(),
     }
 }
 
@@ -511,7 +512,7 @@ fn photo() -> About {
 fn a_photo_reaches_everyone_and_nobody_can_erase_it() {
     let (mut world, group) = group_of(3);
     world.clients[1]
-        .send_file(&group, photo(), b"photo")
+        .send_file(&group, photo(), b"photo", Manner::default())
         .unwrap();
     let sending = world.clients[1].next_transfer(Direction::Up, &[]).unwrap();
     let sending = sending.unwrap();

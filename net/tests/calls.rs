@@ -156,7 +156,7 @@ fn check_pictures(from: &User, to: &User, length: usize) -> usize {
         });
         for count in 0..10 {
             let picture = to.wait(|update| match update {
-                Update::Picture(picture) => Some(picture),
+                Update::Picture(_, picture) => Some(picture),
                 _ => None,
             });
             assert_eq!(picture.data.len(), length);
@@ -202,7 +202,8 @@ fn two_people_see_each_other() {
     check_pictures(&bob, &alice, 3000);
     call(&alice).film(false);
     wait_state(&bob, |state| !state.films);
-    assert_eq!(call(&alice).next_picture(), None);
+    // Bob may have known of a moment without pictures from before.
+    alice.wait_until(|alice| call(alice).next_picture().is_none());
     let camera = call(&bob);
     bob.messenger.hang_up();
     assert_eq!(wait_end(&alice).0, Ending::HungUp);
@@ -261,7 +262,7 @@ fn whoever_looks_again_starts_from_a_whole_picture() {
     call(&alice).show(key_picture(200));
     let length = bob.wait(|update| match update {
         // Some of the others may still be on their way to him.
-        Update::Picture(picture) => Some(picture.data.len()).filter(|length| *length < 3000),
+        Update::Picture(_, picture) => Some(picture.data.len()).filter(|length| *length < 3000),
         _ => None,
     });
     assert_eq!(length, 200);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -57,6 +58,24 @@ class MediaImage extends ImageProvider<MediaImage> {
     : this._(
         (tacita, 'moment', identityHashCode(draft), _previewSide),
         (() => tacita.preview(data: draft.preview, side: _previewSide)),
+        null,
+      );
+
+  /// The other person in a chat.
+  MediaImage.face(Tacita tacita, ChatSummary chat, {required int side})
+    : this._(
+        (tacita, 'face', chat.id, chat.picture),
+        (() async =>
+            await tacita.chatPicture(chat: chat.id, side: side) ??
+            (throw Problem.noFile)),
+        null,
+      );
+
+  /// A picture that is already in memory.
+  MediaImage.data(Tacita tacita, Uint8List data, {required int side})
+    : this._(
+        (tacita, 'data', data, side),
+        (() => tacita.preview(data: data, side: side)),
         null,
       );
 
@@ -138,14 +157,18 @@ class _Frame implements ui.FrameInfo {
   final Duration duration;
 }
 
-Future<ui.FrameInfo> _draw(Picture picture, Duration duration) {
-  final done = Completer<ui.FrameInfo>();
+Future<ui.FrameInfo> _draw(Picture picture, Duration duration) async =>
+    _Frame(await draw(picture), duration);
+
+/// Whoever asks for it must dispose of it.
+Future<ui.Image> draw(Picture picture) {
+  final done = Completer<ui.Image>();
   ui.decodeImageFromPixels(
     picture.pixels,
     picture.width,
     picture.height,
     ui.PixelFormat.rgba8888,
-    (image) => done.complete(_Frame(image, duration)),
+    done.complete,
   );
   return done.future;
 }
@@ -155,10 +178,10 @@ Future<ui.FrameInfo> _draw(Picture picture, Duration duration) {
 Future<Draft> prepare(
   Tacita tacita,
   Uint8List data, {
-  bool sticker = false,
+  PictureUse purpose = PictureUse.photo,
 }) async {
   try {
-    return await tacita.prepare(data: data, sticker: sticker);
+    return await tacita.prepare(data: data, purpose: purpose);
   } on Problem catch (problem) {
     if (problem != Problem.badPicture) rethrow;
     final (width, height, pixels) = await _decode(data) ?? (throw problem);
@@ -166,19 +189,25 @@ Future<Draft> prepare(
       width: width,
       height: height,
       pixels: pixels,
-      sticker: sticker,
+      purpose: purpose,
     );
   }
 }
 
+/// As many pixels as a photo can have when it is sent, so that Rust decides how many to keep.
 Future<(int, int, Uint8List)?> _decode(Uint8List data) async {
-  const side = 2048;
+  // In a page they have to reach the device, one by one.
+  const most = kIsWeb ? 2048 * 2048 : 16000000;
   try {
     final codec = await ui.instantiateImageCodecWithSize(
       await ui.ImmutableBuffer.fromUint8List(data),
-      getTargetSize: (width, height) => width > height
-          ? ui.TargetImageSize(width: width < side ? width : side)
-          : ui.TargetImageSize(height: height < side ? height : side),
+      getTargetSize: (width, height) {
+        final scale = min(1.0, sqrt(most / (width * height)));
+        return ui.TargetImageSize(
+          width: max(1, (width * scale).floor()),
+          height: max(1, (height * scale).floor()),
+        );
+      },
     );
     final image = (await codec.getNextFrame()).image;
     codec.dispose();

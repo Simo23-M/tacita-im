@@ -7,6 +7,9 @@ import 'package:path_provider/path_provider.dart';
 
 import 'rust/api.dart';
 
+/// To try the app with another global relay than its own: see ../README.md.
+const _global = String.fromEnvironment('GLOBAL');
+
 const _name = 'database_key';
 const _storage = FlutterSecureStorage(
   // By default an error makes the plugin delete everything it holds. That would
@@ -19,7 +22,22 @@ Future<Tacita> openTacita() async {
   final folder = await getApplicationSupportDirectory();
   final path = '${folder.path}/tacita.db';
   final key = await _key(create: !await File(path).exists());
-  return Tacita.open(path: path, key: key);
+  return Tacita.open(
+    path: path,
+    key: key,
+    global: _global.isEmpty ? null : _global,
+  );
+}
+
+/// Deletes every chat, for a device that is no longer of the same person. Without its key,
+/// what the disk still holds cannot be read.
+Future<void> eraseTacita() async {
+  final folder = await getApplicationSupportDirectory();
+  for (final end in ['', '-wal', '-shm', '-journal']) {
+    final file = File('${folder.path}/tacita.db$end');
+    if (await file.exists()) await file.delete();
+  }
+  await _storage.delete(key: _name);
 }
 
 /// Without its key an existing database is lost, so never replace it: failing

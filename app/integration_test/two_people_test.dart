@@ -9,11 +9,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tacita/src/app.dart';
+import 'package:tacita/src/avatar.dart';
+import 'package:tacita/src/delivery.dart';
 import 'package:tacita/src/file_view.dart';
 import 'package:tacita/src/layout.dart';
 import 'package:tacita/src/qr_view.dart';
+import 'package:tacita/src/quote.dart';
+import 'package:tacita/src/reactions.dart';
 import 'package:tacita/src/rust/api.dart';
 import 'package:tacita/src/screens/group.dart';
+import 'package:tacita/src/screens/once.dart';
 import 'package:tacita/src/screens/viewer.dart';
 import 'package:tacita/src/rust/frb_generated.dart';
 import 'package:tacita/src/system.dart';
@@ -35,11 +40,12 @@ const relay = String.fromEnvironment('RELAY');
 }
 
 /// A picture made by the engine, as large as a small photo.
-Future<Uint8List> _photo() async {
+Future<Uint8List> _photo({int width = 300, int height = 200}) async {
   final recorder = ui.PictureRecorder();
   final paint = Paint()..color = const Color(0xFF2060A0);
-  Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 300, 200), paint);
-  final image = await recorder.endRecording().toImage(300, 200);
+  Canvas(recorder)
+      .drawRect(Rect.fromLTWH(0, 0, width * 1.0, height * 1.0), paint);
+  final image = await recorder.endRecording().toImage(width, height);
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   return data!.buffer.asUint8List();
 }
@@ -66,6 +72,16 @@ void main() {
       final end = DateTime.now().add(const Duration(seconds: 20));
       while (finder.evaluate().isEmpty) {
         if (DateTime.now().isAfter(end)) fail('never appeared: $finder');
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    /// Deleting takes a moment, and only then does the screen close.
+    Future<void> waitUntilGone(Finder finder) async {
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (finder.evaluate().isNotEmpty) {
+        if (DateTime.now().isAfter(end)) fail('never went away: $finder');
         await tester.pump(const Duration(milliseconds: 50));
       }
       await tester.pumpAndSettle();
@@ -127,7 +143,7 @@ void main() {
         'Ciao! ${invite.substring(0, 200)}\n${invite.substring(200)}\n';
     final info = await bob.readCode(text: broken);
     expect(relay, endsWith(info.host));
-    expect(info.public, isFalse);
+    expect(info.kind, CodeKind.invite);
     final chat = await bob.accept(yourName: 'Bob', invite: broken);
     final arrival = DateTime.now().add(const Duration(seconds: 20));
     while ((await bob.messages(chat: chat, limit: 10)).isEmpty) {
@@ -135,7 +151,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect((await bob.messages(chat: chat, limit: 10)).single.text, 'ci sei?');
-    await bob.send(chat: chat, text: 'ciao da Bob');
+    await bob.send(chat: chat, mentions: const [], text: 'ciao da Bob');
 
     // The invite gives way to the conversation by itself.
     await waitFor(find.text('ciao da Bob'));
@@ -158,16 +174,104 @@ void main() {
     expect(messages.first.outgoing, isFalse);
     expect((await bob.chats()).single.theirName, 'Alice');
 
+    // Alice sees that it has reached Bob, who answers it.
+    await waitFor(
+      find.byWidgetPredicate(
+        (it) => it is DeliveryMark && (it.message.arrived ?? false),
+      ),
+    );
+    await bob.send(
+      chat: chat,
+      mentions: const [],
+      text: 'rispondo',
+      answers: messages.first.number,
+    );
+    await waitFor(find.byType(QuoteView));
+    expect(
+      tester.widget<QuoteView>(find.byType(QuoteView)).quote.text,
+      'ciao da Alice',
+    );
+
+    // Bob reacts, sends a document and takes back a message.
+    await bob.react(chat: chat, message: messages.first.number, emoji: '👍');
+    await waitFor(find.byType(ReactionsView));
+    await bob.sendFile(
+      chat: chat,
+      draft: await bob.prepareDocument(name: 'conto.pdf', data: [1, 2, 3]),
+      caption: '',
+    );
+    await waitFor(find.text('conto.pdf'));
+    await bob.send(chat: chat, mentions: const [], text: 'sbagliato');
+    await waitFor(find.text('sbagliato'));
+    final wrong = (await bob.messages(chat: chat, limit: 1)).single;
+    await bob.deleteMessage(
+      chat: chat,
+      message: wrong.number,
+      everywhere: true,
+    );
+    final gone = DateTime.now().add(const Duration(seconds: 20));
+    while (find.text('sbagliato').evaluate().isNotEmpty) {
+      if (DateTime.now().isAfter(gone)) fail('it was not deleted');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    // A photo that can be opened once, and then exists nowhere.
+    final secret = File('../media/tests/samples/halves.heic');
+    await bob.sendFile(
+      chat: chat,
+      draft: await bob.prepare(
+        data: secret.readAsBytesSync(),
+        purpose: PictureUse.photo,
+      ),
+      caption: '',
+      once: 0,
+    );
+    await waitForIcon(Icons.timer_outlined);
+    Future<bool> openPhoto() async {
+      await tester.tap(find.byType(OnceView));
+      await tester.pumpAndSettle();
+      return find.byType(OnceScreen).evaluate().isNotEmpty;
+    }
+
+    // A small one is fetched by itself, but not at once.
+    final fetched = DateTime.now().add(const Duration(seconds: 20));
+    while (!await openPhoto()) {
+      if (DateTime.now().isAfter(fetched)) fail('the photo never arrived');
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await waitFor(find.byType(InteractiveViewer));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await waitForIcon(Icons.hide_image_outlined);
+    expect(await openPhoto(), isFalse);
+
+    // The face of Bob, who has a name.
+    await bob.setProfilePicture(
+      picture: (await bob.prepare(
+        data: secret.readAsBytesSync(),
+        purpose: PictureUse.profile,
+      )).data,
+    );
+    await waitFor(
+      find.byWidgetPredicate((it) => it is Avatar && it.picture != null),
+    );
+
     // A photo goes from one to the other, and the relay keeps nothing of it.
-    final draft = await bob.prepare(data: await _photo(), sticker: false);
+    final draft = await bob.prepare(
+      data: await _photo(),
+      purpose: PictureUse.photo,
+    );
     expect((draft.kind, draft.width), (FileKind.photo, 300));
     await bob.sendFile(chat: chat, draft: draft, caption: 'il mare');
     await waitFor(find.text('il mare'));
-    ChatFile arrived() => tester.widget<FileView>(find.byType(FileView)).file;
+    final photo = find.byWidgetPredicate(
+      (it) => it is FileView && it.file.kind == FileKind.photo,
+    );
+    ChatFile arrived() => tester.widget<FileView>(photo).file;
     while (arrived().state != FileState.here) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.tap(find.byType(FileView));
+    await tester.tap(photo);
     await waitFor(find.byType(ViewerScreen));
     final shownPhoto = find.descendant(
       of: find.byType(ViewerScreen),
@@ -178,9 +282,18 @@ void main() {
     await waitFor(shownPhoto);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    // One with more pixels than usual, first smaller and then whole.
+    final large = await _photo(width: 3000, height: 2000);
+    final smaller = await bob.prepare(data: large, purpose: PictureUse.photo);
+    expect((smaller.width, smaller.reduced), (2048, true));
+    final whole = await bob.prepare(data: large, purpose: PictureUse.fullPhoto);
+    expect((whole.width, whole.reduced), (3000, false));
     // A sticker that Bob has made.
     await bob.addSticker(
-      draft: await bob.prepare(data: await _photo(), sticker: true),
+      draft: await bob.prepare(
+        data: await _photo(),
+        purpose: PictureUse.sticker,
+      ),
     );
     final sticker = (await bob.stickers()).single.id;
     await bob.sendSticker(chat: chat, id: sticker);
@@ -244,7 +357,10 @@ void main() {
     await tester.pumpAndSettle();
     final shown = tester
         .widgetList<SelectableText>(find.byType(SelectableText))
-        .map((text) => text.data!.split(RegExp(r'\s+')).join(' '));
+        .map(
+          (text) =>
+              text.textSpan!.toPlainText().split(RegExp(r'\s+')).join(' '),
+        );
     expect(shown, containsAllInOrder([codes.theirs, codes.yours]));
 
     // Bob's camera sees the code on Alice's screen, and his device compares.
@@ -315,8 +431,52 @@ void main() {
       final chats = (await bob.chats()).where((chat) => chat.id == group);
       return chats.single.state == ChatState.ready ? true : null;
     });
-    await bob.send(chat: group, text: 'ciao a tutti');
+    await bob.send(chat: group, mentions: const [], text: 'ciao a tutti');
     await waitFor(find.text('ciao a tutti'));
+
+    // He corrects it, and sends it also to Alice alone.
+    final written = await bob.messages(chat: group, limit: 1);
+    await bob.edit(
+      chat: group,
+      message: written.single.number,
+      text: 'ciao gente',
+    );
+    await waitFor(find.text('ciao gente'));
+    expect(find.text('ciao a tutti'), findsNothing);
+    // She had read it, so she is told.
+    await waitFor(find.byIcon(Icons.edit_outlined));
+    await bob.forward(message: written.single.number, chats: [chat]);
+    final found = await bob.findMessages(text: 'GENTE');
+    expect(found.map((it) => it.chat), unorderedEquals([group, chat]));
+    expect(found.where((it) => it.message.forwarded).single.chat, chat);
+
+    // He asks something, and Alice answers with a touch.
+    await bob.sendPoll(
+      chat: group,
+      question: 'dove?',
+      options: ['mare', 'monti'],
+      multiple: false,
+    );
+    await waitFor(find.text('monti'));
+    await tester.tap(find.text('monti'));
+    await untilBob(() async {
+      final asked = await bob.messages(chat: group, limit: 1);
+      final options = asked.single.poll!.options;
+      return options.map((it) => it.count).join() == '01' ? true : null;
+    });
+
+    // His chats can be read again somewhere else, with the key of the copy.
+    final copy = '${Directory.systemTemp.createTempSync().path}/copy';
+    final key = await bob.backUp(path: copy, withFiles: true);
+    final reader = await open('reader');
+    await expectLater(
+      reader.restore(path: copy, key: '${key.substring(1)}${key[0]}'),
+      throwsA(Problem.wrongBackupKey),
+    );
+    expect((await reader.restore(path: copy, key: key)).chats, 2);
+    final again = await reader.findMessages(text: 'gente');
+    expect(again, hasLength(2));
+    expect((await reader.chats()).every((it) => it.restored), isTrue);
     await tester.tap(find.byIcon(Icons.info_outline));
     await waitFor(inGroup);
 
@@ -351,17 +511,13 @@ void main() {
     });
     await bob.deleteChat(chat: group);
     await untilBob(() async => inGroup.evaluate().isEmpty ? true : null);
-    await tester.dragUntilVisible(
-      find.byType(OutlinedButton).last,
-      find.byType(PageList),
-      const Offset(0, -100),
-    );
+    await tester.drag(find.byType(PageList), const Offset(0, -2000));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(OutlinedButton).last);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
-    expect(find.text('Mare'), findsNothing);
+    await waitUntilGone(find.text('Mare'));
     await tester.tap(find.text('Bob'));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.info_outline));
@@ -378,14 +534,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton).last);
     await tester.pumpAndSettle();
-    expect(find.text('Bob'), findsNothing);
+    await waitUntilGone(find.text('Bob'));
     final limit = DateTime.now().add(const Duration(seconds: 20));
     while ((await bob.chats()).single.state != ChatState.closed) {
       if (DateTime.now().isAfter(limit)) fail('Bob was never told');
       await tester.pump(const Duration(milliseconds: 50));
     }
     await expectLater(
-      bob.send(chat: chat, text: 'hello?'),
+      bob.send(chat: chat, mentions: const [], text: 'hello?'),
       throwsA(Problem.chatClosed),
     );
 
@@ -393,8 +549,8 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(MenuItemButton).first);
-    await waitFor(find.byType(TextField));
-    await tester.enterText(find.byType(TextField), relay);
+    // The relay in use is proposed by itself.
+    await waitFor(find.text(relay.split('@').last));
     await tester.tap(find.byType(FilledButton));
     await waitFor(find.byType(QrView));
     final publicCode = tester.widget<QrView>(find.byType(QrView)).code;
@@ -406,7 +562,7 @@ void main() {
       height: publicWidth,
       stride: publicWidth,
     ))!;
-    expect((await carla.readCode(text: id)).public, isTrue);
+    expect((await carla.readCode(text: id)).kind, CodeKind.publicId);
     final asked = await carla.request(
       code: id,
       name: 'Alice',

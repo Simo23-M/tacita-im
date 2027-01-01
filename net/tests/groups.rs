@@ -9,6 +9,7 @@ use tacita_core::client::groups::{Group, GroupChange};
 use tacita_core::client::{Chat, Client};
 use tacita_core::content::Content;
 use tacita_core::device::ConversationId;
+use tacita_core::poll::{Choices, Poll};
 use tacita_net::messenger::Error;
 use tacita_net::relay;
 use tacita_relay::tls::RelayKey;
@@ -43,6 +44,10 @@ fn texts(user: &User, group: &ConversationId) -> Vec<String> {
         .with_client(|client| client.history(group, 100));
     let text = |message: tacita_core::client::Message| match message.content {
         Content::Text(text) => Some(text),
+        Content::With(_, content) => match *content {
+            Content::Text(text) => Some(text),
+            _ => None,
+        },
         _ => None,
     };
     history.unwrap().into_iter().filter_map(text).collect()
@@ -149,4 +154,72 @@ fn a_relay_without_slots_is_recognised() {
     let error = user.messenger.create_group(&relay, "Gita", "Alice");
     assert!(matches!(error, Err(Error::Relay(relay::Error::TooOld))));
     assert!(user.chats().is_empty());
+}
+
+#[test]
+fn a_group_corrects_calls_and_votes() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    let queue = alice
+        .messenger
+        .create_group(&relay, "Gita", "Alice")
+        .unwrap();
+    let id = entry(&alice).unwrap().conversation.unwrap();
+    add(&alice, 0, &bob, &id, "Bob");
+
+    let people = group(&alice).unwrap().people;
+    let called = people.iter().find(|person| person.name == "Bob").unwrap();
+    let say = |text| {
+        alice
+            .messenger
+            .say(&id, text, None, std::slice::from_ref(&called.identity))
+    };
+    say("@Bob a che ora?").unwrap();
+    until("the call", || entry(&bob).unwrap().mentioned);
+
+    let find = |client: &mut Client| client.search("ora", None, 9);
+    let found = alice.messenger.with_client(find).unwrap();
+    let number = found[0].message.number;
+    assert!(found[0].queue == queue);
+    alice
+        .messenger
+        .change(|client| client.edit(&id, number, "@Bob a che ora domani?"))
+        .unwrap();
+    until("the correction", || {
+        texts(&bob, &id) == ["@Bob a che ora domani?"]
+    });
+
+    let options = ["7".into(), "8".into()];
+    let poll = Poll::new("A che ora?", &options, false).unwrap();
+    alice.messenger.ask(&id, poll, None).unwrap();
+    let poll_of = |user: &User| {
+        let last = entry(user).unwrap().last;
+        last.filter(|it| matches!(it.content.body(), Content::Poll(_)))
+    };
+    until("the question", || poll_of(&bob).is_some());
+    let asked = poll_of(&bob).unwrap().number;
+    let choice = Choices::new(&[1]).unwrap();
+    bob.messenger
+        .change(|client| client.vote(&id, asked, choice))
+        .unwrap();
+    until("Bob's vote", || {
+        poll_of(&alice)
+            .unwrap()
+            .votes
+            .iter()
+            .any(|vote| vote.choices == choice && vote.sender.as_ref() == Some(&called.identity))
+    });
+
+    // It goes also to the chat that they have without the others.
+    let alone = alice.chats()[0].queue;
+    alice.messenger.forward(number, &[alone]).unwrap();
+    until("the same words elsewhere", || {
+        let last = bob.chats()[0].last.clone();
+        last.is_some_and(|it| {
+            it.content
+                .extras()
+                .is_some_and(|it| it.forwarded && it.mentions.is_empty())
+        })
+    });
 }

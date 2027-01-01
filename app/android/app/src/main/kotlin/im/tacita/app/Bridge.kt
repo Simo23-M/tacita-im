@@ -53,12 +53,23 @@ class Bridge(private val app: App) {
                 "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
             )
             "pick" -> files.pick(video = call.argument<Boolean>("video")!!, result)
+            "pickFile" -> files.pickAny(result)
             "saveFile" -> files.save(
                 name = call.argument<String>("name")!!,
                 type = call.argument<String>("type")!!,
                 data = call.argument<ByteArray>("data")!!,
                 result = result,
             )
+            "copyPath" -> result.success(files.newCopy().path)
+            "saveCopy" -> files.saveCopy(call.arguments as String, result)
+            "pickCopy" -> files.pickCopy(result)
+            "dropCopy" -> {
+                files.newCopy()
+                result.success(null)
+            }
+            "canRecognise" -> result.success(canRecognise(app))
+            "recognise" -> app.activity?.recognise(call.arguments()!!, result::success)
+                ?: result.success(false)
             "pickContact" -> app.activity?.pickContact(result::success) ?: result.success(null)
             "takeOpened" -> {
                 result.success(opened)
@@ -66,6 +77,14 @@ class Bridge(private val app: App) {
             }
             "status" -> result.success(status())
             "turnOn" -> turnOn(result)
+            "asked" -> {
+                BackgroundService.setAsked(app)
+                result.success(status())
+            }
+            "hideFromCapture" -> {
+                app.activity?.hideFromCapture(call.arguments<Boolean>()!!)
+                result.success(null)
+            }
             "turnOff" -> {
                 BackgroundService.turnOff(app)
                 notices.cancelAll()
@@ -82,13 +101,22 @@ class Bridge(private val app: App) {
                 )
                 result.success(null)
             }
+            // An app may not hide this notice. The person may, there.
+            "noticeSettings" -> {
+                show(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, Notices.CONNECTION),
+                )
+                result.success(null)
+            }
             "notify" -> {
                 notices.show(
                     chat = call.argument<String>("chat")!!,
                     name = call.argument<String>("name")!!,
-                    unread = call.argument<Int>("unread")!!,
+                    count = call.argument<Int>("count")!!,
                     alert = call.argument<Boolean>("alert")!!,
-                    missedCall = call.argument<Boolean>("missedCall")!!,
+                    news = call.argument<String>("news")!!,
                 )
                 result.success(null)
             }
@@ -115,7 +143,9 @@ class Bridge(private val app: App) {
 
     private fun status() = mapOf(
         "on" to BackgroundService.isOn(app),
+        "asked" to BackgroundService.wasAsked(app),
         "allowed" to notices.allowed,
+        "notice" to notices.connectionShown,
         "battery" to app.getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(app.packageName),
     )

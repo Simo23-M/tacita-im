@@ -8,12 +8,15 @@ use openmls::prelude::OpenMlsCrypto as _;
 use openmls_rust_crypto::RustCrypto;
 use openmls_traits::types::{AeadType, HashType};
 
+use crate::device::Identity;
 use crate::random::random_bytes;
 use crate::{Error, Result};
 
 /// Where on the relay the two sides meet. Random, and used for one call only.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RoomId([u8; 16]);
+pub struct RoomId([u8; ROOM_LEN]);
+
+const ROOM_LEN: usize = 16;
 
 impl RoomId {
     pub fn new() -> Result<Self> {
@@ -71,6 +74,21 @@ impl CallSecret {
 
     pub fn room(&self) -> RoomId {
         self.room
+    }
+
+    /// The room and the key for one device of whoever is called. With the same ones two
+    /// devices would write different packets with the same nonces.
+    pub(crate) fn for_device(&self, device: &Identity) -> Result<Self> {
+        let info = [
+            &b"tacita call device v1"[..],
+            &self.room.0,
+            device.as_bytes(),
+        ]
+        .concat();
+        let bytes = RustCrypto::default()
+            .hkdf_expand(HashType::Sha2_256, &self.key, &info, ROOM_LEN + KEY_LEN)
+            .map_err(|_| Error::Crypto("derive a call for a device"))?;
+        Self::decode(bytes.as_slice())
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -214,6 +232,21 @@ mod tests {
         assert_eq!(caller.open(&mine), Err(Error::Rejected));
         // From another call.
         assert_eq!(pair().1.open(&mine), Err(Error::Rejected));
+    }
+
+    #[test]
+    fn every_device_has_a_call_of_its_own() {
+        let secret = CallSecret::new().unwrap();
+        let of = |number| Identity::from_bytes(&[number; 32]);
+        let (phone, pc) = (secret.for_device(&of(1)), secret.for_device(&of(2)));
+        let (phone, pc) = (phone.unwrap(), pc.unwrap());
+        assert!(phone == secret.for_device(&of(1)).unwrap());
+        assert!(phone.room() != pc.room() && phone.room() != secret.room());
+        let mut callers = [&phone, &pc, &secret].map(|it| it.cipher(Side::Caller).unwrap());
+        let packets = callers.each_mut().map(|it| it.seal(b"hello").unwrap());
+        let mut callee = pc.cipher(Side::Callee).unwrap();
+        let read = packets.map(|packet| callee.open(&packet).is_ok());
+        assert_eq!(read, [false, true, false]);
     }
 
     #[test]

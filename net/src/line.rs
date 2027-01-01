@@ -42,6 +42,12 @@ pub enum Place {
         /// Whether to be there also if nobody else is.
         create: bool,
     },
+    /// In the room of a camera.
+    Camera {
+        seat: [u8; 16],
+        /// Whether it is the one that shows.
+        create: bool,
+    },
     /// The device whose chats a browser shows. It can be there before the browser.
     Browser,
 }
@@ -68,6 +74,10 @@ pub fn join(relay: &RelayAddress, room: RoomId, place: Place) -> Result<Option<J
             let method = if create { "PUT" } else { "GET" };
             (method, format!("/g/{room}/{}", id(seat)))
         }
+        Place::Camera { seat, create } => {
+            let method = if create { "PUT" } else { "GET" };
+            (method, format!("/v/{room}/{}", id(seat)))
+        }
     };
     let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: tacita\r\n\
@@ -77,7 +87,10 @@ pub fn join(relay: &RelayAddress, room: RoomId, place: Place) -> Result<Option<J
     writer.send(request.as_bytes()).map_err(unreachable)?;
     let first = matches!(
         place,
-        Place::Pair(Side::Caller) | Place::Group { create: true, .. } | Place::Browser
+        Place::Pair(Side::Caller)
+            | Place::Group { create: true, .. }
+            | Place::Camera { create: true, .. }
+            | Place::Browser
     );
     let answer = reader.read_answer()?;
     match answer.status {

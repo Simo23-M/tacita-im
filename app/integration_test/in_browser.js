@@ -99,17 +99,46 @@ async function main() {
     await look('film');
     await press('Back');
 
+    // A photo that can be opened once.
+    await press('Open the photo');
+    await page.waitForTimeout(1500);
+    await look('once');
+    await press('Back');
+    await text('Photo opened');
+
     await write('written in the page');
     await text('I read you');
 
     const chooser = page.waitForEvent('filechooser');
     await press('Attach');
-    await page.getByText('Photo').first().click();
-    await (await chooser).setFiles(path.join(folder, 'code.png'));
+    await page.getByText('Photo, GIF or video').first().click();
+    // Larger than what usually leaves.
+    const large = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [3000, 2000];
+      const pen = canvas.getContext('2d');
+      const colours = pen.createLinearGradient(0, 0, 3000, 2000);
+      colours.addColorStop(0, '#f0a030');
+      colours.addColorStop(1, '#3050a0');
+      pen.fillStyle = colours;
+      pen.fillRect(0, 0, 3000, 2000);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    const buffer = Buffer.from(large, 'base64');
+    await (await chooser).setFiles({ name: 'large.png', mimeType: 'image/png', buffer });
+    await text('2048 × 1365');
+    await look('smaller');
+    await page.getByText('Full resolution').click({ force: true });
+    await text('3000 × 2000');
+    await look('whole');
     await press('Send');
     await look('sent');
 
     // The line falls, and comes back by itself with what has happened meanwhile.
+    cut();
+    // The photo leaves all the same, and only then is there somewhere to write.
+    await page.getByRole('button', { name: 'Attach', disabled: false }).first()
+      .waitFor({ state: 'attached' });
     cut();
     await write('after the fall');
     await text('I read this too');

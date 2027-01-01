@@ -221,7 +221,7 @@ impl Mailbox {
     /// Every mailbox that this device receives on, oldest first.
     pub(crate) fn load_all(db: &Transaction) -> Result<Vec<Self>> {
         let sql = "SELECT queue, relay, read_key, private_key, public_key
-                   FROM mailboxes WHERE NOT blocked ORDER BY rowid";
+                   FROM mailboxes WHERE NOT blocked AND restored IS NULL ORDER BY rowid";
         db.sql
             .prepare(sql)?
             .query_map([], |row| Ok(Self::from_row(row)))?
@@ -261,10 +261,12 @@ impl Mailbox {
         Ok(())
     }
 
-    /// It may be waiting already, if a chat is blocked and then deleted.
+    /// It may be waiting already, if a chat is blocked and then deleted. That of a chat from
+    /// a copy has never been there.
     fn delete_from_relay(db: &Transaction, queue: [u8; 16]) -> Result<()> {
         let sql = "INSERT OR IGNORE INTO retired (queue, relay, read_key)
-                   SELECT queue, relay, read_key FROM mailboxes WHERE queue = ?1";
+                   SELECT queue, relay, read_key FROM mailboxes
+                   WHERE queue = ?1 AND restored IS NULL";
         db.sql.execute(sql, [queue])?;
         Ok(())
     }

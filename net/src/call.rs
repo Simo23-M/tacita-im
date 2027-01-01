@@ -5,6 +5,9 @@
 //!
 //! Every packet says what its sender is doing, so losing one, or the whole line for a
 //! while, does not leave the two sides in disagreement.
+//!
+//! Who is called may have several devices. Each has a [`Talk`] of its own, and [`Fork`]
+//! makes one call of them.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -14,6 +17,7 @@ use std::time::{Duration, Instant};
 use tacita_core::address::RelayAddress;
 use tacita_core::call::{CallSecret, Cipher, Side};
 
+use crate::fork::{Fork, Rest};
 use crate::line::{self, Place};
 use crate::link::{self, Happened, Line, lock};
 use crate::relay::Error;
@@ -60,6 +64,8 @@ pub enum Ending {
     Lost,
     /// The relay cannot be used, so the call has not started.
     Failed,
+    /// Answered or declined on another device of the same person.
+    Elsewhere,
 }
 
 /// The first byte of a packet: what its sender is doing.
@@ -74,6 +80,9 @@ const SHOWS: u8 = 5;
 /// Followed by the number of the last picture that arrived, and by what this side does with
 /// pictures. Whoever never says it comes from before there were any, and ignores both.
 const SEES: u8 = 6;
+
+/// The callee has already answered with another device. Said only to those who have several.
+const ELSEWHERE: u8 = 7;
 
 /// It cannot show anything until a key picture.
 const WANTS_KEY: u8 = 1;
@@ -110,6 +119,7 @@ impl Talk {
             Phase::Talking => TALKS,
             Phase::Ended(Ending::Declined) => DECLINED,
             Phase::Ended(Ending::Busy) => BUSY,
+            Phase::Ended(Ending::Elsewhere) => ELSEWHERE,
             Phase::Ended(_) => HUNG_UP,
         }
     }
@@ -132,6 +142,7 @@ impl Talk {
             HUNG_UP => self.end(Ending::Unanswered),
             DECLINED if self.side == Side::Caller => self.end(Ending::Declined),
             BUSY if self.side == Side::Caller => self.end(Ending::Busy),
+            ELSEWHERE if self.side == Side::Callee => self.end(Ending::Elsewhere),
             _ => {}
         }
     }
@@ -236,6 +247,7 @@ enum Command {
     HangUp,
     Refuse,
     Leave,
+    Elsewhere,
     Voice(Vec<u8>),
     Film(bool),
     Look(bool),
@@ -248,99 +260,142 @@ enum Command {
 /// A call that is running. Copies are of the same call.
 #[derive(Clone)]
 pub struct Call {
+    /// One for each device of the other side. Those that have ended do not listen.
+    legs: Arc<[Leg]>,
+}
+
+#[derive(Clone)]
+struct Leg {
     commands: Sender<Command>,
     pace: Arc<Mutex<Pace>>,
 }
 
+impl Leg {
+    fn new() -> (Self, Receiver<Command>) {
+        let (commands, arriving) = mpsc::channel();
+        let pace = Arc::new(Mutex::new(Pace::new(Instant::now())));
+        (Self { commands, pace }, arriving)
+    }
+}
+
 impl Call {
-    /// Calls someone, or goes where someone is calling from. `on_event` is called from the
-    /// thread of the call, with the call itself: what takes time holds it up. `films` is
-    /// whether this side's camera is on, or will be.
+    /// Calls someone, or goes where someone is calling from. Whoever calls has a secret for
+    /// each device of the other side. `on_event` is called from the threads of the call, one
+    /// at a time and with the call itself: what takes time holds it up. `films` is whether
+    /// this side's camera is on, or will be.
     pub fn start(
-        relay: RelayAddress,
-        secret: CallSecret,
+        relay: &RelayAddress,
+        secrets: Vec<CallSecret>,
         side: Side,
         films: bool,
-        on_event: impl FnMut(&Self, Event) + Send + 'static,
+        mut on_event: impl FnMut(&Self, Event) + Send + 'static,
     ) -> tacita_core::Result<Self> {
-        let (commands, arriving) = mpsc::channel();
-        let call = Self {
-            commands,
-            pace: Arc::new(Mutex::new(Pace::new(Instant::now()))),
+        let (legs, arriving): (Vec<_>, Vec<_>) = secrets.iter().map(|_| Leg::new()).unzip();
+        let call = Self { legs: legs.into() };
+        let mut fork = Fork::new(secrets.len());
+        let hear = move |call: &Self, number: usize, event| {
+            let (event, rest) = fork.hear(number, event);
+            if let Rest::Stop(number) = rest {
+                let others = call.legs.iter().enumerate();
+                for (_, leg) in others.filter(|(other, _)| *other != number) {
+                    let _ = leg.commands.send(Command::Elsewhere);
+                }
+            }
+            if let Some(event) = event {
+                on_event(call, event);
+            }
         };
-        let running = Running {
-            cipher: Arc::new(Mutex::new(secret.cipher(side)?)),
-            relay,
-            secret,
-            talk: Talk::new(side, Instant::now()),
-            films,
-            looks: false,
-            other: None,
-            announced: false,
-            assembler: Assembler::default(),
-            told: State::new(Phase::Reaching),
-            on_event: Box::new(on_event),
-            itself: call.clone(),
-            attempt: 0,
-            joined: false,
-            line: None,
-            retry: None,
-        };
-        thread::spawn(move || running.run(&arriving));
+        let hear = Arc::new(Mutex::new(hear));
+        let mut all = Vec::new();
+        for (number, secret) in secrets.into_iter().enumerate() {
+            let (hear, call) = (hear.clone(), call.clone());
+            all.push(Running {
+                cipher: Arc::new(Mutex::new(secret.cipher(side)?)),
+                relay: relay.clone(),
+                secret,
+                talk: Talk::new(side, Instant::now()),
+                films,
+                looks: false,
+                other: None,
+                announced: false,
+                assembler: Assembler::default(),
+                told: State::new(Phase::Reaching),
+                itself: call.legs[number].clone(),
+                on_event: Box::new(move |event| lock(&hear)(&call, number, event)),
+                attempt: 0,
+                joined: false,
+                line: None,
+                retry: None,
+            });
+        }
+        // Either all or none.
+        for (running, arriving) in all.into_iter().zip(arriving) {
+            thread::spawn(move || running.run(&arriving));
+        }
         Ok(call)
     }
 
-    // If the call has ended nobody listens, and that is fine.
+    fn command(&self, command: impl Fn() -> Command) {
+        for leg in self.legs.iter() {
+            // If it has ended nobody listens, and that is fine.
+            let _ = leg.commands.send(command());
+        }
+    }
 
     pub fn answer(&self) {
-        let _ = self.commands.send(Command::Answer);
+        self.command(|| Command::Answer);
     }
 
     /// Ends the call, or declines it.
     pub fn hang_up(&self) {
-        let _ = self.commands.send(Command::HangUp);
+        self.command(|| Command::HangUp);
     }
 
     /// Tells the caller that this device is in another call.
     pub fn refuse(&self) {
-        let _ = self.commands.send(Command::Refuse);
+        self.command(|| Command::Refuse);
     }
 
     /// Ends the call without telling the other side, which is ending it too. No event
     /// follows.
     pub fn leave(&self) {
-        let _ = self.commands.send(Command::Leave);
+        // Of several devices only one is ending it: the others must stop ringing.
+        self.command(|| match self.legs.len() {
+            1 => Command::Leave,
+            _ => Command::Elsewhere,
+        });
     }
 
     /// Sends a piece of sound. It is lost if nobody has answered yet.
     pub fn speak(&self, voice: Vec<u8>) {
-        let _ = self.commands.send(Command::Voice(voice));
+        self.command(|| Command::Voice(voice.clone()));
     }
 
     /// Says whether this side's camera is on.
     pub fn film(&self, on: bool) {
-        let _ = self.commands.send(Command::Film(on));
+        self.command(|| Command::Film(on));
     }
 
     /// Whether to send what the camera sees now, and how. Ask before each picture, and
     /// [`Call::show`] it only if there is an answer.
     pub fn next_picture(&self) -> Option<Order> {
-        lock(&self.pace).next(Instant::now())
+        let now = Instant::now();
+        self.legs.iter().find_map(|leg| lock(&leg.pace).next(now))
     }
 
     /// Sends a picture in VP8.
     pub fn show(&self, picture: Vec<u8>) {
-        let _ = self.commands.send(Command::Picture(picture));
+        self.command(|| Command::Picture(picture.clone()));
     }
 
     /// Says whether anybody looks at the pictures of the other side. Without, none arrive.
     pub fn look(&self, on: bool) {
-        let _ = self.commands.send(Command::Look(on));
+        self.command(|| Command::Look(on));
     }
 
     /// The pictures that arrived could not be shown: asks for one that stands alone.
     pub fn start_again(&self) {
-        let _ = self.commands.send(Command::StartAgain);
+        self.command(|| Command::StartAgain);
     }
 }
 
@@ -351,8 +406,9 @@ struct Sight {
     looks: bool,
 }
 
-type OnEvent = Box<dyn FnMut(&Call, Event) + Send>;
+type OnEvent = Box<dyn FnMut(Event) + Send>;
 
+/// One leg of a call.
 struct Running {
     relay: RelayAddress,
     secret: CallSecret,
@@ -368,7 +424,7 @@ struct Running {
     /// The state of the last event, except for the time.
     told: State,
     on_event: OnEvent,
-    itself: Call,
+    itself: Leg,
     /// Grows with each line. What comes from the old ones does not count.
     attempt: u32,
     joined: bool,
@@ -447,6 +503,7 @@ impl Running {
             Command::Answer => self.talk.answer(now),
             Command::HangUp => self.talk.hang_up(),
             Command::Refuse => self.talk.end(Ending::Busy),
+            Command::Elsewhere => self.talk.end(Ending::Elsewhere),
             Command::Line(attempt, Happened::Joined(line)) if attempt == self.attempt => match line
             {
                 Ok(Some(line)) => {
@@ -569,7 +626,7 @@ impl Running {
     }
 
     fn report(&mut self, event: Event) {
-        (self.on_event)(&self.itself, event);
+        (self.on_event)(event);
     }
 
     fn join(&mut self) {
@@ -728,6 +785,23 @@ mod tests {
     }
 
     #[test]
+    fn only_the_caller_knows_that_another_device_has_answered() {
+        let now = Instant::now();
+        let elsewhere = Phase::Ended(Ending::Elsewhere);
+        let (mut caller, mut callee) = pair(now);
+        exchange(&mut caller, &mut callee, now);
+        caller.hear(ELSEWHERE, now);
+        assert_eq!(caller.phase, Phase::Ringing);
+        caller.end(Ending::Elsewhere);
+        callee.hear(caller.says(), now);
+        assert_eq!(callee.phase, elsewhere);
+        // Also if both have answered at the same moment.
+        let (_, mut callee) = talking(now);
+        callee.hear(ELSEWHERE, now);
+        assert_eq!(callee.phase, elsewhere);
+    }
+
+    #[test]
     fn waiting_has_an_end() {
         let start = Instant::now();
         let after = |talk: &mut Talk, time| {
@@ -801,11 +875,8 @@ mod tests {
             announced: false,
             assembler: Assembler::default(),
             told: State::new(Phase::Reaching),
-            on_event: Box::new(|_, _| {}),
-            itself: Call {
-                commands: mpsc::channel().0,
-                pace: Arc::new(Mutex::new(Pace::new(Instant::now()))),
-            },
+            on_event: Box::new(|_| {}),
+            itself: Leg::new().0,
             attempt: 2,
             joined: true,
             line: None,
@@ -953,9 +1024,15 @@ mod tests {
             mut reader, writer, ..
         } = line.unwrap();
         let (sender, events) = mpsc::channel();
-        let callee = Call::start(relay, secret, Side::Callee, false, move |_, event| {
-            let _ = sender.send(event);
-        });
+        let callee = Call::start(
+            &relay,
+            vec![secret],
+            Side::Callee,
+            false,
+            move |_, event| {
+                let _ = sender.send(event);
+            },
+        );
         let callee = callee.unwrap();
         let mut hear = |cipher: &mut Cipher| cipher.open(&reader.receive().unwrap()).unwrap().1;
         assert_eq!(hear(&mut cipher), [WAITS]);

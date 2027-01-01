@@ -6,10 +6,10 @@
 
 use rusqlite::{OptionalExtension as _, params};
 
-use super::{Client, Event, enqueue, now};
+use super::{Client, Event, circles, enqueue, now};
 use crate::content::Content;
 use crate::device::{ConversationId, Device};
-use crate::domain::{self, Domain, Verify};
+use crate::domain::{self, Domain};
 use crate::store::Transaction;
 use crate::{Error, Result};
 
@@ -57,14 +57,14 @@ impl Client {
     /// Makes this the device of a company, or proves its domain again. The others see it
     /// from the next message on.
     pub fn become_company(&mut self, domain: &Domain, proof: &[u8]) -> Result<()> {
-        let verify = self.verify;
         self.store.transaction(|db| {
-            let sql = "SELECT EXISTS (SELECT 1 FROM groups)";
+            // Those of the chats with people who have several devices do not count.
+            let sql = "SELECT EXISTS (SELECT 1 FROM groups WHERE kind != 1)";
             if db.sql.query_row(sql, [], |row| row.get(0))? {
                 return Err(Error::NoCompanies);
             }
             let identity = Device::open(db)?.identity();
-            domain::check(verify, domain, proof, &identity, now())?;
+            domain::check(db.verify, domain, proof, &identity, now())?;
             let sql = "SELECT EXISTS (SELECT 1 FROM company WHERE domain = ?1)";
             if !db
                 .sql
@@ -137,13 +137,12 @@ pub(super) fn prove(db: &Transaction, conversation: &ConversationId) -> Result<(
 /// The other side says that it is a company.
 pub(super) fn proved(
     db: &Transaction,
-    verify: Verify,
     conversation: &ConversationId,
     domain: &Domain,
     proof: &[u8],
 ) -> Result<Event> {
-    let peer = Device::open(db)?.peer(conversation)?;
-    let believed = match domain::check(verify, domain, proof, &peer, now()) {
+    let peer = circles::peer(db, conversation)?;
+    let believed = match domain::check(db.verify, domain, proof, &peer, now()) {
         Ok(until) => until,
         Err(error) if error.blames_the_envelope() => return Ok(Event::Refused(error)),
         Err(error) => return Err(error),
@@ -186,8 +185,10 @@ fn left(sent: u32, received: u32) -> u32 {
 
 /// The messages in a chat: from this device, and from the other side.
 fn count(db: &Transaction, conversation: &ConversationId) -> Result<(u32, u32)> {
-    let sql = "SELECT count(*) FILTER (WHERE outgoing), count(*) FILTER (WHERE NOT outgoing)
-               FROM messages WHERE conversation = ?1 AND NOT note";
+    let sql = "SELECT gone_ours + count(*) FILTER (WHERE outgoing),
+                      gone_theirs + count(*) FILTER (WHERE NOT outgoing)
+               FROM conversations LEFT JOIN messages ON conversation = conversations.id AND NOT note
+               WHERE conversations.id = ?1";
     Ok(db.sql.query_row(sql, [conversation.as_bytes()], |row| {
         Ok((row.get(0)?, row.get(1)?))
     })?)
@@ -198,7 +199,7 @@ mod tests {
     use super::*;
     use crate::address::RelayAddress;
     use crate::call::CallSecret;
-    use crate::client::files::{Direction, Outcome};
+    use crate::client::files::{Direction, Manner, Outcome};
     use crate::domain::{Answer, record_value};
     use crate::store::Store;
 
@@ -232,6 +233,8 @@ mod tests {
             let queue = envelope.to.queue();
             events.extend(to.receive(queue, envelope.id, &envelope.payload).unwrap());
         }
+        // They follow every message.
+        events.retain(|event| !matches!(event, Event::Arrived(_)));
         events
     }
 
@@ -262,7 +265,8 @@ mod tests {
         assert!(events.len() == 1 && refused(&events[0]));
         // A picture is a message like the others.
         let photo = crate::media::photo();
-        shop.send_file(&conversation, photo, b"Sale!").unwrap();
+        shop.send_file(&conversation, photo, b"Sale!", Manner::default())
+            .unwrap();
         let sending = shop.next_transfer(Direction::Up, &[]).unwrap().unwrap();
         shop.transferred(&sending, Outcome::Done).unwrap();
         let events = deliver(&mut shop, &mut ann);

@@ -4,10 +4,13 @@
 //! derived from one random key, and left on the relay. That key travels in the chat
 //! together with what the file is, so only those in the chat can find or read the parts.
 
+use std::num::NonZeroU8;
+
 use openmls::prelude::OpenMlsCrypto as _;
 use openmls_rust_crypto::RustCrypto;
 use openmls_traits::types::{AeadType, HashType};
 
+use crate::content::visible;
 use crate::random::random_bytes;
 use crate::{Error, Result};
 
@@ -22,6 +25,8 @@ const SMALLEST_PART: usize = 16 * 1024;
 pub const MAX_PREVIEW: usize = 16 * 1024;
 /// Longest text that goes with a file, in bytes.
 pub const MAX_CAPTION: usize = 4 * 1024;
+/// Longest name of a file, in bytes.
+const MAX_FILE_NAME: usize = 200;
 /// Longest side of a picture, in pixels.
 const MAX_SIDE: u16 = 8192;
 
@@ -37,6 +42,8 @@ pub enum Kind {
     Voice,
     /// A short video of whoever sends it, shown as a circle.
     VideoNote,
+    /// Any other file, as it is. It has a name, and is never shown nor opened here.
+    Document,
 }
 
 /// How a file is written. The sender only chooses among these, so that nobody can make
@@ -53,18 +60,42 @@ pub enum Format {
     M4a,
     /// Opus.
     Ogg,
+    /// Nobody has looked. Only for documents.
+    Unknown,
+}
+
+/// For how long a photo that can be opened only once stays on the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Viewing {
+    UntilClosed,
+    Seconds(NonZeroU8),
+}
+
+impl Viewing {
+    /// Zero stands for no limit.
+    pub fn from_seconds(seconds: u8) -> Self {
+        NonZeroU8::new(seconds).map_or(Self::UntilClosed, Self::Seconds)
+    }
+
+    pub fn seconds(self) -> u8 {
+        match self {
+            Self::UntilClosed => 0,
+            Self::Seconds(seconds) => seconds.get(),
+        }
+    }
 }
 
 /// Their positions are their numbers: only ever add to the end.
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 7] = [
     Kind::Photo,
     Kind::Animation,
     Kind::Sticker,
     Kind::Video,
     Kind::Voice,
     Kind::VideoNote,
+    Kind::Document,
 ];
-const FORMATS: [Format; 7] = [
+const FORMATS: [Format; 8] = [
     Format::Jpeg,
     Format::Png,
     Format::Gif,
@@ -72,6 +103,7 @@ const FORMATS: [Format; 7] = [
     Format::Mp4,
     Format::M4a,
     Format::Ogg,
+    Format::Unknown,
 ];
 
 impl Format {
@@ -87,14 +119,24 @@ impl Format {
 }
 
 impl Kind {
+    pub(crate) fn number(self) -> u8 {
+        let position = KINDS.iter().position(|&kind| kind == self);
+        position.expect("the list is complete") as u8
+    }
+
+    pub(crate) fn from_number(number: u8) -> Option<Self> {
+        KINDS.get(usize::from(number)).copied()
+    }
+
     fn allows(self, format: Format) -> bool {
-        use Format::{Gif, Jpeg, M4a, Mp4, Ogg, Png, Webp};
+        use Format::{Gif, Jpeg, M4a, Mp4, Ogg, Png, Unknown, Webp};
         match self {
             Self::Photo => matches!(format, Jpeg | Png | Webp),
             Self::Animation => matches!(format, Gif | Webp),
             Self::Sticker => matches!(format, Png | Gif | Webp),
             Self::Video | Self::VideoNote => format == Mp4,
             Self::Voice => matches!(format, M4a | Ogg),
+            Self::Document => format == Unknown,
         }
     }
 }
@@ -114,6 +156,8 @@ pub struct About {
     pub preview: Vec<u8>,
     /// What the sender writes with it. May be empty.
     pub caption: String,
+    /// Of a document, as from [`file_name`]. Empty for everything else.
+    pub name: String,
 }
 
 impl About {
@@ -121,10 +165,16 @@ impl About {
     fn check(&self) -> Result<()> {
         let visible = (1..=MAX_SIDE).contains(&self.width) && (1..=MAX_SIDE).contains(&self.height);
         let sides_fit = match self.kind {
-            Kind::Voice => self.width == 0 && self.height == 0,
+            Kind::Voice | Kind::Document => self.width == 0 && self.height == 0,
             _ => visible,
         };
-        if !sides_fit || !self.kind.allows(self.format) {
+        let named = match self.kind {
+            Kind::Document => {
+                self.preview.is_empty() && file_name(&self.name).as_ref() == Some(&self.name)
+            }
+            _ => self.name.is_empty(),
+        };
+        if !sides_fit || !named || !self.kind.allows(self.format) {
             return Err(Error::Malformed);
         }
         if self.preview.len() > MAX_PREVIEW || self.caption.len() > MAX_CAPTION {
@@ -132,6 +182,43 @@ impl About {
         }
         Ok(())
     }
+
+    /// Whether it can be sent to be opened once: a photo, and nothing that would remain
+    /// after it or tell what it is before.
+    pub(crate) fn check_once(&self) -> Result<()> {
+        match self {
+            Self {
+                kind: Kind::Photo,
+                preview,
+                caption,
+                ..
+            } if preview.is_empty() && caption.is_empty() => Ok(()),
+            _ => Err(Error::Malformed),
+        }
+    }
+}
+
+/// Makes the name of a file safe to show and to save under: without folders, and without
+/// characters that hide how it ends. `None` if nothing remains.
+pub fn file_name(name: &str) -> Option<String> {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = visible(name)
+        .map(|c| match c {
+            ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c => c,
+        })
+        .collect();
+    // Some systems ignore those at the end, so that it would be another name.
+    let name = name.trim().trim_end_matches(['.', ' ']);
+    let mut name = name.to_owned();
+    if name.len() > MAX_FILE_NAME {
+        // What says what it is, is at the end.
+        let end = name.rfind('.').map_or("", |dot| &name[dot..]).to_owned();
+        let end = if end.len() > 16 { "" } else { &end };
+        let start = name.floor_char_boundary(MAX_FILE_NAME - end.len());
+        name = format!("{}{end}", name[..start].trim_end());
+    }
+    (!name.is_empty()).then_some(name)
 }
 
 /// A file in a message: what it is, and how to get it.
@@ -171,21 +258,23 @@ impl Media {
     }
 
     /// Kind, format, sides, duration, size, key, erase key or zeros, length of the preview,
-    /// preview, caption.
+    /// preview, caption. A document has its name where the others have the preview.
     pub(crate) fn encode(&self) -> Vec<u8> {
-        let kind = KINDS.iter().position(|&it| it == self.about.kind);
-        let kind = kind.expect("the list is complete") as u8;
-        let preview = u16::try_from(self.about.preview.len()).expect("checked");
+        let first = match self.about.kind {
+            Kind::Document => self.about.name.as_bytes(),
+            _ => &self.about.preview,
+        };
+        let length = u16::try_from(first.len()).expect("checked");
         [
-            &[kind, self.about.format.number()][..],
+            &[self.about.kind.number(), self.about.format.number()][..],
             &self.about.width.to_be_bytes(),
             &self.about.height.to_be_bytes(),
             &self.about.duration.to_be_bytes(),
             &self.size.to_be_bytes(),
             &self.key.0,
             &self.erase.map_or([0; 16], |key| key.0),
-            &preview.to_be_bytes(),
-            &self.about.preview,
+            &length.to_be_bytes(),
+            first,
             self.about.caption.as_bytes(),
         ]
         .concat()
@@ -196,23 +285,28 @@ impl Media {
         let [kind, format] = take(&mut rest)?;
         let mut about = About {
             // Perhaps added by a later version.
-            kind: *KINDS.get(usize::from(kind)).ok_or(Error::Unsupported)?,
+            kind: Kind::from_number(kind).ok_or(Error::Unsupported)?,
             format: Format::from_number(format).ok_or(Error::Unsupported)?,
             width: u16::from_be_bytes(take(&mut rest)?),
             height: u16::from_be_bytes(take(&mut rest)?),
             duration: u32::from_be_bytes(take(&mut rest)?),
             preview: Vec::new(),
             caption: String::new(),
+            name: String::new(),
         };
         let size = u64::from_be_bytes(take(&mut rest)?);
         let key = FileKey(take(&mut rest)?);
         let erase = Some(EraseKey(take(&mut rest)?)).filter(|key| key.0 != [0; 16]);
-        let preview = u16::from_be_bytes(take(&mut rest)?);
-        let (preview, caption) = rest
-            .split_at_checked(preview.into())
+        let length = u16::from_be_bytes(take(&mut rest)?);
+        let (first, caption) = rest
+            .split_at_checked(length.into())
             .ok_or(Error::Malformed)?;
-        about.preview = preview.to_vec();
-        about.caption = String::from_utf8(caption.to_vec()).map_err(|_| Error::Malformed)?;
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).map_err(|_| Error::Malformed);
+        match about.kind {
+            Kind::Document => about.name = text(first)?,
+            _ => about.preview = first.to_vec(),
+        }
+        about.caption = text(caption)?;
         about.check().map_err(|_| Error::Malformed)?;
         if !(1..=MAX_FILE).contains(&size) {
             return Err(Error::Malformed);
@@ -335,6 +429,7 @@ pub(crate) fn photo() -> About {
         duration: 0,
         preview: vec![1, 2, 3],
         caption: "Ciao 🌊".into(),
+        name: String::new(),
     }
 }
 
@@ -352,8 +447,12 @@ mod tests {
                     duration: 70_000,
                     ..photo()
                 };
-                if kind == Kind::Voice {
+                if matches!(kind, Kind::Voice | Kind::Document) {
                     (about.width, about.height) = (0, 0);
+                }
+                if kind == Kind::Document {
+                    about.preview.clear();
+                    about.name = "Orario 2027.pdf".into();
                 }
                 let media = Media::new(about, 5, format == Format::Ogg);
                 assert_eq!(media.is_ok(), kind.allows(format));
@@ -400,6 +499,49 @@ mod tests {
         for length in 0..68 {
             assert_eq!(Media::decode(&good[..length]).err(), Some(Error::Malformed));
         }
+    }
+
+    #[test]
+    fn names_of_files_are_safe() {
+        let name = |name: &str| file_name(name).unwrap_or_default();
+        assert_eq!(name("orario 2027.pdf"), "orario 2027.pdf");
+        assert_eq!(name("../../etc/passwd"), "passwd");
+        assert_eq!(name("C:\\Users\\ann\\a.txt"), "a.txt");
+        assert_eq!(name("foto\u{202e}gpj.exe"), "fotogpj.exe");
+        assert_eq!(name("a\nb\u{200b}: c?.pdf . "), "ab_ c_.pdf");
+        assert_eq!(name(".profile"), ".profile");
+        for empty in ["", "  ", "..", "a/", "\u{200b}"] {
+            assert_eq!(file_name(empty), None, "{empty}");
+        }
+        let long = name(&format!("{}.pdf", "é".repeat(300)));
+        assert_eq!(long.len(), MAX_FILE_NAME);
+        assert!(long.ends_with("é.pdf"));
+        let odd = name(&format!("a.{}", "b".repeat(300)));
+        assert_eq!(odd.len(), MAX_FILE_NAME);
+        // Whoever receives it checks that this has been done.
+        for safe in [long, odd] {
+            assert_eq!(file_name(&safe), Some(safe));
+        }
+
+        let document = |name: &str| About {
+            kind: Kind::Document,
+            format: Format::Unknown,
+            width: 0,
+            height: 0,
+            duration: 0,
+            preview: Vec::new(),
+            caption: String::new(),
+            name: name.into(),
+        };
+        assert!(Media::new(document("a.pdf"), 5, false).is_ok());
+        for bad in ["", "../a.pdf", "a\u{202e}.pdf"] {
+            assert!(Media::new(document(bad), 5, false).is_err());
+        }
+        let named = About {
+            name: "a.jpg".into(),
+            ..photo()
+        };
+        assert!(Media::new(named, 5, false).is_err());
     }
 
     #[test]

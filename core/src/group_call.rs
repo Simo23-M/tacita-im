@@ -1,4 +1,5 @@
-//! What protects a call in a group. See ADR 0031.
+//! What protects a call in a group, and the cameras of those who are in it. See ADR 0031
+//! and 0034.
 //!
 //! No key travels. All the members compute the same one from the group's state, and another
 //! after each change, so whoever is removed hears nothing more. Each device writes with a
@@ -43,6 +44,10 @@ impl Tag {
         tag.map(Self).ok_or(Error::Crypto("name a key"))
     }
 
+    pub fn from_number(number: u64) -> Self {
+        Self(number.to_be_bytes())
+    }
+
     pub fn to_number(self) -> u64 {
         u64::from_be_bytes(self.0)
     }
@@ -56,6 +61,19 @@ pub struct GroupKey {
 }
 
 impl GroupKey {
+    /// The key of a camera, in a room of its own.
+    pub fn camera(&self, room: RoomId) -> Result<Self> {
+        let info = [&b"tacita group camera v1"[..], &room.to_bytes()].concat();
+        let key = RustCrypto::default()
+            .hkdf_expand(HashType::Sha2_256, &self.key, &info, KEY_LEN)
+            .map_err(|_| Error::Crypto("derive the key of a camera"))?;
+        Ok(Self {
+            epoch: self.epoch,
+            key: key.as_slice().try_into().map_err(|_| Error::Damaged)?,
+            members: self.members.clone(),
+        })
+    }
+
     fn of(&self, tag: Tag) -> Result<Vec<u8>> {
         let info = [&b"tacita group call v1"[..], &tag.0].concat();
         let key = RustCrypto::default()
@@ -85,7 +103,10 @@ pub struct Opened {
 pub struct GroupCipher {
     crypto: RustCrypto,
     group: ConversationId,
+    /// Where these packets go.
     room: RoomId,
+    /// The room of the call, for which each has introduced themselves.
+    call: RoomId,
     tag: Tag,
     us: Identity,
     private: Vec<u8>,
@@ -118,6 +139,7 @@ impl GroupCipher {
             crypto,
             group: group.clone(),
             room,
+            call: room,
             tag,
             introduction: [&public, us.as_bytes(), &signature].concat(),
             us,
@@ -125,6 +147,27 @@ impl GroupCipher {
             next: 0,
             current: key,
             previous: None,
+            known: HashMap::new(),
+            gone: HashSet::new(),
+        })
+    }
+
+    /// The same participation, for the packets of a camera, which have numbers and keys of
+    /// their own. Nobody is known there until they introduce themselves again.
+    pub fn camera(&self, room: RoomId) -> Result<Self> {
+        let previous = self.previous.as_ref().map(|key| key.camera(room));
+        Ok(Self {
+            crypto: RustCrypto::default(),
+            group: self.group.clone(),
+            room,
+            call: self.call,
+            tag: self.tag,
+            us: self.us.clone(),
+            private: self.private.clone(),
+            introduction: self.introduction.clone(),
+            next: 0,
+            current: self.current.camera(room)?,
+            previous: previous.transpose()?,
             known: HashMap::new(),
             gone: HashSet::new(),
         })
@@ -291,7 +334,7 @@ impl GroupCipher {
         if !expected {
             return Err(Error::Rejected);
         }
-        identity.check(&introduces(&self.group, self.room, public), signature)?;
+        identity.check(&introduces(&self.group, self.call, public), signature)?;
         Ok(Known {
             identity,
             public: public.to_vec(),
@@ -356,6 +399,49 @@ mod tests {
 
     fn error(result: Result<Opened>) -> Option<Error> {
         result.err()
+    }
+
+    #[test]
+    fn a_camera_has_packets_of_its_own() {
+        let (call, mut stores) = three();
+        let [mut alice, mut bob, carol] = stores.each_mut().map(|it| call.join(it));
+        let room = RoomId::new().unwrap();
+        let mut shows = alice.camera(room).unwrap();
+        let mut sees = bob.camera(room).unwrap();
+        assert_eq!(shows.tag(), alice.tag());
+        // Their packets have the same numbers, so they need other keys.
+        let tag = alice.tag();
+        assert_ne!(
+            shows.current.of(tag).unwrap(),
+            alice.current.of(tag).unwrap()
+        );
+        // The numbers of one do not disturb the other.
+        let voice = alice.seal(b"voice", true).unwrap();
+        let picture = shows.seal(b"picture", true).unwrap();
+        let more = shows.seal(b"more", false).unwrap();
+        assert_ne!(voice, picture);
+        for (packet, payload) in [(&picture, &b"picture"[..]), (&more, b"more")] {
+            let opened = sees.open(packet).unwrap();
+            assert_eq!((opened.from, &opened.payload[..]), (alice.tag, payload));
+            assert_eq!(opened.who, call.members[0]);
+        }
+        assert_eq!(bob.open(&voice).unwrap().payload, b"voice");
+        // What is said in one place cannot be repeated in another.
+        assert_eq!(error(bob.open(&more)), Some(Error::Rejected));
+        let mut elsewhere = carol.camera(RoomId::new().unwrap()).unwrap();
+        assert_eq!(error(elsewhere.open(&picture)), Some(Error::Rejected));
+
+        // It follows the group, and the old key lasts as long as in the call.
+        let late = shows.seal(b"late", false).unwrap();
+        for cipher in [&mut shows, &mut sees] {
+            cipher.renew(call.key(2).camera(room).unwrap());
+        }
+        bob.renew(call.key(2));
+        let new = shows.seal(b"new", true).unwrap();
+        assert_eq!(sees.open(&late).unwrap().payload, b"late");
+        assert_eq!(sees.open(&new).unwrap().payload, b"new");
+        let mut begins = bob.camera(room).unwrap();
+        assert_eq!(begins.open(&picture).unwrap().payload, b"picture");
     }
 
     #[test]

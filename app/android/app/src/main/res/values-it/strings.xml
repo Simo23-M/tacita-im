@@ -8,8 +8,13 @@
     <string name="incoming_video_call">Videochiamata in arrivo</string>
     <string name="ongoing_call">Chiamata in corso</string>
     <string name="missed_call">Chiamata persa</string>
+    <string name="use_code">Usa il codice</string>
     <plurals name="new_messages">
         <item quantity="one">Nuovo messaggio</item>
         <item quantity="other">%d nuovi messaggi</item>
+    </plurals>
+    <plurals name="edited_messages">
+        <item quantity="one">Un messaggio è stato modificato</item>
+        <item quantity="other">%d messaggi sono stati modificati</item>
     </plurals>
 </resources>

@@ -24,8 +24,8 @@ never sees keys and never parses network input.
 **Flutter UI.** Shows state and sends commands. No protocol logic.
 
 **Delivery service.** Store-and-forward queues with random addresses. Deletes an
-envelope once the recipient confirms it, or when it expires. Has no accounts and
-does not link MLS.
+envelope once the recipient confirms it, or when it expires. No queue belongs to an
+account, and it does not link MLS.
 
 **Attachment store.** Part of the relay, with its own database. Holds files in parts
 encrypted on the device; the key travels inside the MLS message. Parts are erased once
@@ -33,14 +33,18 @@ collected, or expire ([ADR 0024](adr/0024-files.md)).
 
 **Rooms.** Part of the relay too, in memory only. Two connections meet in each, or those of
 a group, and it passes the packets of a call between them ([ADR 0028](adr/0028-calls.md),
-[ADR 0031](adr/0031-group-calls.md)).
+[ADR 0031](adr/0031-group-calls.md)). In a group each camera has one of its own, where only
+those who watch it go ([ADR 0034](adr/0034-group-video.md)).
 
 **The page.** The same Flutter screens compiled for browsers, without the core. It asks a
 phone or a computer for everything it shows, through a room of the relay and with keys that
 come from a QR code ([ADR 0033](adr/0033-browser.md)).
 
-**Directory.** A separate service with a separate database, used only by people
-who choose a username or phone number.
+**Users.** On the global relay only: a table of numbers derived from the nicknames, each with
+a record that it cannot read ([ADR 0041](adr/0041-users.md)).
+
+**Directory.** Not built: a separate service with a separate database, used only by people
+who choose to be found by phone number.
 
 ## Addresses
 
@@ -76,9 +80,11 @@ through the relay.
 
 ## Conversations and devices
 
-Each *device* is an MLS member; an account is a set of devices. A 1:1 chat is a
-group containing the devices of two people. Adding a device changes every group
-its owner belongs to and is shown to contacts.
+Each *device* is an MLS member; a person is a set of devices, and the first signs for the
+others. A 1:1 chat is a group containing the devices of two people. Adding a device changes
+every group its owner belongs to and is shown to contacts. The devices of a person also have
+a group of their own, where they keep each other up to date
+([ADR 0039](adr/0039-devices.md)).
 
 ### Commit ordering
 
@@ -102,10 +108,14 @@ enforces what a company may do ([ADR 0023](adr/0023-badges.md)).
 ## Reaching someone new
 
 A chat needs a key package from one side. It travels in an *invite*, which works once.
-The relay never sees it, and there is no list of people. Texts written before the
+The relay never sees it. Texts written before the
 invite is used wait on the device ([ADR 0026](adr/0026-first-messages.md)). A *public id*
 is an address without a key package. Whoever has it sends a sealed request with an invite
-inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids.md)).
+inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids.md)). A
+*nickname* leads to a public id. A relay keeps them under numbers derived from them
+([ADR 0040](adr/0040-nicknames.md)). One relay is the *global* one: everyone takes a nickname
+there before anything else, which makes them a *user*, and there they are looked for
+([ADR 0041](adr/0041-users.md)).
 
 ## A message, end to end
 
@@ -123,6 +133,11 @@ inside, and a chat starts only if it is accepted ([ADR 0027](adr/0027-public-ids
 
 Delivery is at least once, so the core must discard duplicates.
 
+What is done later with a message, such as deleting it, [editing](adr/0045-finding-and-keeping.md) it
+or [voting](adr/0046-polls.md), travels in the same way: an *act* that
+names it, and that each device checks before obeying ([ADR 0043](adr/0043-acts.md)). Facts about a message, such as how long it lasts, travel around
+its content ([ADR 0044](adr/0044-disappearing-and-locking.md)).
+
 ## A call
 
 1. The caller enters a new room on the relay, then sends its address and a key in the chat.
@@ -136,8 +151,8 @@ Delivery is at least once, so the core must discard duplicates.
 In a group there is no caller: whoever wants enters the room, with a key that comes from the
 group itself.
 
-See [ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md) and
-[ADR 0031](adr/0031-group-calls.md).
+See [ADR 0028](adr/0028-calls.md), [ADR 0029](adr/0029-video-calls.md),
+[ADR 0031](adr/0031-group-calls.md) and [ADR 0034](adr/0034-group-video.md).
 
 ## Transports
 

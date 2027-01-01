@@ -8,9 +8,12 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{OptionalExtension as _, params};
 
-use super::{Author, Client, Event, accept, company, create_invite, drafts, now, record_at};
+use super::{
+    Author, Client, Event, accept, company, create_invite, drafts, end_chats, nickname, now,
+    profile, receipts, record_at, relays, rename, set_id,
+};
 use crate::address::{QueueId, RelayAddress};
-use crate::content::{Content, clean_name};
+use crate::content::{Content, MessageId, clean_name};
 use crate::delivery::{EnvelopeId, Inbox, Outbox};
 use crate::device::{Device, Identity};
 use crate::invite::{Invite, PublicId};
@@ -58,22 +61,19 @@ impl Client {
     pub fn publish(&mut self, relay: &RelayAddress) -> Result<PublicId> {
         self.store.transaction(|db| {
             unpublish(db)?;
-            let mailbox = Mailbox::new(relay)?;
-            mailbox.save(db)?;
-            let sql = "INSERT INTO public_id (mailbox) VALUES (?1)";
-            db.sql
-                .execute(sql, [mailbox.address().queue().to_bytes()])?;
-            Ok(PublicId {
-                destination: mailbox.destination()?,
-                identity: Device::open(db)?.identity(),
-            })
+            let id = publish(db, relay)?;
+            nickname::follow_public_id(db)?;
+            Ok(id)
         })
     }
 
     /// Makes the public id stop working. The requests already here remain. Like
     /// [`Client::delete_chat`], it leaves a queue to delete.
     pub fn unpublish(&mut self) -> Result<()> {
-        self.store.transaction(unpublish)
+        self.store.transaction(|db| {
+            unpublish(db)?;
+            nickname::follow_public_id(db)
+        })
     }
 
     /// Sends a text to someone who has never heard of this device, and receives the answer
@@ -105,6 +105,7 @@ impl Client {
             let own_name = clean_name(own_name);
             let sql = "UPDATE mailboxes SET asked = ?2, own_name = ?3 WHERE queue = ?1";
             let params = params![queue.to_bytes(), id.identity.as_bytes(), own_name];
+            profile::adopt(db, &own_name)?;
             db.sql.execute(sql, params)?;
 
             let request = Request {
@@ -115,7 +116,12 @@ impl Client {
             let sealed = request.encode(&device, &id.destination)?;
             let envelope = Outbox::new(db).push(&id.destination, &sealed)?;
             let content = Content::Text(request.text);
-            drafts::add(db, queue, &content, Some(envelope))?;
+            drafts::add(
+                db,
+                queue,
+                &content,
+                Some((envelope, MessageId::of(&sealed)?)),
+            )?;
             Ok(queue)
         })
     }
@@ -156,12 +162,26 @@ impl Client {
     pub fn accept_stranger(&mut self, number: i64) -> Result<QueueId> {
         self.store.transaction(|db| {
             let (stranger, invite) = load(db, number)?;
+            // They would not have asked if they still had the chat that there was then. One
+            // from later is of two people who have asked each other.
+            let name = end_chats(db, &stranger.identity, stranger.time + 1)?;
             let (queue, conversation) = accept(db, &invite, invite.destination.address().relay())?;
+            // It was made for this device.
+            let sql = "UPDATE conversations SET answered = 1 WHERE id = ?1";
+            db.sql.execute(sql, [conversation.as_bytes()])?;
             let sql = "UPDATE conversations SET peer_name = ?2 WHERE id = ?1";
             db.sql
                 .execute(sql, params![conversation.as_bytes(), stranger.name])?;
             let content = Content::Text(stranger.text);
-            record_at(db, &conversation, Author::Peer, &content, stranger.time)?;
+            let message = record_at(db, &conversation, Author::Peer, &content, stranger.time)?;
+            if let Some(name) = name {
+                rename(db, queue, &name)?;
+            }
+            // Only now they learn that it has arrived.
+            if let Some(id) = stranger.id {
+                set_id(db, message, id)?;
+                receipts::owe(db, &conversation, id)?;
+            }
             forget(db, number)?;
             Ok(queue)
         })
@@ -207,10 +227,15 @@ pub(super) fn receive(
         return Ok(Some(None));
     }
     inbox.mark_processed(mark)?;
-    save(db, device, &request).map(Some)
+    save(db, device, &request, MessageId::of(message)?).map(Some)
 }
 
-fn save(db: &Transaction, device: &Device, request: &Request) -> Result<Option<Event>> {
+fn save(
+    db: &Transaction,
+    device: &Device,
+    request: &Request,
+    id: MessageId,
+) -> Result<Option<Event>> {
     let identity = &request.invite.identity;
     if *identity == device.identity() {
         return Err(Error::Rejected);
@@ -232,10 +257,11 @@ fn save(db: &Transaction, device: &Device, request: &Request) -> Result<Option<E
         return Ok(Some(Event::Refused(Error::TooMany)));
     }
     // Only the last one from each, in the same place: insisting gains no attention.
-    let sql = "INSERT INTO requests (identity, name, text, invite, time)
-               VALUES (?1, ?2, ?3, ?4, ?5)
+    let sql = "INSERT INTO requests (identity, name, text, invite, time, id)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                ON CONFLICT (identity) DO UPDATE SET
-               name = excluded.name, text = excluded.text, invite = excluded.invite";
+               name = excluded.name, text = excluded.text, invite = excluded.invite,
+               id = excluded.id";
     db.sql.execute(
         sql,
         params![
@@ -244,6 +270,7 @@ fn save(db: &Transaction, device: &Device, request: &Request) -> Result<Option<E
             request.text,
             request.invite.to_bytes(),
             now(),
+            id.to_bytes(),
         ],
     )?;
     Ok(Some(Event::Request))
@@ -254,16 +281,19 @@ struct Saved {
     name: String,
     text: String,
     time: u64,
+    /// Missing if it arrived before messages had one.
+    id: Option<MessageId>,
 }
 
 fn load(db: &Transaction, number: i64) -> Result<(Saved, Invite)> {
-    let sql = "SELECT identity, name, text, time, invite FROM requests WHERE number = ?1";
+    let sql = "SELECT identity, name, text, time, invite, id FROM requests WHERE number = ?1";
     let row = db.sql.query_row(sql, [number], |row| {
         let saved = Saved {
             identity: Identity::from_bytes(&row.get::<_, Vec<u8>>(0)?),
             name: row.get(1)?,
             text: row.get(2)?,
             time: row.get(3)?,
+            id: row.get::<_, Option<_>>(5)?.map(MessageId::from_bytes),
         };
         Ok((saved, row.get::<_, Vec<u8>>(4)?))
     });
@@ -288,7 +318,7 @@ fn knows(db: &Transaction, identity: &Identity) -> Result<bool> {
         .query_row(sql, [identity.as_bytes()], |row| row.get(0))?)
 }
 
-fn public_mailbox(db: &Transaction) -> Result<Option<Mailbox>> {
+pub(super) fn public_mailbox(db: &Transaction) -> Result<Option<Mailbox>> {
     let sql = "SELECT mailbox FROM public_id";
     let queue = db.sql.query_row(sql, [], |row| row.get(0)).optional()?;
     match queue {
@@ -297,7 +327,21 @@ fn public_mailbox(db: &Transaction) -> Result<Option<Mailbox>> {
     }
 }
 
-fn unpublish(db: &Transaction) -> Result<()> {
+/// Creates the public id. There must be none.
+pub(super) fn publish(db: &Transaction, relay: &RelayAddress) -> Result<PublicId> {
+    let mailbox = Mailbox::new(relay)?;
+    mailbox.save(db)?;
+    relays::used(db, relay)?;
+    let sql = "INSERT INTO public_id (mailbox) VALUES (?1)";
+    db.sql
+        .execute(sql, [mailbox.address().queue().to_bytes()])?;
+    Ok(PublicId {
+        destination: mailbox.destination()?,
+        identity: Device::open(db)?.identity(),
+    })
+}
+
+pub(super) fn unpublish(db: &Transaction) -> Result<()> {
     if let Some(mailbox) = public_mailbox(db)? {
         db.sql.execute("DELETE FROM public_id", [])?;
         mailbox.retire(db)?;

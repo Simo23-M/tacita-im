@@ -1,5 +1,7 @@
 // Writing to someone before they have accepted, and being written to by strangers.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -118,6 +120,34 @@ void main() {
       expect(find.text('half a sent'), findsOneWidget);
       expect(find.byTooltip('Attach'), findsOneWidget);
     });
+
+    testWidgets('the next message can begin while one is leaving', (
+      tester,
+    ) async {
+      final tacita = await start(
+        tester,
+        prepare: (it) => it.add('Bob', ChatState.ready),
+      );
+      await tap(tester, find.text('Bob'));
+      final field = tester.widget<TextField>(find.byType(TextField));
+      for (final (after, rest) in [
+        ('first, and more', ', and more'),
+        ('first\nsecond', 'second'),
+        ('another', 'another'),
+        ('first', ''),
+      ]) {
+        tacita.sending = Completer();
+        await tester.enterText(find.byType(TextField), 'first');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField), after);
+        tacita.sending!.complete();
+        await tester.pumpAndSettle();
+        expect(tacita.sent.last, 'first');
+        expect(field.controller!.text, rest);
+      }
+    });
   });
 
   group('someone with a public id', () {
@@ -229,7 +259,7 @@ void main() {
       expect(tacita.requestList.single.seen, isTrue);
       expect(find.text('1 new request'), findsNothing);
       await tap(tester, find.byIcon(Icons.more_vert));
-      await tap(tester, find.text('My public ID'));
+      await tap(tester, find.text('Share my contact'));
       expect(find.text('Create ID'), findsOneWidget);
     });
 
@@ -284,7 +314,7 @@ void main() {
     Future<FakeTacita> open(WidgetTester tester, {FakeSystem? system}) async {
       final tacita = await start(tester, system: system, size: tall);
       await tap(tester, find.byIcon(Icons.more_vert));
-      await tap(tester, find.text('My public ID'));
+      await tap(tester, find.text('Share my contact'));
       return tacita;
     }
 
@@ -325,6 +355,7 @@ void main() {
 
     testWidgets('a wrong relay is explained', (tester) async {
       final tacita = await open(tester);
+      await tap(tester, find.text('Another relay'));
       await tester.enterText(find.byType(TextField), 'relay.example');
       await tap(tester, find.text('Create ID'));
       expect(find.textContaining('not a relay address'), findsOneWidget);

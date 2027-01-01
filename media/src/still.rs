@@ -16,23 +16,23 @@ use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 use crate::{
-    Error, Format, MAX_PREVIEW, MAX_THEIRS, PHOTO_SIDE, PREVIEW_SIDE, Picture, Prepared, Result,
-    STICKER_SIDE, animation, chosen, fit, webp,
+    AVATAR_SIDE, Error, Format, MAX_AVATAR, MAX_PREVIEW, MAX_THEIRS, PHOTO_SIDE, PREVIEW_SIDE,
+    Picture, Prepared, Result, STICKER_SIDE, Size, animation, chosen, fit, webp,
 };
 
 /// Makes a picture chosen by this device's owner ready to be sent. One that moves stays
-/// as it is, without what is hidden in it. Any other becomes a JPEG that is not too large.
-pub fn prepare(data: &[u8]) -> Result<Prepared> {
+/// as it is, without what is hidden in it. Any other becomes a JPEG of this size.
+pub fn prepare(data: &[u8], size: Size) -> Result<Prepared> {
     if let Some(prepared) = prepare_animation(data)? {
         return Ok(prepared);
     }
-    photo(&chosen::read(data)?)
+    photo(chosen::read(data)?, size)
 }
 
 /// The same from pixels, for the formats that only the system can read. Red, green, blue
 /// and alpha for each pixel, not multiplied.
-pub fn prepare_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepared> {
-    photo(&from_samples(width, height, 4, pixels)?)
+pub fn prepare_pixels(width: u32, height: u32, pixels: Vec<u8>, size: Size) -> Result<Prepared> {
+    photo(from_samples(width, height, 4, pixels)?, size)
 }
 
 /// Makes a sticker, which can be transparent and can move.
@@ -48,6 +48,33 @@ pub fn sticker_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepar
     still_sticker(from_samples(width, height, 4, pixels)?)
 }
 
+/// Makes the picture of a person: the middle of what was chosen, as a small square JPEG. Of
+/// one that moves, the first moment.
+pub fn avatar(data: &[u8]) -> Result<Prepared> {
+    square(chosen::read(data)?)
+}
+
+/// The same as [`prepare_pixels`] for the picture of a person.
+pub fn avatar_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Result<Prepared> {
+    square(from_samples(width, height, 4, pixels)?)
+}
+
+fn square(image: DynamicImage) -> Result<Prepared> {
+    let (width, height) = (image.width(), image.height());
+    let side = width.min(height);
+    let image = image.crop_imm((width - side) / 2, (height - side) / 2, side, side);
+    let image = on_white(shrink(image, AVATAR_SIDE));
+    Ok(Prepared {
+        format: Format::Jpeg,
+        animated: false,
+        width: image.width(),
+        height: image.height(),
+        reduced: false,
+        data: jpeg_within(&image, &[85, 70, 50, 30, 10], MAX_AVATAR)?.ok_or(Error::TooLarge)?,
+        preview: Vec::new(),
+    })
+}
+
 fn still_sticker(image: DynamicImage) -> Result<Prepared> {
     let image = shrink(image, STICKER_SIDE).into_rgba8();
     let mut data = Vec::new();
@@ -61,6 +88,7 @@ fn still_sticker(image: DynamicImage) -> Result<Prepared> {
         animated: false,
         width,
         height,
+        reduced: false,
         data,
         preview: preview(&DynamicImage::from(image))?,
     })
@@ -94,34 +122,60 @@ fn prepare_animation(data: &[u8]) -> Result<Option<Prepared>> {
         animated: true,
         width: first.width(),
         height: first.height(),
+        reduced: false,
         preview: preview(&first)?,
         data,
     }))
 }
 
-fn photo(image: &DynamicImage) -> Result<Prepared> {
-    let image = on_white(shrink(image.clone(), PHOTO_SIDE));
+fn photo(image: DynamicImage, size: Size) -> Result<Prepared> {
+    let before = (image.width(), image.height());
+    // What few pixels lose is not worth the bytes. Whoever asks for all of them wants more.
+    let (side, quality) = match size {
+        Size::Usual => (PHOTO_SIDE, 82),
+        Size::Full => (longest_readable(before), 92),
+    };
+    let image = on_white(shrink(image, side));
     Ok(Prepared {
         format: Format::Jpeg,
         animated: false,
         width: image.width(),
         height: image.height(),
-        data: jpeg(&image, 82)?,
+        reduced: image.dimensions() != before,
+        data: jpeg(&image, quality)?,
         preview: preview(&DynamicImage::from(image))?,
     })
+}
+
+/// The longest side that a picture with these proportions can have, for those who receive it.
+fn longest_readable((width, height): (u32, u32)) -> u32 {
+    let longest = width.max(height);
+    let pixels = u64::from(width) * u64::from(height);
+    let side = if pixels > MAX_THEIRS {
+        let scale = (MAX_THEIRS as f64 / pixels as f64).sqrt();
+        (f64::from(longest) * scale) as u32
+    } else {
+        longest
+    };
+    // A JPEG has two bytes for each side.
+    side.min(u16::MAX.into())
 }
 
 pub(crate) fn preview(image: &DynamicImage) -> Result<Vec<u8>> {
     let (width, height) = fit(image.width(), image.height(), PREVIEW_SIDE);
     let small = on_white(image.thumbnail_exact(width, height));
-    // Almost always the first is enough.
-    for quality in [50, 25, 10] {
-        let data = jpeg(&small, quality)?;
-        if data.len() <= MAX_PREVIEW {
-            return Ok(data);
+    Ok(jpeg_within(&small, &[50, 25, 10], MAX_PREVIEW)?.unwrap_or_default())
+}
+
+/// The first quality that takes no more than `max` bytes. Almost always it is the first.
+fn jpeg_within(image: &RgbImage, qualities: &[u8], max: usize) -> Result<Option<Vec<u8>>> {
+    for &quality in qualities {
+        let data = jpeg(image, quality)?;
+        if data.len() <= max {
+            return Ok(Some(data));
         }
     }
-    Ok(Vec::new())
+    Ok(None)
 }
 
 fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>> {

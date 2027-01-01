@@ -141,10 +141,42 @@ class RemoteTacita implements Tacita {
   Future<CodeInfo> readCode({required String text}) => _ask('readCode', [text]);
 
   @override
-  Future<String?> lastName() => _ask('lastName');
+  Future<Profile> profile() => _ask('profile');
 
   @override
-  Future<String?> lastRelay() => _ask('lastRelay');
+  Future<void> setProfileName({required String name}) =>
+      _ask('setProfileName', [name]);
+
+  @override
+  Future<void> setProfilePicture({required List<int> picture}) =>
+      _ask('setProfilePicture', [_bytes(picture)]);
+
+  @override
+  Future<void> setReceipts({required bool wanted}) =>
+      _ask('setReceipts', [wanted]);
+
+  @override
+  Future<Picture?> chatPicture({
+    required String chat,
+    required int side,
+  }) async {
+    final file = await _ask<Uint8List?>('chatPicture', [chat, side]);
+    return file == null ? null : preview(data: file, side: side);
+  }
+
+  @override
+  Future<List<KnownRelay>> relays() => _askList('relays');
+
+  @override
+  Future<void> addRelay({required String relay}) => _ask('addRelay', [relay]);
+
+  @override
+  Future<void> removeRelay({required String relay}) =>
+      _ask('removeRelay', [relay]);
+
+  @override
+  Future<void> preferRelay({required String relay}) =>
+      _ask('preferRelay', [relay]);
 
   @override
   Future<String?> company() => _ask('company');
@@ -159,6 +191,10 @@ class RemoteTacita implements Tacita {
   @override
   Future<Picture> picture({required int message, required int side}) async =>
       _read(await _ask('picture', [message, side]), side);
+
+  @override
+  Future<Picture> openOnce({required int message, required int side}) async =>
+      _read(await _ask('openOnce', [message, side]), side);
 
   @override
   Future<Animation?> animation({
@@ -192,16 +228,18 @@ class RemoteTacita implements Tacita {
   Future<Uint8List> sticker({required int id}) => _ask('sticker', [id]);
 
   @override
-  Future<Draft> prepare({required List<int> data, required bool sticker}) =>
-      _ask('prepare', [_bytes(data), sticker]);
+  Future<Draft> prepare({
+    required List<int> data,
+    required PictureUse purpose,
+  }) => _ask('prepare', [_bytes(data), purpose]);
 
   @override
   Future<Draft> preparePixels({
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
-  }) => _ask('preparePixels', [width, height, _bytes(pixels), sticker]);
+    required PictureUse purpose,
+  }) => _ask('preparePixels', [width, height, _bytes(pixels), purpose]);
 
   /// They must first be made smaller, which a page cannot do yet.
   @override
@@ -231,19 +269,104 @@ class RemoteTacita implements Tacita {
       _ask('checkGroupCalls', [chat]);
 
   @override
-  Future<void> send({required String chat, required String text}) =>
-      _ask('send', [chat, text]);
+  Future<void> send({
+    required String chat,
+    required String text,
+    required List<String> mentions,
+    int? answers,
+  }) => _ask('send', [chat, text, answers, mentions]);
+
+  @override
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  }) => _ask('sendPoll', [chat, question, options, multiple, answers]);
+
+  @override
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  }) => _ask('vote', [chat, message, choices]);
+
+  @override
+  Future<void> edit({
+    required String chat,
+    required int message,
+    required String text,
+  }) => _ask('edit', [chat, message, text]);
+
+  @override
+  Future<void> forward({required int message, required List<String> chats}) =>
+      _ask('forward', [message, chats]);
+
+  @override
+  Future<List<FoundMessage>> findMessages({
+    required String text,
+    String? chat,
+  }) => _askList('findMessages', [text, chat]);
+
+  @override
+  Future<void> setPlace({required String chat, required Place place}) =>
+      _ask('setPlace', [chat, place]);
+
+  // The file would be on the device. A page does not offer it.
+  @override
+  Future<String> backUp({
+    required String path,
+    required bool withFiles,
+  }) async => throw Problem.storage;
+
+  @override
+  Future<Restored> restore({required String path, required String key}) async =>
+      throw Problem.storage;
+
+  @override
+  Future<Draft> prepareDocument({
+    required String name,
+    required List<int> data,
+  }) => _ask('prepareDocument', [name, _bytes(data)]);
+
+  @override
+  Future<void> deleteMessage({
+    required String chat,
+    required int message,
+    required bool everywhere,
+  }) => _ask('deleteMessage', [chat, message, everywhere]);
+
+  @override
+  Future<void> react({
+    required String chat,
+    required int message,
+    required String emoji,
+  }) => _ask('react', [chat, message, emoji]);
+
+  @override
+  Future<void> mute({required String chat, int? until}) =>
+      _ask('mute', [chat, until]);
+
+  @override
+  Future<void> setLasting({required String chat, required int seconds}) =>
+      _ask('setLasting', [chat, seconds]);
 
   @override
   Future<void> sendFile({
     required String chat,
     required Draft draft,
     required String caption,
-  }) => _ask('sendFile', [chat, draft, caption]);
+    int? answers,
+    int? once,
+  }) => _ask('sendFile', [chat, draft, caption, answers, once]);
 
   @override
-  Future<void> sendSticker({required String chat, required int id}) =>
-      _ask('sendSticker', [chat, id]);
+  Future<void> sendSticker({
+    required String chat,
+    required int id,
+    int? answers,
+  }) => _ask('sendSticker', [chat, id, answers]);
 
   @override
   Future<void> fetchFile({required int message}) =>
@@ -323,6 +446,44 @@ class RemoteTacita implements Tacita {
   Future<void> deletePublicId() => _ask('deletePublicId');
 
   @override
+  Future<UserState> user() async => UserState.values.byName(await _ask('user'));
+
+  // These belong to the device.
+
+  @override
+  Future<RecoveryState> recovery() async => RecoveryState.unavailable;
+
+  @override
+  Future<String> createRecoveryKey() async => throw Problem.notFirstDevice;
+
+  @override
+  Future<void> recover({required String key}) async =>
+      throw Problem.deviceInUse;
+
+  @override
+  Future<GlobalRelay> globalRelay() async => const GlobalRelay(fixed: true);
+
+  @override
+  Future<void> setGlobalRelay({String? address}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<NicknameInfo> nickname() => _ask('nickname');
+
+  @override
+  Future<SearchResult> search({required String name}) => _ask('search', [name]);
+
+  @override
+  Future<void> takeNickname({required String name, required String relay}) =>
+      _ask('takeNickname', [name, relay]);
+
+  @override
+  Future<void> receiveNicknameHere() => _ask('receiveNicknameHere');
+
+  @override
+  Future<void> dropNickname() => _ask('dropNickname');
+
+  @override
   Future<void> becomeCompany({required String domain}) =>
       _ask('becomeCompany', [domain]);
 
@@ -382,6 +543,48 @@ class RemoteTacita implements Tacita {
   @override
   List<String> speaking() => const [];
 
+  // The devices of a person are linked from one another, and a page is not one of them.
+
+  @override
+  Future<List<OwnDevice>> devices() async => const [];
+
+  @override
+  Future<bool> isUnlinked() async => false;
+
+  @override
+  Future<String?> linkDigits() async => null;
+
+  @override
+  Future<List<NewDevice>> newDevices() async => const [];
+
+  @override
+  Future<DeviceCode> deviceCode({required String relay}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<void> hideDeviceCode() async {}
+
+  @override
+  Future<void> approveDevice({
+    required int id,
+    required String thisName,
+  }) async => throw Problem.notFirstDevice;
+
+  @override
+  Future<void> refuseDevice({required int id}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<void> unlinkDevice({required String id}) async =>
+      throw Problem.notFirstDevice;
+
+  @override
+  Future<String> linkTo({required String code, required String name}) async =>
+      throw Problem.deviceInUse;
+
+  @override
+  Future<void> cancelLink() async {}
+
   @override
   Future<void> startCall({required String chat, required bool video}) async =>
       throw Problem.noCalls;
@@ -392,6 +595,26 @@ class RemoteTacita implements Tacita {
   @override
   Future<void> hangUp() async {}
 
+  // The code is of the device. A page is closed by closing it.
+  @override
+  Future<AppLock?> appLock() async => null;
+
+  @override
+  Future<void> setAppCode({
+    required String code,
+    required AppLock lock,
+  }) async {}
+
+  @override
+  Future<void> setAppLock({required AppLock lock}) async {}
+
+  @override
+  Future<void> removeAppLock() async {}
+
+  @override
+  Future<CodeAnswer> tryAppCode({required String code}) async =>
+      const CodeAnswer(right: true);
+
   @override
   Future<void> muteCall({required bool muted}) async {}
 
@@ -399,7 +622,10 @@ class RemoteTacita implements Tacita {
   Future<void> filmCall({required bool filming}) async {}
 
   @override
-  Future<void> lookAtCall({required bool looking}) async {}
+  Future<void> lookAtCall({String? person, required int lane}) async {}
+
+  @override
+  Future<void> lookAway({required int lane}) async {}
 
   // So do the camera and the other pages.
   @override

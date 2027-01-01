@@ -46,7 +46,9 @@ which would stay on the disk without encryption. Saving one elsewhere is a choic
 the app says that it is then no longer protected.
 
 **Pictures are written again before leaving.** Photos become JPEG, at most 2048 pixels
-long. Only the pixels are copied, so place, date and device stay behind. Animations keep
+long, or as large as they are if the person asks: up to 16 million pixels, the most that
+any version of the app accepts from others. Either way only the pixels are copied, so place,
+date and device stay behind. Animations keep
 their frames and lose everything else.
 
 **What arrives is read in Rust,** by decoders that contain no unsafe code or, for JPEG,
@@ -58,6 +60,21 @@ many more, for chosen photos only. Voices and videos are another matter
 
 **The sender says what a file is, from a short list** in `media.rs`. Anything else is
 refused before any decoder sees it.
+
+### Documents
+
+*Added on 2026-12-30.*
+
+**Any file can be sent, and none is opened.** Tacita does not read a document, on either side:
+it can only be saved, after a warning, and never under a type that a system would open by itself.
+
+**It leaves as it is.** Cleaning every format is impossible, and cleaning a few would let people
+believe that all are. The app says that whatever is written inside, such as author and dates,
+goes with it.
+
+**Its name travels in the message,** where only those in the chat can read it. Each device makes
+it safe again on arrival: no folders, no invisible characters or changes of direction, at most 200
+bytes. The end, which says what the file is, is always shown apart.
 
 ### Stickers and GIFs
 

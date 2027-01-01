@@ -245,7 +245,9 @@ void main() {
   group('company mode', () {
     Future<FakeTacita> open(WidgetTester tester) async {
       final tacita = await start(tester);
-      await tap(tester, find.byTooltip('More'));
+      await tap(tester, find.byTooltip('Profile'));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+      await tester.pumpAndSettle();
       await tap(tester, find.text('Company mode'));
       return tacita;
     }

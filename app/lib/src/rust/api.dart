@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `change_group`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `guest`, `hex`, `introduce_on`, `keep_sticker`, `message`, `new`, `parse_domain`, `parse_invite`, `people`, `qr`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `called`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `tally`, `to_format`, `to_kind`, `unhex`, `with_client`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -32,6 +32,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Adds the sticker in a message to those kept.
   Future<void> addReceivedSticker({required int message});
 
+  /// Adds a relay to those to propose, if it answers.
+  Future<void> addRelay({required String relay});
+
   /// Adds a new sticker to those kept.
   Future<void> addSticker({required Draft draft});
 
@@ -41,6 +44,17 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Answers whoever is calling. The microphone must be allowed.
   Future<void> answerCall();
 
+  /// `None` if the app is never locked.
+  Future<AppLock?> appLock();
+
+  /// The digits are the same on both screens. `this_name` is what to call this device, if
+  /// it has no name yet.
+  Future<void> approveDevice({required int id, required String thisName});
+
+  /// Writes all the chats, encrypted, in a new file. Returns the key that opens it, which
+  /// must be shown now: it is not saved.
+  Future<String> backUp({required String path, required bool withFiles});
+
   /// Makes this the device of a company, if the domain names it. Asks the DNS.
   Future<void> becomeCompany({required String domain});
 
@@ -49,7 +63,13 @@ abstract class Tacita implements RustOpaqueInterface {
 
   Future<void> cancelGroupInvite({required String group, required String chat});
 
-  /// The most recent first.
+  /// Changes one's mind after [`Tacita::link_to`].
+  Future<void> cancelLink();
+
+  /// The picture of the other person, at most `side` pixels long.
+  Future<Picture?> chatPicture({required String chat, required int side});
+
+  /// Those above the others first, then the most recent.
   Future<List<ChatSummary>> chats();
 
   /// Finds out whether the calls of a group that seem to be going on are over. If so,
@@ -82,8 +102,13 @@ abstract class Tacita implements RustOpaqueInterface {
     required List<String> chats,
   });
 
-  /// Creates the public id. If there is one already, it stops working.
+  /// Creates the public id. If there is one already, it stops working, and the new one is
+  /// on the same relay if `relay` is empty. Of a user it is always on the global relay.
   Future<void> createPublicId({required String relay});
+
+  /// A new recovery key, to show once: nothing remembers it. The one from before stops
+  /// working.
+  Future<String> createRecoveryKey();
 
   /// The call of this moment, or the last one if it has ended. `None` if there has been
   /// none since the app started, or its chat has been deleted.
@@ -93,8 +118,34 @@ abstract class Tacita implements RustOpaqueInterface {
   /// are told as soon as possible.
   Future<void> deleteChat({required String chat});
 
+  /// Deletes a message from this person's devices or, with `everywhere`, asks those of
+  /// everyone else to delete it too. Only the author can do that.
+  Future<void> deleteMessage({
+    required String chat,
+    required int message,
+    required bool everywhere,
+  });
+
   /// Nobody can use the public id any more. The requests already here remain.
   Future<void> deletePublicId();
+
+  /// What another device must read to be of the same person. It works until
+  /// [`Tacita::hide_device_code`], and only with [`Tacita::approve_device`].
+  Future<DeviceCode> deviceCode({required String relay});
+
+  /// The devices of this device's owner. Empty if there is only this one.
+  Future<List<OwnDevice>> devices();
+
+  /// Anyone can take the nickname then. The public id remains, except on the global relay:
+  /// there this deletes the user.
+  Future<void> dropNickname();
+
+  /// Writes again a message of this device's owner, or what is below its file, for everyone.
+  Future<void> edit({
+    required String chat,
+    required int message,
+    required String text,
+  });
 
   /// Asks for a file that was not fetched alone, or tries again.
   Future<void> fetchFile({required int message});
@@ -105,12 +156,23 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Says whether this device's camera is on.
   Future<void> filmCall({required bool filming});
 
+  /// Finds the messages with these words, in one chat or in all: the most recent first, and
+  /// no more than a hundred.
+  Future<List<FoundMessage>> findMessages({required String text, String? chat});
+
   Future<void> forgetSticker({required int id});
+
+  /// Sends a message again in other chats. They are not told where it comes from.
+  Future<void> forward({required int message, required List<String> chats});
+
+  Future<GlobalRelay> globalRelay();
 
   Future<GroupInfo> group({required String group});
 
   /// Ends the call, or declines it.
   Future<void> hangUp();
+
+  Future<void> hideDeviceCode();
 
   /// Changes what the other person sees.
   Future<void> introduce({required String chat, required String yourName});
@@ -131,6 +193,9 @@ abstract class Tacita implements RustOpaqueInterface {
 
   Future<void> inviteToGroup({required String group, required String chat});
 
+  /// Whether the first device has removed this one. Then delete the database.
+  Future<bool> isUnlinked();
+
   /// Whether a file that this device's owner has chosen is a video.
   Future<bool> isVideo({required List<int> data});
 
@@ -138,20 +203,26 @@ abstract class Tacita implements RustOpaqueInterface {
   /// to use as that of a chat.
   Future<String> joinGroup({required String group, required String yourName});
 
-  /// The name used last to introduce oneself, to propose it again.
-  Future<String?> lastName();
-
-  /// The relay used last, to propose it again.
-  Future<String?> lastRelay();
-
   Future<void> leaveCompany();
 
   /// Links the page that shows this code, in place of the last one. Whoever is in front of
   /// it will do what the app answers to its messages.
   Stream<BrowserEvent> linkBrowser({required String code});
 
-  /// Says whether the other person's camera is on the screen. Without, nothing is sent.
-  Future<void> lookAtCall({required bool looking});
+  /// The digits to compare, while this device waits to be let in.
+  Future<String?> linkDigits();
+
+  /// Asks to be a device of whoever shows this code. `name` is what to call this one.
+  /// Returns the digits to compare.
+  Future<String> linkTo({required String code, required String name});
+
+  /// The camera of someone is on the screen: until then nothing arrives from it. `person`
+  /// is as in [`CallPerson::id`], or missing in a call between two. What arrives is taken
+  /// from `lane`, a number never used before.
+  Future<void> lookAtCall({String? person, required int lane});
+
+  /// It is no longer there.
+  Future<void> lookAway({required int lane});
 
   /// Call it when every message of a chat has been on the screen.
   Future<void> markRead({required String chat});
@@ -165,23 +236,54 @@ abstract class Tacita implements RustOpaqueInterface {
     required int limit,
   });
 
+  /// Stops telling of what arrives in a chat until a time, in seconds since 1970, or starts
+  /// again.
+  Future<void> mute({required String chat, int? until});
+
   /// The others hear silence. In a group they also see why.
   Future<void> muteCall({required bool muted});
 
+  /// Those who have read the code.
+  Future<List<NewDevice>> newDevices();
+
+  /// The nickname of this person, and where a new one would be.
+  Future<NicknameInfo> nickname();
+
   /// Opens the database at `path`, creating it if missing. `key` is 32 random
-  /// bytes kept by the system.
-  static Future<Tacita> open({required String path, required List<int> key}) =>
-      RustLib.instance.api.crateApiTacitaOpen(path: path, key: key);
+  /// bytes kept by the system. `global` is where people register, if not on the relay that
+  /// comes with the app.
+  static Future<Tacita> open({
+    required String path,
+    required List<int> key,
+    String? global,
+  }) => RustLib.instance.api.crateApiTacitaOpen(
+    path: path,
+    key: key,
+    global: global,
+  );
 
   /// Chooses whether everyone can add people, or only administrators.
   Future<void> openGroup({required String group, required bool open});
 
+  /// Opens a photo that can be opened once, at most `side` pixels long. From here on it
+  /// exists only in what this returns.
+  Future<Picture> openOnce({required int message, required int side});
+
   /// The picture in a message, at most `side` pixels long. If it moves, its first moment.
   Future<Picture> picture({required int message, required int side});
 
+  /// Proposes this relay before the others.
+  Future<void> preferRelay({required String relay});
+
   /// Makes a picture that this device's owner has chosen ready to be sent: a photo or,
   /// if it moves, an animation, or a sticker.
-  Future<Draft> prepare({required List<int> data, required bool sticker});
+  Future<Draft> prepare({required List<int> data, required PictureUse purpose});
+
+  /// Makes any file ready to be sent, as it is.
+  Future<Draft> prepareDocument({
+    required String name,
+    required List<int> data,
+  });
 
   /// The same for a picture that only the system can read. `pixels` has red, green, blue
   /// and alpha for each, not multiplied.
@@ -189,7 +291,7 @@ abstract class Tacita implements RustOpaqueInterface {
     required int width,
     required int height,
     required List<int> pixels,
-    required bool sticker,
+    required PictureUse purpose,
   });
 
   /// Makes a video ready to be sent. The system has read `moment`, at its full size, and
@@ -217,11 +319,20 @@ abstract class Tacita implements RustOpaqueInterface {
     required int side,
   });
 
+  Future<Profile> profile();
+
   /// The text that lets anyone write to this device, if there is one.
   Future<String?> publicId();
 
   /// The same as [`Tacita::public_id`], for a camera.
   Future<QrCode?> publicIdQr();
+
+  /// Puts an emoji on a message, or takes it off if it is empty.
+  Future<void> react({
+    required String chat,
+    required int message,
+    required String emoji,
+  });
 
   /// Reads what a page shows in order to be linked. Returns the host of its relay, which
   /// must be one that this device uses.
@@ -230,14 +341,32 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Reads an invite or a public id, also from the message that it came with.
   Future<CodeInfo> readCode({required String text});
 
+  /// From now on this device receives the requests, and not another of this person.
+  Future<void> receiveNicknameHere();
+
+  /// Becomes the user that a recovery key is of. Only for a device without chats.
+  Future<void> recover({required String key});
+
+  Future<RecoveryState> recovery();
+
   /// Looks for messages right now. Call it when the app returns to the screen.
   Future<void> refresh();
+
+  Future<void> refuseDevice({required int id});
 
   /// Deletes a request without telling who sent it. If `block` is set, they cannot send
   /// another.
   Future<void> refuseRequest({required int id, required bool block});
 
+  /// The relays to propose for new chats, the preferred one first.
+  Future<List<KnownRelay>> relays();
+
+  Future<void> removeAppLock();
+
   Future<void> removeFromGroup({required String group, required String member});
+
+  /// No longer proposes a relay. The chats that are there go on.
+  Future<void> removeRelay({required String relay});
 
   /// Changes what this device's owner calls the other person.
   Future<void> rename({required String chat, required String name});
@@ -258,6 +387,9 @@ abstract class Tacita implements RustOpaqueInterface {
   /// first.
   Future<List<ContactRequest>> requests();
 
+  /// Brings back the chats of such a file, to be read.
+  Future<Restored> restore({required String path, required String key});
+
   /// Looks for a QR code in a camera image and returns its text. `luma` holds one
   /// brightness byte per pixel, in rows that start every `stride` bytes.
   Future<String?> scan({
@@ -267,16 +399,54 @@ abstract class Tacita implements RustOpaqueInterface {
     required int stride,
   });
 
-  /// If the other person has not joined yet, the text leaves as soon as they do.
-  Future<void> send({required String chat, required String text});
+  /// Looks for a nickname on the global relay or, if there is none, on all those that this
+  /// device knows.
+  Future<SearchResult> search({required String name});
 
+  /// If the other person has not joined yet, the text leaves as soon as they do. `answers`
+  /// is the [`ChatMessage::number`] of the message that it answers, if any, and `mentions`
+  /// has the [`GroupMember::id`] of those whom it calls by name.
+  Future<void> send({
+    required String chat,
+    required String text,
+    int? answers,
+    required List<String> mentions,
+  });
+
+  /// `answers` is as in [`Tacita::send`], and `once` as in [`ChatFile::once`]: only for a
+  /// photo without a caption.
   Future<void> sendFile({
     required String chat,
     required Draft draft,
     required String caption,
+    int? answers,
+    int? once,
   });
 
-  Future<void> sendSticker({required String chat, required int id});
+  /// Asks a question to everyone in a chat, with 2 to 12 different answers. `answers` as in
+  /// [`Tacita::send`].
+  Future<void> sendPoll({
+    required String chat,
+    required String question,
+    required List<String> options,
+    required bool multiple,
+    int? answers,
+  });
+
+  Future<void> sendSticker({
+    required String chat,
+    required int id,
+    int? answers,
+  });
+
+  /// Chooses the code that opens the app, in place of the one before.
+  Future<void> setAppCode({required String code, required AppLock lock});
+
+  /// Changes the rest, but not the code.
+  Future<void> setAppLock({required AppLock lock});
+
+  /// Chooses the global relay if it answers, or none.
+  Future<void> setGlobalRelay({String? address});
 
   Future<void> setGroupAdmin({
     required String group,
@@ -288,6 +458,23 @@ abstract class Tacita implements RustOpaqueInterface {
   /// that in the background it uses the battery sparingly.
   Future<void> setIdle({required bool idle});
 
+  /// Chooses how many seconds the next messages of a chat last, for everyone in it, or zero
+  /// for ever. In a group only an administrator can.
+  Future<void> setLasting({required String chat, required int seconds});
+
+  /// Puts a chat above the others, away, or back among them.
+  Future<void> setPlace({required String chat, required Place place});
+
+  /// Changes the name, also in the chats that had the one of before.
+  Future<void> setProfileName({required String name});
+
+  /// Changes the picture to one made for [`PictureUse::Profile`], or removes it if it is
+  /// empty.
+  Future<void> setProfilePicture({required List<int> picture});
+
+  /// Chooses whether to tell the others that their messages have arrived.
+  Future<void> setReceipts({required bool wanted});
+
   /// Notes whether this device's owner has compared the codes with the other person.
   Future<void> setVerified({required String chat, required bool verified});
 
@@ -297,7 +484,7 @@ abstract class Tacita implements RustOpaqueInterface {
 
   /// Calls the other person, or enters the call of a group, starting it if there is none.
   /// What follows arrives as [`AppUpdate::Call`]. With `video` they are told that this
-  /// camera is on: groups have no pictures.
+  /// camera is on, unless it is a group: there it is seen by those who come.
   Future<void> startCall({required String chat, required bool video});
 
   Future<Uint8List> sticker({required int id});
@@ -305,13 +492,55 @@ abstract class Tacita implements RustOpaqueInterface {
   /// The stickers kept on this device, the last used first.
   Future<List<Sticker>> stickers();
 
+  /// Takes a nickname, and gives back the one from before. `relay` counts only if
+  /// [`NicknameInfo::host`] is missing. It creates the public id if there is none.
+  Future<void> takeNickname({required String name, required String relay});
+
   /// Sends a message to the page. Those sent while it is away are lost. Not in the
   /// background, so that they leave in order.
   void tellBrowser({required List<int> message});
 
+  /// Whether this is the code that opens the app.
+  Future<CodeAnswer> tryAppCode({required String code});
+
+  /// Takes a device out of every chat, and tells it to delete everything.
+  Future<void> unlinkDevice({required String id});
+
   /// Listen once. The first update comes at once: read everything when it arrives,
   /// and no change is missed.
   Stream<AppUpdate> updates();
+
+  Future<UserState> user();
+
+  /// Chooses among the answers of a poll, by their places, instead of what was chosen
+  /// before. None at all takes it back.
+  Future<void> vote({
+    required String chat,
+    required int message,
+    required List<int> choices,
+  });
+}
+
+/// When the app locks, and what opens it besides a code.
+class AppLock {
+  /// After how many seconds without its owner. Zero as soon as they leave.
+  final int after;
+
+  /// Whether it is enough that the system recognises them, for example by a fingerprint.
+  final bool system;
+
+  const AppLock({required this.after, required this.system});
+
+  @override
+  int get hashCode => after.hashCode ^ system.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppLock &&
+          runtimeType == other.runtimeType &&
+          after == other.after &&
+          system == other.system;
 }
 
 /// Something changed: read again what is on the screen.
@@ -329,6 +558,9 @@ enum AppUpdate {
 
   /// The call: see [`Tacita::current_call`].
   call,
+
+  /// The first device has removed this one: nothing here should remain.
+  unlinked,
 }
 
 /// From the browser that shows the chats of this device. See ADR 0033.
@@ -390,11 +622,14 @@ class CallInfo {
   /// The other person's camera is on. While it rings, it will be.
   final bool films;
 
-  /// The other app can receive pictures. Known only while talking.
+  /// The other app can receive pictures. Known only while talking, and not in a group.
   final bool sees;
 
   /// Who else is in the call, if it is of a group.
   final List<CallPerson>? people;
+
+  /// Why this device cannot film now, in a group.
+  final NoCamera? noCamera;
 
   /// Why it could not start.
   final Problem? problem;
@@ -408,6 +643,7 @@ class CallInfo {
     required this.films,
     required this.sees,
     this.people,
+    this.noCamera,
     this.problem,
   });
 
@@ -421,6 +657,7 @@ class CallInfo {
       films.hashCode ^
       sees.hashCode ^
       people.hashCode ^
+      noCamera.hashCode ^
       problem.hashCode;
 
   @override
@@ -436,6 +673,7 @@ class CallInfo {
           films == other.films &&
           sees == other.sees &&
           people == other.people &&
+          noCamera == other.noCamera &&
           problem == other.problem;
 }
 
@@ -448,10 +686,27 @@ class CallPerson {
   final String name;
   final bool muted;
 
-  const CallPerson({required this.id, required this.name, required this.muted});
+  /// Their camera is on.
+  final bool films;
+
+  /// It is on the screen, but this network is too slow for it now.
+  final bool paused;
+
+  const CallPerson({
+    required this.id,
+    required this.name,
+    required this.muted,
+    required this.films,
+    required this.paused,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ muted.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      muted.hashCode ^
+      films.hashCode ^
+      paused.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -460,7 +715,9 @@ class CallPerson {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          muted == other.muted;
+          muted == other.muted &&
+          films == other.films &&
+          paused == other.paused;
 }
 
 enum CallPhase {
@@ -480,9 +737,15 @@ enum CallPhase {
 
   /// See `problem`.
   failed,
+
+  /// Answered or declined on another device of this device's owner.
+  elsewhere,
 }
 
 class ChatFile {
+  /// Of a document, safe to show and to save under. Empty for the others.
+  final String name;
+
   /// To pass to the methods about files.
   final int message;
   final FileKind kind;
@@ -506,7 +769,12 @@ class ChatFile {
   /// over time, from 0 to 255.
   final Uint8List preview;
 
+  /// Set if it can be opened only once, with [`Tacita::open_once`]: for how many seconds,
+  /// or zero until it is closed.
+  final int? once;
+
   const ChatFile({
+    required this.name,
     required this.message,
     required this.kind,
     required this.format,
@@ -517,10 +785,12 @@ class ChatFile {
     required this.duration,
     required this.size,
     required this.preview,
+    this.once,
   });
 
   @override
   int get hashCode =>
+      name.hashCode ^
       message.hashCode ^
       kind.hashCode ^
       format.hashCode ^
@@ -530,13 +800,15 @@ class ChatFile {
       height.hashCode ^
       duration.hashCode ^
       size.hashCode ^
-      preview.hashCode;
+      preview.hashCode ^
+      once.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ChatFile &&
           runtimeType == other.runtimeType &&
+          name == other.name &&
           message == other.message &&
           kind == other.kind &&
           format == other.format &&
@@ -546,10 +818,20 @@ class ChatFile {
           height == other.height &&
           duration == other.duration &&
           size == other.size &&
-          preview == other.preview;
+          preview == other.preview &&
+          once == other.once;
 }
 
 class ChatMessage {
+  /// Identifies it on this device. Negative if it waits for the other person to join.
+  final int number;
+
+  /// Whether the others know it by a name, so that it can be answered and all the rest.
+  final bool known;
+
+  /// What it answers.
+  final Quote? quote;
+
   /// Empty for events and invites. With a file, what the sender wrote below it.
   final String text;
 
@@ -563,6 +845,39 @@ class ChatMessage {
   final GroupInvite? invite;
   final ChatFile? file;
 
+  /// The message is a question, and these are the answers to choose from.
+  final Poll? poll;
+
+  /// It was a photo that could be opened once, and this is all that remains of it.
+  final bool spent;
+
+  /// It comes from a later version of the app, and this one cannot show it.
+  final bool later;
+
+  /// Its author has deleted it, and this is all that remains.
+  final bool deleted;
+
+  /// Its author has changed it.
+  final bool edited;
+
+  /// Until when it can be edited, in seconds since 1970. `None` if it never could.
+  final int? editableUntil;
+
+  /// Whoever sent it had received it in another chat.
+  final bool forwarded;
+
+  /// The names that follow a `@` in the text and are of members of the group.
+  final List<String> mentions;
+
+  /// Whether one of them is this device's owner.
+  final bool mentionsYou;
+
+  /// How many seconds it can be read before it disappears, or zero for ever.
+  final int lasting;
+
+  /// The most frequent first.
+  final List<Reaction> reactions;
+
   /// A call, instead of a message.
   final PastCall? call;
 
@@ -573,33 +888,67 @@ class ChatMessage {
   /// Not yet with the relay.
   final bool waiting;
 
+  /// Whether the other person's device has said that it has it. `None` if nobody will say
+  /// it, as in groups.
+  final bool? arrived;
+
   /// Seconds since 1970, by this device's clock.
   final int time;
 
   const ChatMessage({
+    required this.number,
+    required this.known,
+    this.quote,
     required this.text,
     this.author,
     this.event,
     this.invite,
     this.file,
+    this.poll,
+    required this.spent,
+    required this.later,
+    required this.deleted,
+    required this.edited,
+    this.editableUntil,
+    required this.forwarded,
+    required this.mentions,
+    required this.mentionsYou,
+    required this.lasting,
+    required this.reactions,
     this.call,
     this.groupCall,
     required this.outgoing,
     required this.waiting,
+    this.arrived,
     required this.time,
   });
 
   @override
   int get hashCode =>
+      number.hashCode ^
+      known.hashCode ^
+      quote.hashCode ^
       text.hashCode ^
       author.hashCode ^
       event.hashCode ^
       invite.hashCode ^
       file.hashCode ^
+      poll.hashCode ^
+      spent.hashCode ^
+      later.hashCode ^
+      deleted.hashCode ^
+      edited.hashCode ^
+      editableUntil.hashCode ^
+      forwarded.hashCode ^
+      mentions.hashCode ^
+      mentionsYou.hashCode ^
+      lasting.hashCode ^
+      reactions.hashCode ^
       call.hashCode ^
       groupCall.hashCode ^
       outgoing.hashCode ^
       waiting.hashCode ^
+      arrived.hashCode ^
       time.hashCode;
 
   @override
@@ -607,15 +956,30 @@ class ChatMessage {
       identical(this, other) ||
       other is ChatMessage &&
           runtimeType == other.runtimeType &&
+          number == other.number &&
+          known == other.known &&
+          quote == other.quote &&
           text == other.text &&
           author == other.author &&
           event == other.event &&
           invite == other.invite &&
           file == other.file &&
+          poll == other.poll &&
+          spent == other.spent &&
+          later == other.later &&
+          deleted == other.deleted &&
+          edited == other.edited &&
+          editableUntil == other.editableUntil &&
+          forwarded == other.forwarded &&
+          mentions == other.mentions &&
+          mentionsYou == other.mentionsYou &&
+          lasting == other.lasting &&
+          reactions == other.reactions &&
           call == other.call &&
           groupCall == other.groupCall &&
           outgoing == other.outgoing &&
           waiting == other.waiting &&
+          arrived == other.arrived &&
           time == other.time;
 }
 
@@ -663,8 +1027,32 @@ class ChatSummary {
   /// This device is a company's, and can write only after the other side does.
   final bool mustWait;
 
+  /// Which picture of the other person to show, if there is one. It changes with the
+  /// picture: see [`Tacita::chat_picture`].
+  final String? picture;
+
   /// How many messages nobody has looked at yet.
   final int unread;
+
+  /// Whether anything has come from the other person. If not, someone else may have used
+  /// the invite before.
+  final bool answered;
+
+  /// Until when not to tell of what arrives, in seconds since 1970, if it is muted.
+  final int? mutedUntil;
+
+  /// How many seconds the messages written now last, or zero for ever.
+  final int lasting;
+  final Place place;
+
+  /// Whether something not yet looked at mentions this device's owner.
+  final bool mentioned;
+
+  /// Set until [`Tacita::mark_read`].
+  final Revised? revised;
+
+  /// It comes from a copy, and can only be read.
+  final bool restored;
   final ChatMessage? last;
 
   const ChatSummary({
@@ -678,7 +1066,15 @@ class ChatSummary {
     required this.state,
     required this.blocked,
     required this.mustWait,
+    this.picture,
     required this.unread,
+    required this.answered,
+    this.mutedUntil,
+    required this.lasting,
+    required this.place,
+    required this.mentioned,
+    this.revised,
+    required this.restored,
     this.last,
   });
 
@@ -694,7 +1090,15 @@ class ChatSummary {
       state.hashCode ^
       blocked.hashCode ^
       mustWait.hashCode ^
+      picture.hashCode ^
       unread.hashCode ^
+      answered.hashCode ^
+      mutedUntil.hashCode ^
+      lasting.hashCode ^
+      place.hashCode ^
+      mentioned.hashCode ^
+      revised.hashCode ^
+      restored.hashCode ^
       last.hashCode;
 
   @override
@@ -712,23 +1116,49 @@ class ChatSummary {
           state == other.state &&
           blocked == other.blocked &&
           mustWait == other.mustWait &&
+          picture == other.picture &&
           unread == other.unread &&
+          answered == other.answered &&
+          mutedUntil == other.mutedUntil &&
+          lasting == other.lasting &&
+          place == other.place &&
+          mentioned == other.mentioned &&
+          revised == other.revised &&
+          restored == other.restored &&
           last == other.last;
+}
+
+/// What the app answers to a code.
+class CodeAnswer {
+  final bool right;
+
+  /// Too many were wrong: until when none is looked at, in seconds since 1970.
+  final int? waitUntil;
+
+  const CodeAnswer({required this.right, this.waitUntil});
+
+  @override
+  int get hashCode => right.hashCode ^ waitUntil.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodeAnswer &&
+          runtimeType == other.runtimeType &&
+          right == other.right &&
+          waitUntil == other.waitUntil;
 }
 
 /// What is known of an invite, or of a public id, before using it.
 class CodeInfo {
   /// The host that will see this device's IP address.
   final String host;
+  final CodeKind kind;
 
-  /// Whether it is a public id: pass it to [`Tacita::request`], and not to
-  /// [`Tacita::accept`].
-  final bool public;
-
-  const CodeInfo({required this.host, required this.public});
+  const CodeInfo({required this.host, required this.kind});
 
   @override
-  int get hashCode => host.hashCode ^ public.hashCode;
+  int get hashCode => host.hashCode ^ kind.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -736,7 +1166,18 @@ class CodeInfo {
       other is CodeInfo &&
           runtimeType == other.runtimeType &&
           host == other.host &&
-          public == other.public;
+          kind == other.kind;
+}
+
+enum CodeKind {
+  /// For [`Tacita::accept`].
+  invite,
+
+  /// For [`Tacita::request`].
+  publicId,
+
+  /// For [`Tacita::link_to`]: it is shown by a device of the same person.
+  device,
 }
 
 class Company {
@@ -803,6 +1244,25 @@ class ContactRequest {
           seen == other.seen;
 }
 
+/// What the first device shows to let another one in.
+class DeviceCode {
+  final String text;
+  final QrCode? qr;
+
+  const DeviceCode({required this.text, this.qr});
+
+  @override
+  int get hashCode => text.hashCode ^ qr.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeviceCode &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          qr == other.qr;
+}
+
 /// What the owner of a domain must publish in the DNS.
 class DnsRecord {
   final String name;
@@ -829,6 +1289,12 @@ class Draft {
   final int width;
   final int height;
   final int duration;
+
+  /// Whether it was a photo with more pixels, which [`PictureUse::FullPhoto`] keeps.
+  final bool reduced;
+
+  /// As in [`ChatFile::name`].
+  final String name;
   final Uint8List preview;
   final Uint8List data;
 
@@ -838,6 +1304,8 @@ class Draft {
     required this.width,
     required this.height,
     required this.duration,
+    required this.reduced,
+    required this.name,
     required this.preview,
     required this.data,
   });
@@ -849,6 +1317,8 @@ class Draft {
       width.hashCode ^
       height.hashCode ^
       duration.hashCode ^
+      reduced.hashCode ^
+      name.hashCode ^
       preview.hashCode ^
       data.hashCode;
 
@@ -862,11 +1332,13 @@ class Draft {
           width == other.width &&
           height == other.height &&
           duration == other.duration &&
+          reduced == other.reduced &&
+          name == other.name &&
           preview == other.preview &&
           data == other.data;
 }
 
-enum FileFormat { jpeg, png, gif, webp, mp4, m4A, ogg }
+enum FileFormat { jpeg, png, gif, webp, mp4, m4A, ogg, unknown }
 
 enum FileKind {
   photo,
@@ -879,6 +1351,9 @@ enum FileKind {
 
   /// A short video, shown as a circle.
   videoNote,
+
+  /// Any file, which Tacita keeps and never opens.
+  document,
 }
 
 enum FileState {
@@ -891,6 +1366,59 @@ enum FileState {
 
   /// No longer on the relay. It can be asked for again.
   gone,
+}
+
+/// A message found by what it says.
+class FoundMessage {
+  final String chat;
+  final ChatMessage message;
+
+  const FoundMessage({required this.chat, required this.message});
+
+  @override
+  int get hashCode => chat.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundMessage &&
+          runtimeType == other.runtimeType &&
+          chat == other.chat &&
+          message == other.message;
+}
+
+class FoundPerson {
+  final String host;
+
+  /// To pass to [`Tacita::request`].
+  final String code;
+
+  /// Whether it is this person.
+  final bool own;
+
+  /// The chat with them, or the request, if there is one.
+  final String? chat;
+
+  const FoundPerson({
+    required this.host,
+    required this.code,
+    required this.own,
+    this.chat,
+  });
+
+  @override
+  int get hashCode =>
+      host.hashCode ^ code.hashCode ^ own.hashCode ^ chat.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundPerson &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          code == other.code &&
+          own == other.own &&
+          chat == other.chat;
 }
 
 class Frame {
@@ -913,6 +1441,28 @@ class Frame {
           duration == other.duration;
 }
 
+/// Where people register.
+class GlobalRelay {
+  /// `None` if there is none.
+  final String? address;
+
+  /// It came with the app, and nobody can choose another.
+  final bool fixed;
+
+  const GlobalRelay({this.address, required this.fixed});
+
+  @override
+  int get hashCode => address.hashCode ^ fixed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlobalRelay &&
+          runtimeType == other.runtimeType &&
+          address == other.address &&
+          fixed == other.fixed;
+}
+
 /// Its author is that of the message.
 class GroupEvent {
   final GroupEventKind kind;
@@ -925,16 +1475,24 @@ class GroupEvent {
   /// The new name, if the group was renamed.
   final String name;
 
+  /// As in [`ChatSummary::lasting`], if this has changed.
+  final int lasting;
+
   const GroupEvent({
     required this.kind,
     this.person,
     required this.aboutYou,
     required this.name,
+    required this.lasting,
   });
 
   @override
   int get hashCode =>
-      kind.hashCode ^ person.hashCode ^ aboutYou.hashCode ^ name.hashCode;
+      kind.hashCode ^
+      person.hashCode ^
+      aboutYou.hashCode ^
+      name.hashCode ^
+      lasting.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -944,7 +1502,8 @@ class GroupEvent {
           kind == other.kind &&
           person == other.person &&
           aboutYou == other.aboutYou &&
-          name == other.name;
+          name == other.name &&
+          lasting == other.lasting;
 }
 
 enum GroupEventKind {
@@ -961,6 +1520,13 @@ enum GroupEventKind {
   /// Everyone can add people, or only administrators.
   opened,
   restricted,
+
+  /// Someone reads with one device more, or less.
+  deviceAdded,
+  deviceRemoved,
+
+  /// The next messages disappear after some time, or no longer.
+  timed,
 }
 
 /// A chat with someone who is not in the group.
@@ -1071,6 +1637,10 @@ class GroupMember {
   /// How they introduce themselves, if it is not `name`.
   final String? theirName;
 
+  /// What to write after a `@` to call them. Never the name of the chat with them, which
+  /// the others would read.
+  final String mention;
+
   /// Whether there is a chat with them on this device.
   final bool known;
 
@@ -1083,6 +1653,7 @@ class GroupMember {
     required this.id,
     required this.name,
     this.theirName,
+    required this.mention,
     required this.known,
     required this.verified,
     required this.you,
@@ -1094,6 +1665,7 @@ class GroupMember {
       id.hashCode ^
       name.hashCode ^
       theirName.hashCode ^
+      mention.hashCode ^
       known.hashCode ^
       verified.hashCode ^
       you.hashCode ^
@@ -1107,10 +1679,160 @@ class GroupMember {
           id == other.id &&
           name == other.name &&
           theirName == other.theirName &&
+          mention == other.mention &&
           known == other.known &&
           verified == other.verified &&
           you == other.you &&
           admin == other.admin;
+}
+
+/// A relay to propose for new chats.
+class KnownRelay {
+  /// To pass to the methods that need a relay.
+  final String address;
+  final String host;
+
+  /// How many chats of this device are there.
+  final int chats;
+
+  /// Whether it is the one where people register. It cannot be removed.
+  final bool global;
+
+  const KnownRelay({
+    required this.address,
+    required this.host,
+    required this.chats,
+    required this.global,
+  });
+
+  @override
+  int get hashCode =>
+      address.hashCode ^ host.hashCode ^ chats.hashCode ^ global.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KnownRelay &&
+          runtimeType == other.runtimeType &&
+          address == other.address &&
+          host == other.host &&
+          chats == other.chats &&
+          global == other.global;
+}
+
+/// A device that has read the code and waits for a yes.
+class NewDevice {
+  /// To pass to the methods that answer.
+  final int id;
+
+  /// What it says it is called.
+  final String name;
+
+  /// The same must be on its screen.
+  final String digits;
+
+  /// It has had a yes, and is entering.
+  final bool approved;
+
+  const NewDevice({
+    required this.id,
+    required this.name,
+    required this.digits,
+    required this.approved,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ digits.hashCode ^ approved.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewDevice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          digits == other.digits &&
+          approved == other.approved;
+}
+
+/// The nickname of this person. See ADR 0040.
+class NicknameInfo {
+  /// Without the `@`. `None` if there is none.
+  final String? name;
+
+  /// The relay where it is, or where a new one has to be. `None` if one can choose.
+  final String? host;
+
+  /// Whether this is the device that receives the requests.
+  final bool here;
+
+  /// Whether someone else has it now.
+  final bool lost;
+
+  const NicknameInfo({
+    this.name,
+    this.host,
+    required this.here,
+    required this.lost,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ host.hashCode ^ here.hashCode ^ lost.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NicknameInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          host == other.host &&
+          here == other.here &&
+          lost == other.lost;
+}
+
+/// Why nobody can see this device's camera.
+enum NoCamera {
+  /// Too many others are on.
+  tooMany,
+
+  /// The relay must be updated.
+  oldRelay,
+}
+
+/// One of the devices of this device's owner.
+class OwnDevice {
+  /// To pass to [`Tacita::unlink_device`].
+  final String id;
+  final String name;
+
+  /// Whether it is the one that adds and removes the others.
+  final bool first;
+
+  /// Whether it is this one.
+  final bool this_;
+
+  const OwnDevice({
+    required this.id,
+    required this.name,
+    required this.first,
+    required this.this_,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ first.hashCode ^ this_.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnDevice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          first == other.first &&
+          this_ == other.this_;
 }
 
 /// A call in the history.
@@ -1181,6 +1903,85 @@ class Picture {
           pixels == other.pixels;
 }
 
+/// What a picture is chosen for.
+enum PictureUse {
+  /// As large as a screen needs.
+  photo,
+
+  /// As large as it is, or as the others can read.
+  fullPhoto,
+  sticker,
+
+  /// Small and square, to pass to [`Tacita::set_profile_picture`].
+  profile,
+}
+
+/// Where a chat is in the list.
+enum Place { listed, pinned, archived }
+
+/// The answers to a question. The question is [`ChatMessage::text`].
+class Poll {
+  final List<PollOption> options;
+
+  /// Whether each person can choose more than one.
+  final bool multiple;
+
+  /// How many have chosen something.
+  final int voters;
+
+  const Poll({
+    required this.options,
+    required this.multiple,
+    required this.voters,
+  });
+
+  @override
+  int get hashCode => options.hashCode ^ multiple.hashCode ^ voters.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Poll &&
+          runtimeType == other.runtimeType &&
+          options == other.options &&
+          multiple == other.multiple &&
+          voters == other.voters;
+}
+
+class PollOption {
+  final String text;
+
+  /// How many have chosen it.
+  final int count;
+
+  /// Whether this device's owner has.
+  final bool yours;
+
+  /// In a group, who the others are.
+  final List<String> people;
+
+  const PollOption({
+    required this.text,
+    required this.count,
+    required this.yours,
+    required this.people,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^ count.hashCode ^ yours.hashCode ^ people.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PollOption &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          count == other.count &&
+          yours == other.yours &&
+          people == other.people;
+}
+
 /// What went wrong, in the terms of someone using the app.
 enum Problem {
   invalidRelay,
@@ -1204,8 +2005,17 @@ enum Problem {
   /// Broken, or of a kind that is not known.
   badPicture,
 
+  /// There is nothing in the document.
+  emptyFile,
+
   /// Not on this device, or no longer.
   noFile,
+
+  /// The message is from before messages could be answered.
+  cannotAnswer,
+
+  /// Those who have read the message count on what it says.
+  tooLate,
 
   /// The other side has deleted the chat.
   chatClosed,
@@ -1238,6 +2048,12 @@ enum Problem {
   /// A company must wait for the other person to write.
   mustWait,
 
+  /// Someone in the group has a version of the app that is too old for this.
+  oldMembers,
+
+  /// The code that opens the app has from 4 to 32 digits.
+  invalidCode,
+
   /// There is already a chat with this person, or a request to them.
   alreadyTalking,
 
@@ -1250,14 +2066,75 @@ enum Problem {
   /// There is already a call.
   inCall,
 
+  /// Someone else has this nickname on that relay.
+  nicknameTaken,
+
+  /// Too short, too long, or with characters that a nickname cannot have.
+  invalidNickname,
+
+  /// Too short, too long, or with a mistake.
+  invalidRecovery,
+
+  /// Of a user who was deleted, or not the last one made, or for another global relay.
+  unknownRecovery,
+
+  /// There is no user on the global relay.
+  noUser,
+
+  /// Only the first device of a person adds and removes the others.
+  notFirstDevice,
+  tooManyDevices,
+
+  /// It has chats already, so it cannot become the device of someone else.
+  deviceInUse,
+
   /// The key does not open the database.
   locked,
 
   /// Written by a later version of the app.
   newerDatabase,
 
+  /// The key is not of this copy of the chats, or the file is something else.
+  wrongBackupKey,
+
+  /// Something is missing in this copy of the chats.
+  damagedBackup,
+
+  /// This copy of the chats was made by a later version of the app.
+  newerBackup,
+
   /// This device could not save or read, for example because its disk is full.
   storage,
+}
+
+/// How this device's owner presents themselves in new chats, and in those with this name.
+class Profile {
+  /// May be empty.
+  final String name;
+
+  /// A JPEG, or empty. Nobody sees it without a name.
+  final Uint8List picture;
+
+  /// Whether to tell the others that their messages have arrived.
+  final bool receipts;
+
+  const Profile({
+    required this.name,
+    required this.picture,
+    required this.receipts,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ picture.hashCode ^ receipts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Profile &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          picture == other.picture &&
+          receipts == other.receipts;
 }
 
 /// A QR code to draw: `size` rows of `size` squares. Leave a border as wide as
@@ -1288,15 +2165,153 @@ class QrCode {
           squares == other.squares;
 }
 
+/// The message that another one answers.
+class Quote {
+  /// As in [`ChatMessage::number`]. `None` if this device no longer has it: then the rest
+  /// says nothing.
+  final int? number;
+
+  /// As in [`ChatMessage::author`].
+  final String? author;
+  final bool outgoing;
+
+  /// With a file, what is written below it.
+  final String text;
+  final FileKind? file;
+
+  /// It could be opened only once.
+  final bool once;
+
+  const Quote({
+    this.number,
+    this.author,
+    required this.outgoing,
+    required this.text,
+    this.file,
+    required this.once,
+  });
+
+  @override
+  int get hashCode =>
+      number.hashCode ^
+      author.hashCode ^
+      outgoing.hashCode ^
+      text.hashCode ^
+      file.hashCode ^
+      once.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Quote &&
+          runtimeType == other.runtimeType &&
+          number == other.number &&
+          author == other.author &&
+          outgoing == other.outgoing &&
+          text == other.text &&
+          file == other.file &&
+          once == other.once;
+}
+
+/// The people who have put the same emoji on a message.
+class Reaction {
+  final String emoji;
+  final int count;
+
+  /// Whether this device's owner is one of them.
+  final bool yours;
+
+  /// In a group, who the others are.
+  final List<String> people;
+
+  const Reaction({
+    required this.emoji,
+    required this.count,
+    required this.yours,
+    required this.people,
+  });
+
+  @override
+  int get hashCode =>
+      emoji.hashCode ^ count.hashCode ^ yours.hashCode ^ people.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Reaction &&
+          runtimeType == other.runtimeType &&
+          emoji == other.emoji &&
+          count == other.count &&
+          yours == other.yours &&
+          people == other.people;
+}
+
+/// Whether this person could come back after losing every device. See ADR 0042.
+enum RecoveryState {
+  /// Not for this device: there is no user, or it is not the first of the person.
+  unavailable,
+
+  /// There is no key.
+  missing,
+  ready,
+}
+
+/// How many chats have come back from a copy, and how many were already here.
+class Restored {
+  final int chats;
+  final int present;
+
+  const Restored({required this.chats, required this.present});
+
+  @override
+  int get hashCode => chats.hashCode ^ present.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Restored &&
+          runtimeType == other.runtimeType &&
+          chats == other.chats &&
+          present == other.present;
+}
+
+/// What others have edited in a chat after this person had read it.
+class Revised {
+  final int count;
+
+  /// The number of the latest of those messages.
+  final int last;
+
+  const Revised({required this.count, required this.last});
+
+  @override
+  int get hashCode => count.hashCode ^ last.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Revised &&
+          runtimeType == other.runtimeType &&
+          count == other.count &&
+          last == other.last;
+}
+
 /// What two people compare to be sure that nobody is between them.
 class SafetyCodes {
   final String yours;
   final String theirs;
 
-  const SafetyCodes({required this.yours, required this.theirs});
+  /// With how many devices the other person reads this chat, as far as it is known.
+  final int devices;
+
+  const SafetyCodes({
+    required this.yours,
+    required this.theirs,
+    required this.devices,
+  });
 
   @override
-  int get hashCode => yours.hashCode ^ theirs.hashCode;
+  int get hashCode => yours.hashCode ^ theirs.hashCode ^ devices.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1304,7 +2319,55 @@ class SafetyCodes {
       other is SafetyCodes &&
           runtimeType == other.runtimeType &&
           yours == other.yours &&
-          theirs == other.theirs;
+          theirs == other.theirs &&
+          devices == other.devices;
+}
+
+class SearchResult {
+  /// What was looked for, in the only way a nickname is written.
+  final String name;
+
+  /// At most one for each relay.
+  final List<FoundPerson> found;
+
+  /// The relays that could not be asked.
+  final List<SilentRelay> silent;
+
+  const SearchResult({
+    required this.name,
+    required this.found,
+    required this.silent,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ found.hashCode ^ silent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchResult &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          found == other.found &&
+          silent == other.silent;
+}
+
+class SilentRelay {
+  final String host;
+  final Problem problem;
+
+  const SilentRelay({required this.host, required this.problem});
+
+  @override
+  int get hashCode => host.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SilentRelay &&
+          runtimeType == other.runtimeType &&
+          host == other.host &&
+          problem == other.problem;
 }
 
 class Sticker {
@@ -1325,4 +2388,18 @@ class Sticker {
           id == other.id &&
           width == other.width &&
           height == other.height;
+}
+
+/// Whether this person exists for the others. See ADR 0041.
+enum UserState {
+  /// This app has no global relay, and nicknames are for those who want one.
+  unneeded,
+
+  /// They must first take a nickname with [`Tacita::take_nickname`], or have the one of
+  /// before back with [`Tacita::recover`].
+  missing,
+  registered,
+
+  /// They are on another device now, with their recovery key. This one can only be read.
+  moved,
 }

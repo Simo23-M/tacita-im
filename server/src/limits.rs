@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What storing an envelope costs besides its payload: ids, indexes, free space.
@@ -41,6 +42,10 @@ pub struct Limits {
     pub bytes: Budget,
     /// Bytes of files stored, which have a room of their own.
     pub files: Budget,
+    /// New names, which are few enough that nobody should take many.
+    pub names: Budget,
+    /// Names looked for. Without a limit one could try them all.
+    pub searches: Budget,
     /// Open at the same time. The app uses one or two for each chat.
     pub connections: u32,
     /// How many of them can be in calls, which use far more of the network.
@@ -61,14 +66,29 @@ impl Default for Limits {
             // Envelopes last 30 days: one client can hold a quarter of the database.
             bytes: budget(32 * 1024 * 1024, DAY),
             files: budget(1024 * 1024 * 1024, DAY),
+            names: budget(10, DAY),
+            searches: budget(100, HOUR),
             connections: 512,
-            calls: 16,
+            // Eight for each person: the voice, their camera, and those they see.
+            calls: 64,
             call_rate: 160 * 1024,
         }
     }
 }
 
 impl Limits {
+    /// For the relay where everyone registers, on the day they install the app: a mobile
+    /// network can put hundreds of them behind one address.
+    pub fn global() -> Self {
+        Self {
+            names: Budget {
+                amount: 500,
+                refill: DAY,
+            },
+            ..Self::default()
+        }
+    }
+
     /// For addresses that `people` share.
     pub fn shared_by(self, people: u32) -> Self {
         let more = |budget: Budget| Budget {
@@ -80,6 +100,8 @@ impl Limits {
             queues: more(self.queues),
             bytes: more(self.bytes),
             files: more(self.files),
+            names: more(self.names),
+            searches: more(self.searches),
             connections: self.connections.saturating_mul(people),
             calls: self.calls.saturating_mul(people),
             // It belongs to a call, not to an address.
@@ -138,6 +160,8 @@ struct Client {
     queues: Used,
     bytes: Used,
     files: Used,
+    names: Used,
+    searches: Used,
     connections: u32,
     calls: u32,
 }
@@ -153,6 +177,8 @@ impl Client {
             queues: nothing,
             bytes: nothing,
             files: nothing,
+            names: nothing,
+            searches: nothing,
             connections: 0,
             calls: 0,
         }
@@ -166,6 +192,8 @@ impl Client {
             && self.queues.now(&limits.queues, now) == 0.0
             && self.bytes.now(&limits.bytes, now) == 0.0
             && self.files.now(&limits.files, now) == 0.0
+            && self.names.now(&limits.names, now) == 0.0
+            && self.searches.now(&limits.searches, now) == 0.0
     }
 }
 
@@ -268,6 +296,20 @@ impl Clients {
         })
     }
 
+    pub(crate) fn may_take_name(&self, address: IpAddr) -> bool {
+        let budget = &self.0.limits.names;
+        self.with(address.into(), Instant::now(), |client, now| {
+            client.names.take(budget, 1.0, now)
+        })
+    }
+
+    pub(crate) fn may_search(&self, address: IpAddr) -> bool {
+        let budget = &self.0.limits.searches;
+        self.with(address.into(), Instant::now(), |client, now| {
+            client.searches.take(budget, 1.0, now)
+        })
+    }
+
     fn with<T>(
         &self,
         address: Address,
@@ -340,6 +382,14 @@ mod tests {
         files: Budget {
             amount: 20_000,
             refill: DAY,
+        },
+        names: Budget {
+            amount: 1,
+            refill: DAY,
+        },
+        searches: Budget {
+            amount: 2,
+            refill: HOUR,
         },
         connections: 2,
         calls: 1,

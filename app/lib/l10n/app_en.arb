@@ -76,6 +76,8 @@
   "openSettings": "Open settings",
   "batteryLimited": "Android may delay messages to save battery.",
   "allow": "Allow in the background",
+  "fixedNotice": "Android always shows that Tacita is working. In its settings you can turn that notice off: messages keep arriving, with their own notifications.",
+  "hideNotice": "Hide the fixed notice",
   "unread": "{count, plural, one{1 unread message} other{{count} unread messages}}",
   "@unread": {
     "placeholders": {
@@ -380,6 +382,9 @@
   "voice": "Voice message",
   "videoNote": "Video message",
   "captionHint": "Add a caption",
+  "photoSmaller": "Smaller",
+  "photoWhole": "Full resolution",
+  "photoEnlarging": "Preparing every pixel…",
   "cleaned": "Without place, date or device",
   "megabytes": "{value} MB",
   "@megabytes": {
@@ -471,7 +476,7 @@
   "replaceId": "Change ID",
   "replaceIdBody": "The current one stops working wherever you put it. Chats and requests remain.",
   "deleteId": "Remove ID",
-  "deleteIdBody": "Nobody will be able to write to you without an invite. Chats and requests remain.",
+  "deleteIdBody": "Nobody will be able to write to you without an invite, and if you have a nickname it becomes free. Chats and requests remain.",
   "problemAlreadyTalking": "You already have a chat with this person, or a request that they have not accepted yet. Look in your chats.",
   "call": "Call",
   "callIncoming": "Incoming call",
@@ -486,10 +491,20 @@
   "callCamera": "Camera",
   "callTurnCamera": "Turn",
   "callNoCamera": "Tacita cannot use the camera. Check that there is one, and that the system allows it.",
+  "callOldRelay": "The others cannot see you: this relay must be updated.",
+  "callTooManyCameras": "Too many cameras are on already.",
+  "callPaused": "Your network is too slow for this camera now.",
+  "callYou": "You",
   "callOldApp": "Their version of Tacita is too old for video.",
   "callOwnPicture": "Your camera",
   "callTheirPicture": "{name} on video",
-  "@callTheirPicture": { "placeholders": { "name": { "type": "String" } } },
+  "@callTheirPicture": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "callDecline": "Decline",
   "callHangUp": "Hang up",
   "callMute": "Mute",
@@ -498,7 +513,13 @@
   "callClose": "Close",
   "callBack": "Back to the chats",
   "callOngoing": "On a call with {name}",
-  "@callOngoing": { "placeholders": { "name": { "type": "String" } } },
+  "@callOngoing": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "callEnded": "Call ended",
   "callNoAnswer": "No answer",
   "callWasDeclined": "Call declined",
@@ -512,9 +533,21 @@
   "callLeave": "Leave",
   "groupCallOpen": "Group call in progress",
   "pastGroupCall": "Group call, {duration}",
-  "@pastGroupCall": { "placeholders": { "duration": { "type": "String" } } },
+  "@pastGroupCall": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
   "pastCall": "Call, {duration}",
-  "@pastCall": { "placeholders": { "duration": { "type": "String" } } },
+  "@pastCall": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
   "pastCallAnswered": "Call",
   "pastCallMissed": "Missed call",
   "pastCallNoAnswer": "Call, no answer",
@@ -541,7 +574,13 @@
   "browserScanWrong": "This is not the code of a Tacita page.",
   "browserConfirm": "Show your chats there?",
   "browserConfirmBody": "Whoever has that page in front of them will read your chats and write in your name, until you disconnect it. Continue only if you have opened it yourself. If somebody asked you to scan the code, it is a trick.\n\nRelay: {host}",
-  "@browserConfirmBody": {"placeholders": {"host": {"type": "String"}}},
+  "@browserConfirmBody": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
   "browserMeeting": "Looking for the page…",
   "browserLinked": "Connected",
   "browserAway": "The page cannot be reached",
@@ -564,5 +603,640 @@
   "pageEnded": "Disconnected",
   "pageEndedBody": "Nothing is left in this browser.",
   "pageAgain": "Show a new code",
-  "pageOtherVersion": "The app and this page are of different versions. Update the app, or ask whoever runs the relay to update it."
+  "pageOtherVersion": "The app and this page are of different versions. Update the app, or ask whoever runs the relay to update it.",
+  "relay": "Relay",
+  "add": "Add",
+  "remove": "Remove",
+  "reply": "Reply",
+  "replyCancel": "Do not reply",
+  "quoteMissing": "Message no longer on this device",
+  "problemCannotAnswer": "This message cannot be quoted.",
+  "deliverySent": "Sent, not yet confirmed",
+  "deliveryArrived": "On their device",
+  "laterMessage": "This message needs a newer version of Tacita.",
+  "oncePhoto": "Photo to open once",
+  "onceOpen": "Open the photo",
+  "onceOpened": "Photo opened",
+  "onceUntilClosed": "until you close it",
+  "onceSeconds": "{seconds} s",
+  "@onceSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "onceNo": "Can always be opened",
+  "onceYes": "Once: {time}",
+  "@onceYes": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "onceHelp": "After that it is deleted from both devices, and this one keeps no copy. Tacita blocks screenshots on Android, but nobody can stop another camera or a modified app.",
+  "profile": "Profile",
+  "profileName": "Your name",
+  "profileNameHelp": "Proposed in every new chat. If you change it, it also changes where you used it.",
+  "profileNameNeeded": "Your picture is shown together with your name: write one.",
+  "pictureAdd": "Add a picture",
+  "pictureChange": "Change picture",
+  "pictureRemove": "Remove",
+  "shareContact": "Share my contact",
+  "receipts": "Confirm what arrives",
+  "receiptsHelp": "The others see when a message reaches this device, never when you read it. Not in groups and not to companies.",
+  "relays": "Relays",
+  "relaysBody": "Relays carry the messages without being able to read them. New chats use the one you choose here. The chats you have stay where they are.",
+  "relayPreferred": "Used for new chats",
+  "relayGlobal": "Where people are registered",
+  "relayChats": "{count, plural, =0{no chats} =1{1 chat} other{{count} chats}}",
+  "@relayChats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "relayAdd": "Add a relay",
+  "relayOther": "Another relay",
+  "relayRemove": "Remove {host}",
+  "@relayRemove": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "relayRemoveTitle": "Remove {host}?",
+  "@relayRemoveTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "relayRemoveBody": "It is no longer proposed for new chats. Those already there keep working.",
+  "askBackground": "Receive messages when Tacita is closed?",
+  "askBackgroundBody": "Otherwise they arrive only when you open the app. Tacita stays connected to your relay, without going through Google: Android will ask for two permissions, for notifications and for working in the background.\n\nNotifications say who wrote, never what. You can change your mind in the profile.",
+  "notNow": "Not now",
+  "turnOn": "Turn on",
+  "devices": "Devices",
+  "devicesBody": "The same account on up to five devices: every chat is on all of them, and each has its own keys. The first one adds and removes the others.",
+  "deviceThis": "This device",
+  "deviceFirst": "First device",
+  "devicesNotFirst": "To add or remove a device use the first one.",
+  "deviceLink": "Link a device",
+  "deviceRemove": "Remove {name}",
+  "@deviceRemove": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceRemoveTitle": "Remove {name}?",
+  "@deviceRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceRemoveBody": "It no longer receives anything, and deletes its chats as soon as it goes online. If someone has taken it and keeps it offline, what is already there stays.",
+  "deviceLinkBody": "Install Tacita on the other device and, before creating any chat, choose “Use an account I already have”. Then scan this code from there, or paste it.",
+  "deviceShowCode": "Show the code",
+  "deviceQr": "QR code to link a device",
+  "deviceWaiting": "Keep this screen open.",
+  "deviceCheck": "{name} wants to use your account. Link it only if it shows these same digits.",
+  "@deviceCheck": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceUnnamed": "A device",
+  "deviceSame": "They are the same",
+  "deviceDifferent": "They are different",
+  "deviceEntering": "Linking {name}… Keep both devices open.",
+  "@deviceEntering": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceLinked": "{name} is linked. Your chats are arriving there.",
+  "@deviceLinked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "useAccount": "Use an account I already have",
+  "useAccountBody": "On your first device open Profile, Devices and “Link a device”. Then scan the code that it shows.",
+  "deviceName": "Name of this device",
+  "deviceNameHelp": "Only you see it, in the list of your devices.",
+  "devicePhone": "Phone",
+  "deviceComputer": "Computer",
+  "deviceCode": "Code",
+  "deviceCodeHint": "Paste the code here",
+  "deviceNotCode": "This is not the code of a device. It is in Profile, Devices.",
+  "deviceLinkThis": "Link this device",
+  "deviceDigits": "Check that the first device shows the same digits, and confirm there.",
+  "deviceRemoved": "This device was removed from your account, and its chats have been deleted.",
+  "codeOfDevice": "This code links another device to an account. Use it from “Use an account I already have”, on a device without chats.",
+  "readsFrom": "They read this chat from {count} devices.",
+  "@readsFrom": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "eventDeviceAdded": "{who, select, you{You read from one more device} toYou{You read from one more device} other{{person} reads from one more device}}",
+  "@eventDeviceAdded": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDeviceRemoved": "{who, select, you{You read from one device less} toYou{You read from one device less} other{{person} reads from one device less}}",
+  "@eventDeviceRemoved": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "person": {
+        "type": "String"
+      }
+    }
+  },
+  "problemNotFirstDevice": "Only your first device can do it.",
+  "problemTooManyDevices": "You already have five devices. Remove one first.",
+  "problemDeviceInUse": "This device already has chats of its own, so it cannot join another account.",
+  "done": "Done",
+  "search": "Search",
+  "searchBody": "Write the whole nickname. It is looked for on all the relays that you know.",
+  "searchNoRelays": "You do not know any relay yet. Add one to search there.",
+  "searchNobody": "Nobody is called @{name} on your relays.",
+  "@searchNobody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "searchTrust": "A nickname says who took it first, not who they are. Compare the codes in the details of the chat.",
+  "searchWrite": "Write",
+  "searchOpen": "Open the chat",
+  "searchYou": "This is you",
+  "searchSilent": "{host}: {problem}",
+  "@searchSilent": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "problem": {
+        "type": "String"
+      }
+    }
+  },
+  "nickname": "Nickname",
+  "nicknameNone": "None: only those who have your code can write to you",
+  "nicknameOn": "@{name} on {host}",
+  "@nicknameOn": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "nicknameBody": "Anyone who knows it and uses the same relay can find you and send you a request. You choose whether to accept.",
+  "nicknameRisk": "Whoever runs the relay can guess it, and connect it to your IP address. If you do not open Tacita for 90 days it becomes free again.",
+  "nicknameHelp": "3 to 32 letters without accents, digits or _. It begins with a letter.",
+  "nicknameTake": "Take it",
+  "nicknameWhere": "It will be on {host}, like your ID.",
+  "@nicknameWhere": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "nicknameChange": "Change it",
+  "nicknameChangeBody": "The current one becomes free, and anyone can take it.",
+  "nicknameDrop": "Give it up",
+  "nicknameElsewhere": "Requests arrive on another of your devices.",
+  "nicknameHere": "Receive them here",
+  "nicknameLost": "Someone else has @{name} now. You can take another one.",
+  "@nicknameLost": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "problemNicknameTaken": "Someone else already has this nickname.",
+  "problemInvalidNickname": "A nickname has 3 to 32 letters without accents, digits or _, and begins with a letter.",
+  "userTitle": "Create your user",
+  "userBody": "Choose a nickname that nobody else has: whoever knows it can find you and send you a request. You decide whether to accept.",
+  "nicknameUser": "Anyone who knows it can find you and send you a request. You choose whether to accept.",
+  "userRisk": "The global relay remembers that you exist until you delete your user. It does not receive your nickname, your name or your picture, but whoever runs it can guess the nickname and connect it to your IP address.",
+  "userCreate": "Create user",
+  "userLater": "See the chats, and create it later",
+  "userDelete": "Delete my user",
+  "userDeleteBody": "Nobody will find you any more, anyone can take your nickname, and your public ID stops working. The chats stay on this device, but to use Tacita you must create another user.",
+  "searchEveryone": "Write the whole nickname.",
+  "searchNobodyThere": "Nobody is called @{name}.",
+  "@searchNobodyThere": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "globalRelay": "Global relay",
+  "globalNone": "None",
+  "globalBody": "The relay where people register, so that everyone can find each other. Whoever you want to find must use the same one. Tacita does not have one of its own yet, so write here the address of the one you agreed on.",
+  "globalChange": "If you change it you need a user on the new one: nobody there knows the one you have now. Your chats stay.",
+  "globalUse": "Use this relay",
+  "globalWithout": "Do without",
+  "globalOther": "Change the global relay",
+  "userMoved": "Your user is on another device now. Here you can only read.",
+  "recovery": "Recovery key",
+  "recoveryReady": "You have a recovery key",
+  "recoveryMissing": "None: if you lose every device, you lose your user",
+  "recoveryBody": "If you lose all your devices, this key makes you the same person again on a new one: same nickname, same name, and your contacts still see you as verified.",
+  "recoveryLimits": "Your chats, your groups and your picture do not come back: they are only on your devices.",
+  "recoveryRisk": "Whoever has the key can take your place. Keep it on paper or in a password manager, and never send it to anyone.",
+  "recoveryCreate": "Create the key",
+  "recoveryLater": "Not now",
+  "recoveryAgain": "Create a new key",
+  "recoveryAgainBody": "The key you have now stops working.",
+  "recoveryWrite": "Write it down now: it is shown only this time.",
+  "recoveryWritten": "I have written it down",
+  "recoveryCopied": "Key copied",
+  "recoverUser": "Recover my user",
+  "recoverBody": "Write the recovery key that you kept.",
+  "recoverHelp": "28 letters and numbers. Spaces and lower case do not matter.",
+  "recovered": "Welcome back, @{nickname}",
+  "@recovered": {
+    "placeholders": {
+      "nickname": {
+        "type": "String"
+      }
+    }
+  },
+  "recoveredBody": "You are the same person as before, but your chats were only on the devices you lost. Search for your contacts and write to them: when they accept, you will be in touch again. In groups, an administrator must remove you and add you again.",
+  "problemInvalidRecovery": "This key is not right. Check every character.",
+  "problemUnknownRecovery": "There is no user for this key on this global relay. Perhaps you made a newer key, or the user was deleted.",
+  "problemNoUser": "There is no user here on the global relay.",
+  "close": "Close",
+  "messageMenu": "More actions",
+  "selectText": "Select text",
+  "textCopied": "Copied",
+  "quoteOpen": "Goes to the message",
+  "react": "React",
+  "reactMore": "Other emoji",
+  "reactionBy": "{emoji} from {people}",
+  "@reactionBy": {
+    "placeholders": {
+      "emoji": {
+        "type": "String"
+      },
+      "people": {
+        "type": "String"
+      }
+    }
+  },
+  "deleteMessage": "Delete message",
+  "deleteForMe": "Delete for me",
+  "deleteForAll": "Delete for everyone",
+  "deleteForMeBody": "It disappears from all your devices. The others keep it.",
+  "deleteForAllBody": "For everyone is a request to the other devices: Tacita obeys, but whoever has read, copied or photographed the message still has it, and so may a modified app.",
+  "deleteUnsentBody": "It has not left yet: nobody will receive it.",
+  "deletedMessage": "Message deleted",
+  "linkTitle": "Open this page?",
+  "linkBody": "It opens in the browser, outside of Tacita. The site will see your IP address.",
+  "linkOpen": "Open",
+  "linkCopied": "Address copied",
+  "linkNoBrowser": "The page could not be opened. The address has been copied.",
+  "muteTitle": "Mute notifications",
+  "muteBody": "Messages arrive all the same, without telling you. Calls still ring.",
+  "muteOff": "Notifications on",
+  "muteHours": "For {hours} hours",
+  "@muteHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "muteWeek": "For a week",
+  "muteAlways": "Always",
+  "muteUntil": "Muted until {time}",
+  "@muteUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "muted": "Muted",
+  "document": "File",
+  "sendDocument": "File",
+  "documentHelp": "Sent as it is, with everything written inside it: author, dates, changes.",
+  "documentSave": "Save this file?",
+  "documentSaveBody": "{name}\n\nTacita does not open files. Once saved it is no longer encrypted, and other apps can read it. Open it only if you were expecting it.",
+  "@documentSaveBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "problemEmptyFile": "This file is empty or cannot be read.",
+  "stateUnanswered": "Waiting for an answer",
+  "unansweredTitle": "Waiting for an answer",
+  "unansweredNotice": "Nothing has come from the other side yet: the invite may have already been used. If it stays like this, ask for a new one.",
+  "lastingTitle": "Messages that disappear",
+  "lastingBody": "The next messages disappear from each device this long after they have been read there, and from yours after you write them. Whoever reads them can still copy them.",
+  "lastingAlways": "Off",
+  "lastingSeconds": "{count, plural, one{1 second} other{{count} seconds}}",
+  "@lastingSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingMinutes": "{count, plural, one{1 minute} other{{count} minutes}}",
+  "@lastingMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingHours": "{count, plural, one{1 hour} other{{count} hours}}",
+  "@lastingHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingDays": "{count, plural, one{1 day} other{{count} days}}",
+  "@lastingDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingWeeks": "{count, plural, one{1 week} other{{count} weeks}}",
+  "@lastingWeeks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lastingMark": "Disappears {time} after it is read",
+  "@lastingMark": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "eventTimed": "{who, select, you{You made} other{{actor} made}} the next messages disappear after {time}",
+  "@eventTimed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "eventUntimed": "{who, select, you{You made} other{{actor} made}} the next messages stay",
+  "@eventUntimed": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "actor": {
+        "type": "String"
+      }
+    }
+  },
+  "problemOldMembers": "Someone in the group has a version of Tacita that is too old for this. Try again once everyone has updated it and opened it.",
+  "problemInvalidCode": "The code has from 4 to 32 digits.",
+  "lockTitle": "App lock",
+  "lockBody": "A code keeps the chats closed to whoever picks up this device while it is unlocked. Messages go on arriving, and calls can be answered without it.",
+  "lockLimits": "It is only for this device. If you forget it nobody can give it back to you: you can only delete the app's data and start again.",
+  "lockChoose": "Choose a code",
+  "lockChange": "Change the code",
+  "lockRemove": "Remove the code",
+  "lockNow": "Lock now",
+  "lockWhen": "When to lock",
+  "lockAtOnce": "As soon as you leave the app",
+  "lockAfter": "After {time} without using it",
+  "@lockAfter": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "lockSystem": "Fingerprint or face",
+  "lockSystemHelp": "Whoever can unlock this phone that way can open Tacita too.",
+  "lockLocked": "Tacita is locked",
+  "lockCode": "Code",
+  "lockOld": "Current code",
+  "lockNew": "New code",
+  "lockAgain": "New code again",
+  "lockOpen": "Open",
+  "lockWrong": "This is not the code.",
+  "lockWait": "Too many wrong codes. Try again at {time}.",
+  "@lockWait": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "lockDifferent": "The two codes are different.",
+  "edit": "Edit",
+  "editingUntil": "Editing a message, until {time}",
+  "messagesEdited": "{count, plural, one{A message was edited} other{{count} messages were edited}}",
+  "revisedNotice": "{count, plural, one{A message you had read was edited} other{{count} messages you had read were edited}}",
+  "problemTooLate": "A message can be edited for 15 minutes. You can still delete it and write another.",
+  "editCancel": "Stop editing",
+  "editedAt": "edited · {time}",
+  "forward": "Forward",
+  "forwardTo": "Forward to",
+  "forwardBody": "Who receives it sees that it is forwarded, but not from where.",
+  "forwardDone": "Forwarded",
+  "forwarded": "Forwarded",
+  "mentionAs": "In the group: @{name}",
+  "unreadCalled": "{count, plural, one{1 new message, you are mentioned} other{{count} new messages, you are mentioned}}",
+  "pin": "Pin",
+  "unpin": "Unpin",
+  "pinned": "Pinned",
+  "archive": "Archive",
+  "unarchive": "Move back to the chats",
+  "archived": "Archived",
+  "archivedBody": "A chat comes back to the others when something is written there, unless it is muted.",
+  "findHint": "Search",
+  "findHere": "Search in this chat",
+  "findMessages": "Messages",
+  "findNothing": "No message contains these words.",
+  "searchNickname": "Look for @{name} among people",
+  "backup": "Copy of the chats",
+  "backupBody": "A copy in an encrypted file, to read the messages again if you lose this device. Keep it where you want: only its key opens it.",
+  "backupLimits": "It holds what was said, not your identity: the chats that come back can only be read, and to write to someone you start a new chat. Messages that disappear and photos to open once are not copied. A copy does not update itself.",
+  "backupCreate": "Make a copy",
+  "backupRestore": "Bring back a copy",
+  "backupContains": "The copy holds all the chats that are on this device now.",
+  "backupFiles": "Photos and files too",
+  "backupFilesHelp": "Without them the copy is much smaller.",
+  "backupWorking": "One moment…",
+  "backupWrite": "This is the key of this copy. Write it down now, away from the file: it is not saved anywhere, and without it nobody can open the copy.",
+  "backupSave": "Save the file",
+  "backupSaved": "The copy is saved.",
+  "backupRestoreBody": "The chats of the copy come back beside those that are here, and can only be read.",
+  "backupChoose": "Choose the file",
+  "backupChosen": "File chosen",
+  "backupKey": "Key of the copy",
+  "backupRestored": "{count, plural, =0{No new chat in this copy} one{1 chat is back} other{{count} chats are back}}",
+  "backupPresent": "{count, plural, one{1 chat was already here, and stays as it was.} other{{count} chats were already here, and stay as they were.}}",
+  "stateRestored": "From a copy, only to read",
+  "restoredNotice": "This chat comes from a copy and can only be read. To write to them, start a new chat.",
+  "problemWrongBackupKey": "This key does not open this file. Check that both are right.",
+  "problemDamagedBackup": "This copy is damaged: a part of the file is missing or has changed. Nothing was brought back.",
+  "problemNewerBackup": "This copy was made by a newer version of Tacita. Update the app first.",
+  "@editingUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@messagesEdited": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@revisedNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@editedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@mentionAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@unreadCalled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@searchNickname": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@backupRestored": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@backupPresent": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "poll": "Poll",
+  "pollQuestion": "Question",
+  "pollOptions": "Answers",
+  "pollOptionHint": "Answer {number}",
+  "pollRepeated": "Two answers are the same.",
+  "pollMultiple": "More than one answer each",
+  "pollOpen": "Everyone in the chat sees who chose what. The question cannot be changed later.",
+  "pollOne": "Choose one",
+  "pollMany": "Choose one or more",
+  "pollNobody": "Nobody has voted yet",
+  "pollVoters": "{count, plural, one{1 person has voted} other{{count} people have voted}}",
+  "pollVotes": "Votes",
+  "pollOption": "{count, plural, one{{text}: 1 vote} other{{text}: {count} votes}}",
+  "pollPreview": "Poll: {question}",
+  "@pollOptionHint": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "@pollVoters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@pollOption": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@pollPreview": {
+    "placeholders": {
+      "question": {
+        "type": "String"
+      }
+    }
+  }
 }

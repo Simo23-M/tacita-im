@@ -36,6 +36,13 @@ pub fn start_limited_relay(
     serve(host, key, clients, app)
 }
 
+/// The one where people register.
+pub fn start_global_relay() -> (Runtime, RelayAddress) {
+    let key = RelayKey::generate().unwrap();
+    let store = Store::in_memory().keep_names();
+    start_limited_relay("127.0.0.1:0", &key, store, Limits::global())
+}
+
 /// A relay that answers 404 where the path starts with `missing`, as those from before
 /// it existed.
 pub fn start_old_relay(missing: &'static str) -> (Runtime, RelayAddress) {
@@ -80,6 +87,17 @@ impl User {
         Self::start(Client::open(tacita_core::store::Store::in_memory().unwrap()).unwrap())
     }
 
+    /// With an app whose global relay is this one.
+    pub fn on(global: &RelayAddress) -> Self {
+        let store = tacita_core::store::Store::in_memory().unwrap();
+        Self::start(
+            Client::open(store)
+                .unwrap()
+                .with_global(global.clone())
+                .unwrap(),
+        )
+    }
+
     /// Continues from a file.
     pub fn open(path: &Path) -> Self {
         let store = tacita_core::store::Store::open(path, &Secret::Key([7; 32]));
@@ -122,6 +140,7 @@ impl User {
     }
 
     /// Waits for an update that `pick` accepts, ignoring the others.
+    #[track_caller]
     pub fn wait<T>(&self, pick: impl Fn(Update) -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -132,13 +151,26 @@ impl User {
         }
     }
 
+    /// Waits for something that updates bring about, now or later.
+    #[track_caller]
+    pub fn wait_until(&self, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(self) {
+            assert!(Instant::now() < deadline);
+            let _ = self.updates.recv_timeout(Duration::from_millis(100));
+        }
+    }
+
     pub fn wait_connected(&self) {
         self.wait(|update| matches!(update, Update::Received(Event::Connected(_))).then_some(()));
     }
 
     pub fn wait_text(&self) -> String {
         self.wait(|update| match update {
-            Update::Received(Event::Message(_, Content::Text(text))) => Some(text),
+            Update::Received(Event::Message(_, content)) => match content.into_body() {
+                Content::Text(text) => Some(text),
+                _ => None,
+            },
             _ => None,
         })
     }
@@ -156,4 +188,24 @@ pub fn connect(relay: &RelayAddress, inviter: &User, guest: &User) {
     let invite = invite.parse().unwrap();
     guest.messenger.accept(&invite, relay).unwrap();
     inviter.wait_connected();
+}
+
+/// Makes a new device one of those of `first`.
+pub fn link(relay: &RelayAddress, first: &User) -> User {
+    link_new(relay, first, User::new())
+}
+
+/// The same, with a device that is there already.
+pub fn link_new(relay: &RelayAddress, first: &User, new: User) -> User {
+    let code = first.messenger.start_linking(relay).unwrap().to_string();
+    let digits = new.messenger.link_to(&code.parse().unwrap(), "PC").unwrap();
+    let candidate = first.wait(|_| {
+        let candidates = first.messenger.with_client(Client::candidates).unwrap();
+        candidates.into_iter().next()
+    });
+    assert_eq!(candidate.code, digits);
+    first.messenger.approve(candidate.number, "Phone").unwrap();
+    new.wait_until(|new| new.messenger.with_client(Client::devices).unwrap().len() == 2);
+    first.messenger.stop_linking().unwrap();
+    new
 }

@@ -4,8 +4,11 @@ import 'package:flutter/widgets.dart';
 
 import 'badge.dart';
 import 'browser/link.dart';
+import 'browser/remote.dart';
 import 'calls.dart';
+import 'gate.dart';
 import 'journal.dart';
+import 'mute.dart';
 import 'rust/api.dart';
 import 'system.dart';
 
@@ -16,7 +19,7 @@ enum ConnectionStatus { online, offline, wrongRelay }
 ///
 /// It also runs without a screen, to receive messages in the background.
 class AppModel extends ChangeNotifier {
-  AppModel(this.tacita, this.system) {
+  AppModel(this.tacita, this.system, {this.onUnlinked}) {
     final now = WidgetsBinding.instance.lifecycleState;
     _onScreen = now.isVisible;
     _attended = now.isAttended;
@@ -27,6 +30,7 @@ class AppModel extends ChangeNotifier {
         final back = state.isAttended && !_attended;
         _attended = state.isAttended;
         calls.setAttended(_attended);
+        gate.setAttended(_attended);
         // Chats that are open are now being read.
         if (back) notifyListeners();
         if (state.isVisible != _onScreen) {
@@ -37,6 +41,9 @@ class AppModel extends ChangeNotifier {
       },
     );
     calls = Calls(tacita, system, nameOf: (id) => chat(id)?.title ?? '')
+      ..setAttended(_attended)
+      ..addListener(notifyListeners);
+    gate = Gate(tacita, system)
       ..setAttended(_attended)
       ..addListener(notifyListeners);
     browser = BrowserLink(
@@ -54,10 +61,14 @@ class AppModel extends ChangeNotifier {
 
   final Tacita tacita;
 
+  /// The first device of this person has removed this one: nothing here should remain.
+  final VoidCallback? onUnlinked;
+
   /// Null where notifications and sharing are not available.
   final System? system;
   late final Calls calls;
   late final BrowserLink browser;
+  late final Gate gate;
   bool _browsing = false;
   late final StreamSubscription<AppUpdate> _updates;
   late final StreamSubscription<SystemEvent>? _events;
@@ -76,21 +87,45 @@ class AppModel extends ChangeNotifier {
   List<ContactRequest> requests = const [];
   ConnectionStatus connection = ConnectionStatus.online;
 
+  /// Whether this person exists for the others.
+  UserState user = UserState.unneeded;
+  bool _later = false;
+
+  /// Whether to show nothing but how to register. A page in a browser leaves it to the
+  /// device.
+  bool get mustRegister =>
+      user == UserState.missing && !_later && tacita is! RemoteTacita;
+
+  /// Until the app starts again.
+  void registerLater() {
+    _later = true;
+    notifyListeners();
+  }
+
   /// The device cannot save new messages, or read the ones it has.
   bool storageFailing = false;
 
   late bool _onScreen;
   late bool _attended;
-  bool _reading = false;
+  Future<void>? _reading;
   bool _readAgain = false;
   bool _disposed = false;
 
   /// How many unread messages of each chat the person already knows about.
   final _known = <String, int>{};
+
+  /// The same for the messages that were edited after they were read.
+  final _knownRevised = <String, int>{};
+
+  /// The chats where they know that someone has called them by name.
+  final _calledIn = <String>{};
   int? _knownRequests;
 
   /// Whether someone is looking at the chats, so that what they show has been read.
-  bool get attended => _attended && !calls.shown;
+  bool get attended => _present && !calls.shown;
+
+  /// Whether someone who may see the chats is there.
+  bool get _present => _attended && !gate.locked;
 
   ChatSummary? chat(String id) =>
       chats?.where((chat) => chat.id == id).firstOrNull;
@@ -102,6 +137,7 @@ class AppModel extends ChangeNotifier {
   };
 
   void _onUpdate(AppUpdate update) {
+    if (update == AppUpdate.unlinked) return onUnlinked?.call();
     // After reading the chats a browser is told anyway, and calls stay here.
     if (update case != AppUpdate.chats && != AppUpdate.call) {
       browser.tell(update);
@@ -125,24 +161,33 @@ class AppModel extends ChangeNotifier {
       case AppUpdate.notSaved:
         storageFailing = true;
         journal.note(Problem.storage);
+      case AppUpdate.unlinked:
+        return;
     }
     notifyListeners();
   }
 
   /// Reads the chats. Changes that arrive meanwhile cause one more reading.
-  Future<void> reload() async {
+  Future<void> reload() {
     _readAgain = true;
-    if (_reading) return;
-    _reading = true;
+    // Also whoever asks while it is reading wants to find everything there.
+    return _reading ??= _read();
+  }
+
+  Future<void> _read() async {
     try {
       while (_readAgain && !_disposed) {
         _readAgain = false;
         final first = chats == null;
         final read = await tacita.chats();
+        if (_disposed) return;
         final requests = await tacita.requests();
+        if (_disposed) return;
+        final user = await tacita.user();
         if (_disposed) return;
         chats = read;
         this.requests = requests;
+        this.user = user;
         notifyListeners();
         browser.tell(AppUpdate.chats);
         await _updateNotifications(read, first: first);
@@ -152,7 +197,8 @@ class AppModel extends ChangeNotifier {
       storageFailing = true;
       if (!_disposed) notifyListeners();
     } finally {
-      _reading = false;
+      // At once, or a change that comes right now would be missed.
+      _reading = null;
     }
   }
 
@@ -176,6 +222,23 @@ class AppModel extends ChangeNotifier {
   Future<void> delete(String chat) async {
     await tacita.deleteChat(chat: chat);
     await reload();
+  }
+
+  /// Whether to ask if they want to receive messages while the app is closed. Once, and not
+  /// before someone could write.
+  bool get shouldAskBackground {
+    final status = background;
+    if (status == null || status.asked || status.on || !attended) return false;
+    if (mustRegister) return false;
+    return user == UserState.registered ||
+        (chats?.isNotEmpty ?? false) ||
+        requests.isNotEmpty;
+  }
+
+  Future<void> answerBackground({required bool wanted}) async {
+    background = await system!.asked();
+    if (!_disposed) notifyListeners();
+    if (wanted) await setBackground(true);
   }
 
   Future<void> setBackground(bool on) async {
@@ -208,6 +271,7 @@ class AppModel extends ChangeNotifier {
     final deleted = _known.keys.where((id) => !left.contains(id)).toList();
     for (final id in deleted) {
       _known.remove(id);
+      _knownRevised.remove(id);
       await system.cancel(id);
     }
     for (final chat in chats) {
@@ -215,23 +279,46 @@ class AppModel extends ChangeNotifier {
       if (calls.incoming && calls.info?.chat == chat.id) continue;
       final known = _known[chat.id];
       _known[chat.id] = chat.unread;
-      if (chat.unread == 0) {
-        // At the start there may be one left from the last time.
-        if (known != 0) await system.cancel(chat.id);
-      } else if (!_attended && chat.unread > (known ?? 0)) {
-        final status = background ?? await system.status();
-        // On a computer the switch is about running without a window.
-        if (!status.on && !isDesktop) continue;
+      final called = chat.mentioned && !_calledIn.contains(chat.id);
+      chat.mentioned ? _calledIn.add(chat.id) : _calledIn.remove(chat.id);
+      final revised = chat.revised?.count ?? 0;
+      final knownRevised = _knownRevised[chat.id] ?? 0;
+      _knownRevised[chat.id] = revised;
+      if (chat.unread == 0 && revised > 0) {
+        if (_present || revised <= knownRevised || chat.muted != null) continue;
+        if (!await _mayNotify(system)) continue;
         await system.notify(
           chat: chat.id,
           name: chat.title,
-          unread: chat.unread,
-          missedCall: chat.last?.isMissedCall ?? false,
+          count: revised,
+          news: News.edits,
+          alert: !first,
+        );
+      } else if (chat.unread == 0) {
+        // At the start there may be one left from the last time.
+        if (known != 0 || knownRevised != 0) await system.cancel(chat.id);
+      } else if (!_present && chat.unread > (known ?? 0)) {
+        final missedCall = chat.last?.isMissedCall ?? false;
+        // Calls ring in any case, and those missed are told.
+        // Nor does someone who calls by name wait.
+        if (chat.muted != null && !missedCall && !called) continue;
+        if (!await _mayNotify(system)) continue;
+        await system.notify(
+          chat: chat.id,
+          name: chat.title,
+          count: chat.unread,
+          news: missedCall ? News.missedCall : News.messages,
           // The first time these are old messages: show them again, silently.
           alert: !first,
         );
       }
     }
+  }
+
+  Future<bool> _mayNotify(System system) async {
+    final status = background ?? await system.status();
+    // On a computer the switch is about running without a window.
+    return status.on || isDesktop;
   }
 
   /// One notification for all of them, whatever they say: it comes from strangers.
@@ -243,9 +330,8 @@ class AppModel extends ChangeNotifier {
     _knownRequests = unseen;
     if (unseen == 0) {
       if (known != 0) await system.cancel(requestsNotification);
-    } else if (!_attended && unseen > (known ?? 0)) {
-      final status = background ?? await system.status();
-      if (!status.on && !isDesktop) return;
+    } else if (!_present && unseen > (known ?? 0)) {
+      if (!await _mayNotify(system)) return;
       await system.notifyRequests(unseen, alert: !first);
     }
   }
@@ -292,6 +378,7 @@ class AppModel extends ChangeNotifier {
     _lifecycle.dispose();
     calls.dispose();
     browser.dispose();
+    gate.dispose();
     super.dispose();
   }
 }

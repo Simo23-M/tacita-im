@@ -4,6 +4,7 @@ mod common;
 
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use common::{User, connect, start_limited_relay, start_relay, start_relay_with};
 use tacita_core::address::RelayAddress;
 use tacita_core::client::{Client, Event};
+use tacita_core::content::{Content, Note};
 use tacita_net::messenger::{Error, Update};
 use tacita_net::relay;
 use tacita_relay::limits::{Budget, Limits};
@@ -43,6 +45,32 @@ fn both_names_arrive_on_their_own() {
     for (user, expected) in [(&alice, "Bob"), (&bob, "Alice")] {
         user.wait(|update| matches!(update, Update::Received(Event::Named(_))).then_some(()));
         assert_eq!(user.chats()[0].peer_name, expected);
+    }
+}
+
+#[test]
+fn messages_disappear_by_themselves() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    let queue = alice.chats()[0].queue;
+    let second = NonZeroU32::new(1);
+    alice
+        .messenger
+        .change(|alice| alice.set_lasting(queue, second))
+        .unwrap();
+    alice.send(0, "ciao");
+    assert_eq!(bob.wait_text(), "ciao");
+    let queue = bob.chats()[0].queue;
+    bob.messenger.change(|bob| bob.mark_read(queue)).unwrap();
+    for user in [&alice, &bob] {
+        user.wait_until(|user| {
+            let last = user.chats()[0]
+                .last
+                .as_ref()
+                .map(|last| last.content.clone());
+            matches!(last, Some(Content::Note(Note::Lasting(1))))
+        });
     }
 }
 
@@ -425,4 +453,86 @@ fn messages_beyond_the_limits_leave_later() {
         start.elapsed() > Duration::from_secs(1),
         "nothing was refused"
     );
+}
+
+/// Waits until the last message of the first chat has arrived on the other device.
+#[track_caller]
+fn wait_arrived(user: &User) {
+    user.wait_until(|user| {
+        let last = user.chats().swap_remove(0).last;
+        last.is_some_and(|message| message.arrived == Some(true))
+    });
+}
+
+#[test]
+fn receipts_and_answers_leave_by_themselves() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    bob.send(0, "vieni?");
+    alice.wait_text();
+    wait_arrived(&bob);
+    let question = alice.chats()[0].last.clone().unwrap();
+    let conversation = alice.chats()[0].conversation.clone().unwrap();
+    let messenger = &alice.messenger;
+    messenger
+        .reply(&conversation, question.number, "sì")
+        .unwrap();
+    wait_arrived(&alice);
+    let answer = bob.chats()[0].last.clone().unwrap().content;
+    assert!(*answer.body() == Content::Text("sì".into()));
+}
+
+#[test]
+fn acts_leave_by_themselves() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    bob.send(0, "oops");
+    alice.wait_text();
+    wait_arrived(&bob);
+    let last = |user: &User| user.chats().swap_remove(0).last.unwrap();
+    let (theirs, ours) = (last(&alice), last(&bob));
+    let conversation = |user: &User| user.chats().swap_remove(0).conversation.unwrap();
+    let chat = conversation(&alice);
+    let react = |client: &mut Client| client.react(&chat, theirs.number, "👍");
+    alice.messenger.change(react).unwrap();
+    bob.wait_until(|bob| last(bob).reactions.len() == 1);
+    let chat = conversation(&bob);
+    let delete = |client: &mut Client| client.delete_message(&chat, ours.number);
+    bob.messenger.change(delete).unwrap();
+    alice.wait_until(|alice| last(alice).content == Content::Deleted);
+}
+
+#[test]
+fn a_profile_reaches_the_other_side_at_once() {
+    let (_runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let (alice, bob) = (User::new(), User::new());
+    connect(&relay, &alice, &bob);
+    alice.messenger.set_profile_name("Alice").unwrap();
+    alice.messenger.set_profile_picture(b"a face").unwrap();
+    while bob.chats()[0].picture.is_none() {
+        bob.wait(|update| matches!(update, Update::Received(Event::Named(_))).then_some(()));
+    }
+    assert_eq!(bob.chats()[0].peer_name, "Alice");
+}
+
+#[test]
+fn only_a_relay_that_answers_is_added() {
+    let (runtime, relay) = start_relay("127.0.0.1:0", &RelayKey::generate().unwrap());
+    let user = User::new();
+    let known = || user.messenger.with_client(Client::relays).unwrap().len();
+    // Another relay at the same place.
+    let other = RelayAddress::new([1; 32], relay.host()).unwrap();
+    let refused = user.messenger.add_relay(&other);
+    assert!(matches!(refused, Err(Error::Relay(relay::Error::WrongKey))));
+    assert_eq!(known(), 0);
+    user.messenger.add_relay(&relay).unwrap();
+    assert_eq!(known(), 1);
+    drop(runtime);
+    user.messenger
+        .with_client(|client| client.remove_relay(&relay))
+        .unwrap();
+    assert!(user.messenger.add_relay(&relay).is_err());
+    assert_eq!(known(), 0);
 }

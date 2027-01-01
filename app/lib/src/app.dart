@@ -11,15 +11,21 @@ import 'problem.dart';
 import 'rust/api.dart';
 import 'screens/call.dart';
 import 'screens/chats.dart';
+import 'screens/lock.dart';
+import 'screens/notifications.dart';
 import 'screens/report.dart';
 import 'screens/requests.dart';
+import 'screens/user.dart';
 import 'system.dart';
 import 'theme.dart';
 
 class TacitaApp extends StatefulWidget {
-  const TacitaApp({required this.open, this.system, super.key});
+  const TacitaApp({required this.open, this.erase, this.system, super.key});
 
   final Future<Tacita> Function() open;
+
+  /// Deletes everything, before opening again.
+  final Future<void> Function()? erase;
   final System? system;
 
   @override
@@ -30,6 +36,8 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   AppModel? _model;
   StreamSubscription<SystemEvent>? _events;
   Object? _error;
+  bool _ready = false;
+  bool _asking = false;
   final _navigator = GlobalKey<NavigatorState>();
   final _opened = OpenedChat();
 
@@ -45,7 +53,12 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
   @override
   Future<bool> didPopRoute() async {
     final calls = _model?.calls;
-    if (calls == null || !calls.shown) return false;
+    if (calls == null || !calls.shown) {
+      if (!(_model?.gate.locked ?? false)) return false;
+      // Nothing below can be seen, so nothing there must change.
+      await SystemNavigator.pop();
+      return true;
+    }
     if (!calls.incoming) await calls.hide();
     return true;
   }
@@ -55,8 +68,21 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
     try {
       final tacita = await widget.open();
       if (!mounted) return;
-      final model = AppModel(tacita, widget.system);
-      setState(() => _model = model);
+      // Perhaps the app was closed before it could finish.
+      if (widget.erase != null && await tacita.isUnlinked()) {
+        return await _erase(tacita);
+      }
+      if (!mounted) return;
+      final model = AppModel(
+        tacita,
+        widget.system,
+        onUnlinked: () => unawaited(_leave()),
+      );
+      _model = model;
+      await model.gate.open();
+      if (!mounted) return;
+      model.addListener(_askBackground);
+      setState(() => _ready = true);
       _events = widget.system?.events.listen((event) {
         if (event == SystemEvent.opened) unawaited(_openChat(model));
       });
@@ -70,10 +96,80 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
     }
   }
 
+  /// This device is no longer one of those of its owner: goes back to the beginning.
+  Future<void> _leave() async {
+    final model = _model;
+    if (model == null || widget.erase == null) return;
+    model.removeListener(_askBackground);
+    _navigator.currentState?.popUntil((it) => it.isFirst);
+    setState(() {
+      _model = null;
+      _ready = false;
+    });
+    unawaited(_events?.cancel());
+    // Once the screens no longer use it.
+    await WidgetsBinding.instance.endOfFrame;
+    model.dispose();
+    try {
+      await _erase(model.tacita);
+    } catch (error, stack) {
+      journal.note(error, stack);
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _erase(Tacita tacita) async {
+    // Closes the database.
+    tacita.dispose();
+    await widget.erase!();
+    if (!mounted) return;
+    await _open();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _navigator.currentContext;
+      if (context == null) return;
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            content: Text(Strings.of(context).deviceRemoved),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(Strings.of(context).done),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Asks once whether to receive messages while the app is closed: without it nothing
+  /// arrives, and nobody would know why.
+  void _askBackground() {
+    final model = _model;
+    if (_asking || model == null || !model.shouldAskBackground) return;
+    _asking = true;
+    // The screens may be changing now.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final context = _navigator.currentContext;
+      if (context != null && model == _model && model.shouldAskBackground) {
+        final wanted = await showDialog<bool>(
+          context: context,
+          builder: (_) => const BackgroundDialog(),
+        );
+        if (mounted) await model.answerBackground(wanted: wanted ?? false);
+      }
+      _asking = false;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   /// Shows the chat whose notification was tapped, if any.
   Future<void> _openChat(AppModel model) async {
     final id = await widget.system?.takeOpened();
-    if (!mounted || id == null) return;
+    if (!mounted || id == null || model.mustRegister) return;
     final requests = id == requestsNotification;
     if (!requests && model.chat(id) == null) return;
     // At the start the screens may not have been drawn yet.
@@ -106,20 +202,32 @@ class _TacitaAppState extends State<TacitaApp> with WidgetsBindingObserver {
     supportedLocales: Strings.supportedLocales,
     // Above the navigator, so that every screen finds the model.
     builder: (context, child) => switch (_model) {
-      final model? => ModelScope(
+      final model? when _ready => ModelScope(
         model: model,
         child: CallLayer(
-          child: AppLayout(
-            navigator: _navigator,
-            opened: _opened,
-            child: child!,
+          child: LockLayer(
+            child: AppLayout(
+              navigator: _navigator,
+              opened: _opened,
+              child: child!,
+            ),
           ),
         ),
       ),
-      null => _Opening(error: _error, system: widget.system, onRetry: _open),
+      _ => _Opening(error: _error, system: widget.system, onRetry: _open),
     },
-    home: const ChatsScreen(),
+    home: const _Home(),
   );
+}
+
+/// The chats, once there is a user they belong to.
+class _Home extends StatelessWidget {
+  const _Home();
+
+  @override
+  Widget build(BuildContext context) => ModelScope.of(context).mustRegister
+      ? const CreateUserScreen()
+      : const ChatsScreen();
 }
 
 class _Opening extends StatefulWidget {

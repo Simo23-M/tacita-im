@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/strings.dart';
+import '../confirm.dart';
 import '../layout.dart';
 import '../model.dart';
 import '../qr_view.dart';
 import '../rust/api.dart';
 import '../theme.dart';
 import 'new_chat.dart';
+import 'relays.dart';
 
 /// Lets anyone write to this device without an invite, if its owner wants.
 class PublicIdScreen extends StatefulWidget {
@@ -35,7 +37,6 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
     if (_loading) return;
     _loading = true;
     unawaited(submit(_load));
-    unawaited(propose(ModelScope.of(context).tacita.lastRelay, _relay));
   }
 
   @override
@@ -69,29 +70,9 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
     });
   }
 
-  Future<bool> _confirm(String action, String body) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(action),
-        content: Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(Strings.of(context).cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-    return mounted && confirmed == true;
-  }
+  Future<bool> _confirm(String action, String body) async =>
+      await confirm(context, title: action, body: body, action: action) &&
+      mounted;
 
   Future<void> _copy(String id) async {
     await Clipboard.setData(ClipboardData(text: id));
@@ -102,7 +83,10 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
   Widget build(BuildContext context) {
     final strings = Strings.of(context);
     final muted = TextStyle(color: Palette.of(context).muted);
-    final system = ModelScope.of(context).system;
+    final model = ModelScope.of(context);
+    final system = model.system;
+    // A user always has one, on the global relay.
+    final global = model.user != UserState.unneeded;
     return Scaffold(
       appBar: AppBar(title: Text(strings.publicId)),
       body: SafeArea(
@@ -142,20 +126,21 @@ class _PublicIdScreenState extends State<PublicIdScreen> with Submitting {
                 onPressed: busy ? null : () => unawaited(_replace(strings)),
                 child: Text(strings.replaceId),
               ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: busy ? null : () => unawaited(_delete(strings)),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.error,
+              if (!global) ...[
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: busy ? null : () => unawaited(_delete(strings)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  child: Text(strings.deleteId),
                 ),
-                child: Text(strings.deleteId),
-              ),
+              ],
             ] else if (_loaded) ...[
               Text(strings.publicIdBody, style: muted),
               const SizedBox(height: 12),
               Text(strings.publicIdRisk, style: muted),
-              const SizedBox(height: 24),
-              RelayField(_relay),
+              if (!global) ...[const SizedBox(height: 24), RelayField(_relay)],
               const SizedBox(height: 32),
               FilledButton(
                 onPressed: busy ? null : _create,

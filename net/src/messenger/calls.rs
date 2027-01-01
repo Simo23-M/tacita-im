@@ -1,7 +1,10 @@
 //! Which call this device is in, and what the history keeps of it. See ADR 0028.
 
+use tacita_core::group_call::Tag;
+
 use super::*;
 use crate::group_call::GroupCall;
+use crate::video::Order;
 
 /// A call of either kind.
 #[derive(Clone)]
@@ -41,7 +44,46 @@ impl AnyCall {
         }
     }
 
-    /// The call, if it is between two people: only those have pictures.
+    /// See [`Call::next_picture`].
+    pub fn next_picture(&self) -> Option<Order> {
+        match self {
+            Self::Pair(call) => call.next_picture(),
+            Self::Group(call) => call.next_picture(),
+        }
+    }
+
+    /// Sends a picture in VP8.
+    pub fn show(&self, picture: Vec<u8>) {
+        match self {
+            Self::Pair(call) => call.show(picture),
+            Self::Group(call) => call.show(picture),
+        }
+    }
+
+    pub(super) fn film(&self, on: bool) {
+        match self {
+            Self::Pair(call) => call.film(on),
+            Self::Group(call) => call.film(on),
+        }
+    }
+
+    /// Says whether anybody looks at the pictures of someone, as in [`Update::Picture`].
+    pub fn look(&self, at: u64, on: bool) {
+        match self {
+            Self::Pair(call) => call.look(on),
+            Self::Group(call) => call.look(Tag::from_number(at), on),
+        }
+    }
+
+    /// The pictures of someone could not be shown: asks for one that stands alone.
+    pub fn start_again(&self, from: u64) {
+        match self {
+            Self::Pair(call) => call.start_again(),
+            Self::Group(call) => call.start_again(Tag::from_number(from)),
+        }
+    }
+
+    /// The call, if it is between two people.
     pub fn pair(self) -> Option<Call> {
         match self {
             Self::Pair(call) => Some(call),
@@ -55,11 +97,14 @@ pub(super) struct ActiveCall {
     pub call: AnyCall,
     pub conversation: ConversationId,
     pub outgoing: bool,
+    /// Which call it is, for both sides. If it is of a group, the room is this one.
     pub room: RoomId,
     pub state: State,
     /// Its number in the history. Missing until the other side is told.
     pub record: Option<i64>,
     pub muted: bool,
+    /// Whether this device's camera is on.
+    pub films: bool,
 }
 
 impl ActiveCall {
@@ -94,9 +139,29 @@ pub(super) struct Calls {
     past: Option<PastCall>,
     /// Every call that is arriving holds a copy.
     pub arriving: Arc<()>,
+    /// The last ones that another device of this person has answered or declined, by their
+    /// number in the history.
+    elsewhere: VecDeque<i64>,
 }
 
 impl Calls {
+    /// Another device of this person has taken care of a call. Returns it if it is ringing
+    /// here.
+    fn taken(&mut self, record: i64) -> Option<ActiveCall> {
+        // It may be about to ring.
+        self.elsewhere.push_back(record);
+        if self.elsewhere.len() > MOST {
+            self.elsewhere.pop_front();
+        }
+        self.active.take_if(|call| {
+            call.record == Some(record) && !call.outgoing && call.state.phase == Phase::Ringing
+        })
+    }
+
+    pub(super) fn is_taken(&self, record: i64) -> bool {
+        self.elsewhere.contains(&record)
+    }
+
     /// Whether the notice of a call that nobody is in any more was only crossing ours: the
     /// other side has left its room for ours.
     fn has_replaced(&self, conversation: &ConversationId, room: RoomId) -> bool {
@@ -132,6 +197,7 @@ impl Shared {
             state: State::new(Phase::Reaching),
             record: None,
             muted: false,
+            films,
         });
         Ok(())
     }
@@ -143,31 +209,27 @@ impl Shared {
         secret: &CallSecret,
         films: bool,
     ) -> Result<Call> {
+        let secrets = self.with_client(|client| client.call_secrets(conversation, secret))?;
         let (conversation, ours) = (conversation.clone(), secret.clone());
         let (mut record, mut problem) = (None, None);
         let on_event = move |call: &Call, event| match event {
             call::Event::Joined => record = self.announce_call(call, &conversation, &ours),
             call::Event::Failed(error) => problem = Some(error),
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(0, number, voice)),
-            call::Event::Picture(picture) => (self.on_update)(Update::Picture(picture)),
+            call::Event::Picture(picture) => (self.on_update)(Update::Picture(0, picture)),
             call::Event::Phase(state) => {
                 let status = CallStatus {
                     conversation: conversation.clone(),
                     outgoing: true,
                     state,
                     people: None,
+                    no_camera: None,
                     problem: problem.take(),
                 };
                 self.call_changed(ours.room(), record, status);
             }
         };
-        Ok(Call::start(
-            relay,
-            secret.clone(),
-            Side::Caller,
-            films,
-            on_event,
-        )?)
+        Ok(Call::start(&relay, secrets, Side::Caller, films, on_event)?)
     }
 
     /// This device is in the room: tells the other side. Returns the call's number in the
@@ -210,8 +272,8 @@ impl Shared {
             record,
             relay,
             secret,
+            call: room,
         } = incoming;
-        let room = secret.room();
         let turn = lock(&self.call).arriving.clone();
         // Besides this one and the original.
         if Arc::strong_count(&turn) - 2 >= MOST {
@@ -221,7 +283,7 @@ impl Shared {
         let on_event = move |call: &Call, event| match event {
             call::Event::Joined | call::Event::Failed(_) => {}
             call::Event::Voice(number, voice) => (self.on_update)(Update::Voice(0, number, voice)),
-            call::Event::Picture(picture) => (self.on_update)(Update::Picture(picture)),
+            call::Event::Picture(picture) => (self.on_update)(Update::Picture(0, picture)),
             call::Event::Phase(state) => {
                 // Kept until the call no longer needs this.
                 let _ = &turn;
@@ -236,12 +298,13 @@ impl Shared {
                     outgoing: false,
                     state,
                     people: None,
+                    no_camera: None,
                     problem: None,
                 };
                 self.call_changed(room, Some(record), status);
             }
         };
-        Call::start(relay, secret, Side::Callee, false, on_event)?;
+        Call::start(&relay, vec![secret], Side::Callee, false, on_event)?;
         Ok(())
     }
 
@@ -254,6 +317,10 @@ impl Shared {
         record: i64,
     ) -> bool {
         let mut calls = lock(&self.call);
+        if calls.is_taken(record) {
+            call.leave();
+            return false;
+        }
         let mutual = calls
             .active
             .as_ref()
@@ -281,6 +348,7 @@ impl Shared {
             state: State::new(Phase::Ringing),
             record: Some(record),
             muted: false,
+            films: false,
         });
         drop(calls);
         if !mutual {
@@ -299,6 +367,31 @@ impl Shared {
         false
     }
 
+    /// Another device of this person has answered a call, or declined it.
+    pub(super) fn call_taken(&self, conversation: ConversationId, record: i64) {
+        let taken = lock(&self.call).taken(record);
+        if let Some(call) = taken {
+            call.call.leave();
+            let group = matches!(call.call, AnyCall::Group(_));
+            (self.on_update)(Update::Call(CallStatus {
+                conversation: conversation.clone(),
+                outgoing: false,
+                state: State::new(Phase::Ended(Ending::Elsewhere)),
+                people: group.then(Vec::new),
+                no_camera: None,
+                problem: None,
+            }));
+        }
+        (self.on_update)(Update::Received(Event::CallElsewhere(conversation, record)));
+    }
+
+    /// This device has taken care of a call: the others of this person can stop ringing.
+    pub(super) fn call_is_ours(&self, record: i64) {
+        let told = self.with_client(|client| client.call_answered(record));
+        self.report_if_failed(told);
+        self.alarm.ring();
+    }
+
     /// Notes a change, and tells whoever is listening if it is about the active call.
     fn call_changed(&self, room: RoomId, record: Option<i64>, status: CallStatus) {
         let ending = match status.state.phase {
@@ -308,9 +401,7 @@ impl Shared {
         let mut calls = lock(&self.call);
         let current = calls.active.as_mut().filter(|call| call.room == room);
         let is_current = current.is_some();
-        if let Some(call) = current {
-            call.state = status.state;
-        }
+        let before = current.map(|call| std::mem::replace(&mut call.state, status.state).phase);
         let replaced = !is_current && calls.has_replaced(&status.conversation, room);
         if is_current && ending.is_some() {
             calls.active = None;
@@ -325,12 +416,17 @@ impl Shared {
         drop(calls);
         let mut missed = false;
         if let (Phase::Talking, Some(record)) = (status.state.phase, record) {
+            if !status.outgoing && before != Some(Phase::Talking) {
+                self.call_is_ours(record);
+            }
             // If the program is stopped now, at least it does not look like a missed call.
             self.save_outcome(record, outcome(Ending::HungUp, &status));
         }
         if let (Some(ending), Some(record)) = (ending, record) {
             let outcome = outcome(ending, &status);
-            missed = !status.outgoing && outcome == CallOutcome::Unanswered && !replaced;
+            let elsewhere = ending == Ending::Elsewhere;
+            let unanswered = outcome == CallOutcome::Unanswered && !elsewhere;
+            missed = !status.outgoing && unanswered && !replaced;
             match replaced {
                 true => self.forget_call(record),
                 false => self.save_outcome(record, outcome),
@@ -348,6 +444,8 @@ impl Shared {
     fn save_outcome(&self, record: i64, outcome: CallOutcome) {
         let saved = self.with_client(|client| client.call_ended(record, outcome));
         self.report_if_failed(saved);
+        // The other devices of this person are told.
+        self.alarm.ring();
     }
 
     pub(super) fn forget_call(&self, record: i64) {
@@ -371,7 +469,10 @@ fn outcome(ending: Ending, status: &CallStatus) -> CallOutcome {
         Ending::Declined => CallOutcome::Declined,
         Ending::Busy if status.outgoing => CallOutcome::Busy,
         // This device was in another call: its owner should know.
-        Ending::Busy | Ending::Unanswered | Ending::Failed => CallOutcome::Unanswered,
+        // And the one that has answered will say how it went.
+        Ending::Busy | Ending::Unanswered | Ending::Failed | Ending::Elsewhere => {
+            CallOutcome::Unanswered
+        }
     }
 }
 
@@ -401,9 +502,10 @@ mod tests {
         let room = secret.room();
         let mut ours = ActiveCall {
             call: AnyCall::Pair(
-                Call::start(relay(), secret, Side::Caller, false, |_, _| {}).unwrap(),
+                Call::start(&relay(), vec![secret], Side::Caller, false, |_, _| {}).unwrap(),
             ),
             muted: false,
+            films: false,
             conversation: alice.clone(),
             outgoing: true,
             room,
