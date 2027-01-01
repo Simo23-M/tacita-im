@@ -17,10 +17,10 @@ use tacita_core::client::files::{self, Manner};
 use tacita_core::client::groups::{Group, GroupChange, Person};
 use tacita_core::client::lock::{Answer, Lock};
 use tacita_core::client::nickname::{OwnNickname, User};
-use tacita_core::client::place;
 use tacita_core::client::recovery::Recovery;
 use tacita_core::client::stickers::MAX_STICKER;
 use tacita_core::client::{self, Client, Event};
+use tacita_core::client::{place, wallpaper};
 use tacita_core::content::{self, Content, MessageId, Note, clean_name};
 use tacita_core::device::{ConversationId, Identity};
 use tacita_core::domain::{Domain, record_value};
@@ -259,6 +259,14 @@ pub enum Place {
     Archived,
 }
 
+/// What is behind the messages of a chat. One of the two is there.
+pub struct Wallpaper {
+    /// The name of one that comes with the app.
+    pub design: Option<String>,
+    /// Which photo it is. It changes with the photo: see [`Tacita::wallpaper_photo`].
+    pub photo: Option<String>,
+}
+
 /// A message found by what it says.
 pub struct FoundMessage {
     pub chat: String,
@@ -311,6 +319,8 @@ pub struct ChatSummary {
     /// How many seconds the messages written now last, or zero for ever.
     pub lasting: u32,
     pub place: Place,
+    /// What this device's owner sees behind the messages, if anything.
+    pub wallpaper: Option<Wallpaper>,
     /// Whether something not yet looked at mentions this device's owner.
     pub mentioned: bool,
     /// Set until [`Tacita::mark_read`].
@@ -717,6 +727,8 @@ pub enum PictureUse {
     Sticker,
     /// Small and square, to pass to [`Tacita::set_profile_picture`].
     Profile,
+    /// To pass to [`Tacita::set_wallpaper_photo`].
+    Wallpaper,
 }
 
 /// Red, green, blue and alpha of each pixel, with the colours multiplied by alpha.
@@ -1097,6 +1109,26 @@ impl Tacita {
         self.change(|client| client.set_place(queue, place))
     }
 
+    /// Puts one of the designs of the app behind the messages of a chat, or nothing. Only this
+    /// device's owner sees it.
+    pub fn set_wallpaper(&self, chat: String, design: Option<String>) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.with_client(|client| client.set_wallpaper(queue, design.as_deref()))
+    }
+
+    /// The same with a photo made for [`PictureUse::Wallpaper`].
+    pub fn set_wallpaper_photo(&self, chat: String, photo: Vec<u8>) -> Result<(), Problem> {
+        let queue = self.find(&chat)?.queue;
+        self.with_client(|client| client.set_wallpaper_photo(queue, &photo))
+    }
+
+    /// The photo behind the messages of a chat, at most `side` pixels long.
+    pub fn wallpaper_photo(&self, chat: String, side: u32) -> Result<Option<Picture>, Problem> {
+        let queue = self.find(&chat)?.queue;
+        let photo = self.with_client(|client| client.wallpaper_photo(queue))?;
+        photo.map(|data| self.preview(data, side)).transpose()
+    }
+
     /// Writes all the chats, encrypted, in a new file. Returns the key that opens it, which
     /// must be shown now: it is not saved.
     pub fn back_up(&self, path: String, with_files: bool) -> Result<String, Problem> {
@@ -1136,6 +1168,7 @@ impl Tacita {
             PictureUse::FullPhoto => tacita_media::prepare(&data, Size::Full),
             PictureUse::Sticker => tacita_media::sticker(&data),
             PictureUse::Profile => tacita_media::avatar(&data),
+            PictureUse::Wallpaper => tacita_media::wallpaper(&data),
         };
         let prepared = prepared.map_err(from_media)?;
         let kind = match (purpose, prepared.animated) {
@@ -1155,12 +1188,13 @@ impl Tacita {
         pixels: Vec<u8>,
         purpose: PictureUse,
     ) -> Result<Draft, Problem> {
-        use tacita_media::{avatar_pixels, prepare_pixels, sticker_pixels};
+        use tacita_media::{avatar_pixels, prepare_pixels, sticker_pixels, wallpaper_pixels};
         let prepared = match purpose {
             PictureUse::Photo => prepare_pixels(width, height, pixels, Size::Usual),
             PictureUse::FullPhoto => prepare_pixels(width, height, pixels, Size::Full),
             PictureUse::Sticker => sticker_pixels(width, height, pixels),
             PictureUse::Profile => avatar_pixels(width, height, pixels),
+            PictureUse::Wallpaper => wallpaper_pixels(width, height, pixels),
         };
         let kind = match purpose {
             PictureUse::Sticker => FileKind::Sticker,
@@ -2338,6 +2372,16 @@ impl Tacita {
                 place::Place::Pinned => Place::Pinned,
                 place::Place::Archived => Place::Archived,
             },
+            wallpaper: chat.wallpaper.map(|wallpaper| match wallpaper {
+                wallpaper::Wallpaper::Design(name) => Wallpaper {
+                    design: Some(name),
+                    photo: None,
+                },
+                wallpaper::Wallpaper::Photo(tag) => Wallpaper {
+                    design: None,
+                    photo: Some(hex(&tag)),
+                },
+            }),
             mentioned: chat.mentioned,
             revised: chat.revised.map(|revised| Revised {
                 count: revised.count,

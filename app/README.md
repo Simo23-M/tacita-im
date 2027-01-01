@@ -19,6 +19,7 @@ Flutter screens on top of the Rust core, for Android and Linux.
 | `lib/src/browser`, `lib/main_web.dart` | The chats of this device in a browser ([ADR 0033](../docs/adr/0033-browser.md)) |
 | `linux/package` | The package for Debian and Ubuntu |
 | `lib/src/layout.dart` | One column or two, depending on the window |
+| `lib/src/wallpaper.dart` | What is behind the messages of a chat ([ADR 0048](../docs/adr/0048-wallpapers.md)) |
 | `lib/src/open.dart` | The database key, kept by the system |
 | `lib/l10n` | Texts in English and Italian |
 | `rust/src/api.rs` | Everything Dart can call |

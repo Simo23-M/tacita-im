@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1497269066;
+  int get rustContentHash => -1982071296;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -644,6 +644,18 @@ abstract class RustLibApi extends BaseApi {
     required bool verified,
   });
 
+  Future<void> crateApiTacitaSetWallpaper({
+    required Tacita that,
+    required String chat,
+    String? design,
+  });
+
+  Future<void> crateApiTacitaSetWallpaperPhoto({
+    required Tacita that,
+    required String chat,
+    required List<int> photo,
+  });
+
   List<String> crateApiTacitaSpeaking({required Tacita that});
 
   Future<void> crateApiTacitaStartCall({
@@ -689,6 +701,12 @@ abstract class RustLibApi extends BaseApi {
     required String chat,
     required int message,
     required List<int> choices,
+  });
+
+  Future<Picture?> crateApiTacitaWallpaperPhoto({
+    required Tacita that,
+    required String chat,
+    required int side,
   });
 
   List<String> crateApiCoreTroubles();
@@ -5022,6 +5040,85 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiTacitaSetWallpaper({
+    required Tacita that,
+    required String chat,
+    String? design,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          sse_encode_opt_String(design, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 117,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaSetWallpaperConstMeta,
+        argValues: [that, chat, design],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaSetWallpaperConstMeta => const TaskConstMeta(
+    debugName: "Tacita_set_wallpaper",
+    argNames: ["that", "chat", "design"],
+  );
+
+  @override
+  Future<void> crateApiTacitaSetWallpaperPhoto({
+    required Tacita that,
+    required String chat,
+    required List<int> photo,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          sse_encode_list_prim_u_8_loose(photo, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 118,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaSetWallpaperPhotoConstMeta,
+        argValues: [that, chat, photo],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaSetWallpaperPhotoConstMeta =>
+      const TaskConstMeta(
+        debugName: "Tacita_set_wallpaper_photo",
+        argNames: ["that", "chat", "photo"],
+      );
+
+  @override
   List<String> crateApiTacitaSpeaking({required Tacita that}) {
     return handler.executeSync(
       SyncTask(
@@ -5034,7 +5131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 119,
           )!;
         },
         codec: SseCodec(
@@ -5070,7 +5167,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 120,
             port: port_,
           );
         },
@@ -5107,7 +5204,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 121,
             port: port_,
           );
         },
@@ -5140,7 +5237,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 120,
+            funcId: 122,
             port: port_,
           );
         },
@@ -5177,7 +5274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 123,
             port: port_,
           );
         },
@@ -5214,7 +5311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 124,
           )!;
         },
         codec: SseCodec(
@@ -5250,7 +5347,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 125,
             port: port_,
           );
         },
@@ -5287,7 +5384,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 126,
             port: port_,
           );
         },
@@ -5323,7 +5420,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 125,
+              funcId: 127,
               port: port_,
             );
           },
@@ -5358,7 +5455,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 126,
+            funcId: 128,
             port: port_,
           );
         },
@@ -5397,7 +5494,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 127,
+            funcId: 129,
             port: port_,
           );
         },
@@ -5418,6 +5515,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<Picture?> crateApiTacitaWallpaperPhoto({
+    required Tacita that,
+    required String chat,
+    required int side,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTacita(
+            that,
+            serializer,
+          );
+          sse_encode_String(chat, serializer);
+          sse_encode_u_32(side, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 130,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_picture,
+          decodeErrorData: sse_decode_problem,
+        ),
+        constMeta: kCrateApiTacitaWallpaperPhotoConstMeta,
+        argValues: [that, chat, side],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTacitaWallpaperPhotoConstMeta =>
+      const TaskConstMeta(
+        debugName: "Tacita_wallpaper_photo",
+        argNames: ["that", "chat", "side"],
+      );
+
+  @override
   List<String> crateApiCoreTroubles() {
     return handler.executeSync(
       SyncTask(
@@ -5426,7 +5563,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 128,
+            funcId: 131,
           )!;
         },
         codec: SseCodec(
@@ -5452,7 +5589,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 129,
+            funcId: 132,
             port: port_,
           );
         },
@@ -5736,6 +5873,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Wallpaper dco_decode_box_autoadd_wallpaper(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_wallpaper(raw);
+  }
+
+  @protected
   BrowserEvent dco_decode_browser_event(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -5868,8 +6011,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary dco_decode_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 20)
-      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return ChatSummary(
       id: dco_decode_String(arr[0]),
       group: dco_decode_bool(arr[1]),
@@ -5887,10 +6030,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mutedUntil: dco_decode_opt_CastedPrimitive_i_64(arr[13]),
       lasting: dco_decode_u_32(arr[14]),
       place: dco_decode_place(arr[15]),
-      mentioned: dco_decode_bool(arr[16]),
-      revised: dco_decode_opt_box_autoadd_revised(arr[17]),
-      restored: dco_decode_bool(arr[18]),
-      last: dco_decode_opt_box_autoadd_chat_message(arr[19]),
+      wallpaper: dco_decode_opt_box_autoadd_wallpaper(arr[16]),
+      mentioned: dco_decode_bool(arr[17]),
+      revised: dco_decode_opt_box_autoadd_revised(arr[18]),
+      restored: dco_decode_bool(arr[19]),
+      last: dco_decode_opt_box_autoadd_chat_message(arr[20]),
     );
   }
 
@@ -6475,6 +6619,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Wallpaper? dco_decode_opt_box_autoadd_wallpaper(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_wallpaper(raw);
+  }
+
+  @protected
   List<CallPerson>? dco_decode_opt_list_call_person(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_call_person(raw);
@@ -6741,6 +6891,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt dco_decode_usize(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeU64(raw);
+  }
+
+  @protected
+  Wallpaper dco_decode_wallpaper(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Wallpaper(
+      design: dco_decode_opt_String(arr[0]),
+      photo: dco_decode_opt_String(arr[1]),
+    );
   }
 
   @protected
@@ -7019,6 +7181,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Wallpaper sse_decode_box_autoadd_wallpaper(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_wallpaper(deserializer));
+  }
+
+  @protected
   BrowserEvent sse_decode_browser_event(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_news = sse_decode_browser_news(deserializer);
@@ -7212,6 +7380,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mutedUntil = sse_decode_opt_CastedPrimitive_i_64(deserializer);
     var var_lasting = sse_decode_u_32(deserializer);
     var var_place = sse_decode_place(deserializer);
+    var var_wallpaper = sse_decode_opt_box_autoadd_wallpaper(deserializer);
     var var_mentioned = sse_decode_bool(deserializer);
     var var_revised = sse_decode_opt_box_autoadd_revised(deserializer);
     var var_restored = sse_decode_bool(deserializer);
@@ -7233,6 +7402,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mutedUntil: var_mutedUntil,
       lasting: var_lasting,
       place: var_place,
+      wallpaper: var_wallpaper,
       mentioned: var_mentioned,
       revised: var_revised,
       restored: var_restored,
@@ -8037,6 +8207,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Wallpaper? sse_decode_opt_box_autoadd_wallpaper(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_wallpaper(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   List<CallPerson>? sse_decode_opt_list_call_person(
     SseDeserializer deserializer,
   ) {
@@ -8284,6 +8467,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
+  }
+
+  @protected
+  Wallpaper sse_decode_wallpaper(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_design = sse_decode_opt_String(deserializer);
+    var var_photo = sse_decode_opt_String(deserializer);
+    return Wallpaper(design: var_design, photo: var_photo);
   }
 
   @protected
@@ -8608,6 +8799,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_wallpaper(
+    Wallpaper self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_wallpaper(self, serializer);
+  }
+
+  @protected
   void sse_encode_browser_event(BrowserEvent self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_browser_news(self.news, serializer);
@@ -8730,6 +8930,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_CastedPrimitive_i_64(self.mutedUntil, serializer);
     sse_encode_u_32(self.lasting, serializer);
     sse_encode_place(self.place, serializer);
+    sse_encode_opt_box_autoadd_wallpaper(self.wallpaper, serializer);
     sse_encode_bool(self.mentioned, serializer);
     sse_encode_opt_box_autoadd_revised(self.revised, serializer);
     sse_encode_bool(self.restored, serializer);
@@ -9478,6 +9679,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_wallpaper(
+    Wallpaper? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_wallpaper(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_list_call_person(
     List<CallPerson>? self,
     SseSerializer serializer,
@@ -9673,6 +9887,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
+  }
+
+  @protected
+  void sse_encode_wallpaper(Wallpaper self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.design, serializer);
+    sse_encode_opt_String(self.photo, serializer);
   }
 }
 
@@ -10468,6 +10689,23 @@ class TacitaImpl extends RustOpaque implements Tacita {
         verified: verified,
       );
 
+  /// Puts one of the designs of the app behind the messages of a chat, or nothing. Only this
+  /// device's owner sees it.
+  Future<void> setWallpaper({required String chat, String? design}) => RustLib
+      .instance
+      .api
+      .crateApiTacitaSetWallpaper(that: this, chat: chat, design: design);
+
+  /// The same with a photo made for [`PictureUse::Wallpaper`].
+  Future<void> setWallpaperPhoto({
+    required String chat,
+    required List<int> photo,
+  }) => RustLib.instance.api.crateApiTacitaSetWallpaperPhoto(
+    that: this,
+    chat: chat,
+    photo: photo,
+  );
+
   /// Who is speaking in the call of a group. There is no update about it: ask while it is
   /// on the screen.
   List<String> speaking() =>
@@ -10530,4 +10768,12 @@ class TacitaImpl extends RustOpaque implements Tacita {
     message: message,
     choices: choices,
   );
+
+  /// The photo behind the messages of a chat, at most `side` pixels long.
+  Future<Picture?> wallpaperPhoto({required String chat, required int side}) =>
+      RustLib.instance.api.crateApiTacitaWallpaperPhoto(
+        that: this,
+        chat: chat,
+        side: side,
+      );
 }

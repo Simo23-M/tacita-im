@@ -31,6 +31,7 @@ import '../recorder.dart';
 import '../rust/api.dart';
 import '../system.dart';
 import '../theme.dart';
+import '../wallpaper.dart';
 import 'chats.dart';
 import 'details.dart';
 import 'new_poll.dart';
@@ -182,12 +183,13 @@ class _Title extends StatelessWidget {
           ),
       ],
     );
-    // Only if there is something to see: here there is little space.
-    if (chat?.picture == null) return names;
+    // On a narrow screen there is little space: only if there is something to see.
+    final narrow = MediaQuery.sizeOf(context).width < 390;
+    if (chat == null || (narrow && chat?.picture == null)) return names;
     return Row(
       spacing: 12,
       children: [
-        Avatar.of(chat!, ModelScope.read(context).tacita, size: 32),
+        Avatar.of(chat!, ModelScope.read(context).tacita, size: 36),
         Expanded(child: names),
       ],
     );
@@ -319,6 +321,10 @@ class _Conversation extends StatefulWidget {
 
 class _ConversationState extends State<_Conversation> {
   static const _page = 100;
+  static const _field = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(24)),
+    borderSide: BorderSide.none,
+  );
 
   final _text = TextEditingController();
   final _scroll = ScrollController();
@@ -799,79 +805,86 @@ class _ConversationState extends State<_Conversation> {
       onAnswer: _answer,
       onEdit: _edit,
     );
-    final other = chatName(ModelScope.of(context).chat(widget.id), strings);
+    final chat = ModelScope.of(context).chat(widget.id);
+    final other = chatName(chat, strings);
     return Column(
       children: [
         Expanded(
-          child: switch (messages) {
-            null => const SizedBox.shrink(),
-            [] when widget.waiting != null => PageList(
-              children: [widget.waiting!],
-            ),
-            [] when widget.closed != null => const SizedBox.shrink(),
-            [] => _Ready(
-              id: widget.id,
-              company: widget.company,
-              answered: widget.answered,
-            ),
-            _ => ListView.builder(
-              controller: _scroll,
-              // Starts from the bottom, where the latest message is.
-              reverse: true,
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length + (widget.waiting == null ? 0 : 1),
-              itemBuilder: (context, index) {
-                if (index == messages.length) {
-                  return LayoutBuilder(
-                    builder: (context, constraints) => Padding(
-                      // The list has margins too.
-                      padding:
-                          pageMargins(constraints) -
-                          const EdgeInsets.symmetric(horizontal: 16),
-                      child: widget.waiting,
-                    ),
-                  );
-                }
-                final message = messages[index];
-                final older = index + 1 < messages.length
-                    ? _time(messages[index + 1])
-                    : null;
-                final newDay =
-                    older == null ||
-                    !DateUtils.isSameDay(older, _time(message));
-                return Column(
-                  children: [
-                    if (newDay) _Day(_time(message)),
-                    if (message.event case final event?)
-                      _Event(
-                        describeEvent(event, authorOf(message, other), strings),
-                      )
-                    else if (message.call case final call?)
-                      _PastCall(message, call)
-                    else if (message.groupCall case final call?)
-                      _GroupCall(widget.id, message, call)
-                    else if (message.invite case final invite?)
-                      _GroupInvite(message, invite)
-                    else
-                      _Bubble(
-                        message,
-                        key: message.number == _sought ? _soughtRow : null,
-                        other: other,
-                        actions: actions,
-                        found: message.number == _found,
-                        onQuote: (number) => unawaited(_goTo(number)),
-                        // Not on every message in a row from the same person.
-                        author: newDay || !_sameAuthor(messages, index)
-                            ? message.author
-                            : null,
+          child: Backdrop(
+            chat: chat,
+            child: switch (messages) {
+              null => const SizedBox.shrink(),
+              [] when widget.waiting != null => PageList(
+                children: [Sheet(chat: chat, child: widget.waiting!)],
+              ),
+              [] when widget.closed != null => const SizedBox.shrink(),
+              [] => _Ready(
+                id: widget.id,
+                company: widget.company,
+                answered: widget.answered,
+              ),
+              _ => ListView.builder(
+                controller: _scroll,
+                // Starts from the bottom, where the latest message is.
+                reverse: true,
+                padding: const EdgeInsets.all(16),
+                itemCount: messages.length + (widget.waiting == null ? 0 : 1),
+                itemBuilder: (context, index) {
+                  if (index == messages.length) {
+                    return LayoutBuilder(
+                      builder: (context, constraints) => Padding(
+                        // The list has margins too.
+                        padding:
+                            pageMargins(constraints) -
+                            const EdgeInsets.symmetric(horizontal: 16),
+                        child: Sheet(chat: chat, child: widget.waiting!),
                       ),
-                  ],
-                );
-              },
-            ),
-          },
+                    );
+                  }
+                  final message = messages[index];
+                  final older = index + 1 < messages.length
+                      ? _time(messages[index + 1])
+                      : null;
+                  final newDay =
+                      older == null ||
+                      !DateUtils.isSameDay(older, _time(message));
+                  return Column(
+                    children: [
+                      if (newDay) _Day(_time(message)),
+                      if (message.event case final event?)
+                        _Event(
+                          describeEvent(
+                            event,
+                            authorOf(message, other),
+                            strings,
+                          ),
+                        )
+                      else if (message.call case final call?)
+                        _PastCall(message, call)
+                      else if (message.groupCall case final call?)
+                        _GroupCall(widget.id, message, call)
+                      else if (message.invite case final invite?)
+                        _GroupInvite(message, invite)
+                      else
+                        _Bubble(
+                          message,
+                          key: message.number == _sought ? _soughtRow : null,
+                          other: other,
+                          actions: actions,
+                          found: message.number == _found,
+                          onQuote: (number) => unawaited(_goTo(number)),
+                          // Not on every message in a row from the same person.
+                          author: newDay || !_sameAuthor(messages, index)
+                              ? message.author
+                              : null,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            },
+          ),
         ),
-        const Divider(),
         if (!widget.answered &&
             widget.waiting == null &&
             widget.closed == null &&
@@ -969,7 +982,7 @@ class _ConversationState extends State<_Conversation> {
           ),
         if (widget.closed == null)
           Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
             child: _Composer(
               recorder: ModelScope.of(context).system?.recorder,
               onSend: _sendVoice,
@@ -1040,16 +1053,20 @@ class _ConversationState extends State<_Conversation> {
                         maxLines: 6,
                         decoration: InputDecoration(
                           hintText: strings.messageHint,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
+                          filled: true,
+                          fillColor: Palette.of(context).received,
+                          border: _field,
+                          enabledBorder: _field,
+                          focusedBorder: _field,
                           contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 18,
                             vertical: 12,
                           ),
                         ),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   ValueListenableBuilder(
                     valueListenable: _text,
                     builder: (context, text, _) => switch (_system) {
@@ -1058,17 +1075,16 @@ class _ConversationState extends State<_Conversation> {
                               text.text.trim().isEmpty &&
                               _editing == null &&
                               widget.waiting == null =>
-                        IconButton(
+                        IconButton.filledTonal(
                           tooltip: strings.recordVoice,
                           icon: const Icon(Icons.mic_none),
                           onPressed: _sending
                               ? null
                               : () => unawaited(_record(system)),
                         ),
-                      _ => IconButton(
+                      _ => IconButton.filled(
                         tooltip: strings.send,
                         icon: const Icon(Icons.arrow_upward),
-                        color: Theme.of(context).colorScheme.primary,
                         onPressed: _sending ? null : _send,
                       ),
                     },
@@ -1153,10 +1169,9 @@ class _RecordingBarState extends State<_RecordingBar> {
             ...latest,
           ], heard: 1),
         ),
-        IconButton(
+        IconButton.filled(
           tooltip: strings.send,
           icon: const Icon(Icons.arrow_upward),
-          color: colors.primary,
           onPressed: () => unawaited(widget.onSend()),
         ),
       ],
@@ -1257,35 +1272,39 @@ class _Ready extends StatelessWidget {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            Text(
-              answered ? strings.readyTitle : strings.unansweredTitle,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              !answered
-                  ? strings.unansweredNotice
-                  : company
-                  ? strings.companyReady
-                  : strings.readyBody,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Palette.of(context).muted),
-            ),
-            const SizedBox(height: 16),
-            TextButton(
-              onPressed: () => unawaited(
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => DetailsScreen(id: id),
+        child: Sheet(
+          chat: ModelScope.of(context).chat(id),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                answered ? strings.readyTitle : strings.unansweredTitle,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                !answered
+                    ? strings.unansweredNotice
+                    : company
+                    ? strings.companyReady
+                    : strings.readyBody,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Palette.of(context).muted),
+              ),
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: () => unawaited(
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => DetailsScreen(id: id),
+                    ),
                   ),
                 ),
+                child: Text(company ? strings.details : strings.compareCodes),
               ),
-              child: Text(company ? strings.details : strings.compareCodes),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1299,11 +1318,17 @@ class _Day extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 16),
-    child: Text(
-      DateFormat.MMMMEEEEd(Localizations.localeOf(context).toString())
-          .format(day),
-      style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: Afloat(
+      child: Text(
+        DateFormat.MMMMEEEEd(Localizations.localeOf(context).toString())
+            .format(day),
+        style: TextStyle(
+          color: Palette.of(context).muted,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     ),
   );
 }
@@ -1372,11 +1397,13 @@ class _Event extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
-    child: Text(
-      text,
-      textAlign: TextAlign.center,
-      style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 24),
+    child: Afloat(
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Palette.of(context).muted, fontSize: 13),
+      ),
     ),
   );
 }
@@ -1502,28 +1529,30 @@ class _CallLine extends StatelessWidget {
         ? Theme.of(context).colorScheme.error
         : Palette.of(context).muted;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            switch (message) {
-              _ when open => Icons.call,
-              _ when missed => Icons.call_missed,
-              ChatMessage(outgoing: true) => Icons.call_made,
-              _ => Icons.call_received,
-            },
-            size: 16,
-            color: color,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              '$text · $time',
-              style: TextStyle(color: color, fontSize: 13),
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 24),
+      child: Afloat(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              switch (message) {
+                _ when open => Icons.call,
+                _ when missed => Icons.call_missed,
+                ChatMessage(outgoing: true) => Icons.call_made,
+                _ => Icons.call_received,
+              },
+              size: 16,
+              color: color,
             ),
-          ),
-        ],
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                '$text · $time',
+                style: TextStyle(color: color, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1549,8 +1578,9 @@ class _GroupInvite extends StatelessWidget {
           maxWidth: min(MediaQuery.sizeOf(context).width * 0.8, 560),
         ),
         decoration: BoxDecoration(
+          color: Palette.of(context).bubble,
           border: Border.all(color: Theme.of(context).dividerColor),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1629,14 +1659,12 @@ class _Bubble extends StatelessWidget {
                   ).width +
                   8,
       ),
-      decoration: BoxDecoration(
-        color: bare
-            ? null
-            : message.outgoing
-            ? palette.sent
-            : palette.received,
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: bare
+          ? null
+          : bubbleShape(
+              message.outgoing ? palette.sent : palette.bubble,
+              sent: message.outgoing,
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -1691,7 +1719,7 @@ class _Bubble extends StatelessWidget {
                 ),
               if (file != null)
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(bare ? 0 : 12),
+                  borderRadius: BorderRadius.circular(bare ? 0 : 16),
                   child: FileView(file, outgoing: message.outgoing),
                 ),
               if (message.text.isNotEmpty)
@@ -1727,10 +1755,19 @@ class _Bubble extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 2),
-          Padding(
+          Container(
             padding: file == null
                 ? EdgeInsets.zero
+                : bare
+                ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2)
                 : const EdgeInsets.fromLTRB(10, 0, 10, 4),
+            // Nothing else is behind it.
+            decoration: bare
+                ? ShapeDecoration(
+                    color: palette.bubble.withValues(alpha: 0.94),
+                    shape: const StadiumBorder(),
+                  )
+                : null,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

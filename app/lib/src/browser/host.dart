@@ -193,6 +193,17 @@ final _methods = <String, _Method>{
     (tacita, from) =>
         tacita.setPlace(chat: from.next(), place: from.choice(Place.values)),
   ),
+  'setWallpaper': _changes(
+    (tacita, from) =>
+        tacita.setWallpaper(chat: from.next(), design: from.next()),
+  ),
+  'setWallpaperPhoto': _changes(
+    (tacita, from) => tacita.setWallpaperPhoto(
+      chat: from.next(),
+      photo: from.next<Uint8List>(),
+    ),
+  ),
+  'wallpaperPhoto': _reads(_wallpaperPhoto),
   'prepareDocument': _reads(
     (tacita, from) =>
         tacita.prepareDocument(name: from.next(), data: from.next<Uint8List>()),
@@ -366,6 +377,14 @@ Future<Uint8List?> _chatPicture(Tacita tacita, Fields from) async {
     side: from.integer(),
   );
   return picture == null ? null : _write(tacita, picture);
+}
+
+Future<Uint8List?> _wallpaperPhoto(Tacita tacita, Fields from) async {
+  final photo = await tacita.wallpaperPhoto(
+    chat: from.next(),
+    side: from.integer(),
+  );
+  return photo == null ? null : _write(tacita, photo);
 }
 
 Future<Uint8List> _write(Tacita tacita, Picture picture) async {

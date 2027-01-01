@@ -628,5 +628,19 @@
   "pollVoters": "{count, plural, one{Ha votato 1 persona} other{Hanno votato {count} persone}}",
   "pollVotes": "Voti",
   "pollOption": "{count, plural, one{{text}: 1 voto} other{{text}: {count} voti}}",
-  "pollPreview": "Sondaggio: {question}"
+  "pollPreview": "Sondaggio: {question}",
+  "wallpaper": "Sfondo",
+  "wallpaperHelp": "Solo per questa chat. Lo vedi solo tu, su questo dispositivo.",
+  "wallpaperNone": "Nessuno",
+  "wallpaperPhoto": "La tua foto",
+  "wallpaperPhotoChoose": "Scegli una foto",
+  "wallpaperPhotoChange": "Cambia la foto",
+  "wallpaperDawn": "Alba",
+  "wallpaperSky": "Cielo",
+  "wallpaperSea": "Mare",
+  "wallpaperForest": "Bosco",
+  "wallpaperLavender": "Lavanda",
+  "wallpaperSand": "Sabbia",
+  "wallpaperGraphite": "Grafite",
+  "wallpaperNight": "Notte"
 }

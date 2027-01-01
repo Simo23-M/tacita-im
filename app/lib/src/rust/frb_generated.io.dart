@@ -161,6 +161,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_8(dynamic raw);
 
   @protected
+  Wallpaper dco_decode_box_autoadd_wallpaper(dynamic raw);
+
+  @protected
   BrowserEvent dco_decode_browser_event(dynamic raw);
 
   @protected
@@ -407,6 +410,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
 
   @protected
+  Wallpaper? dco_decode_opt_box_autoadd_wallpaper(dynamic raw);
+
+  @protected
   List<CallPerson>? dco_decode_opt_list_call_person(dynamic raw);
 
   @protected
@@ -483,6 +489,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  Wallpaper dco_decode_wallpaper(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -618,6 +627,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  Wallpaper sse_decode_box_autoadd_wallpaper(SseDeserializer deserializer);
 
   @protected
   BrowserEvent sse_decode_browser_event(SseDeserializer deserializer);
@@ -880,6 +892,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
 
   @protected
+  Wallpaper? sse_decode_opt_box_autoadd_wallpaper(SseDeserializer deserializer);
+
+  @protected
   List<CallPerson>? sse_decode_opt_list_call_person(
     SseDeserializer deserializer,
   );
@@ -958,6 +973,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  Wallpaper sse_decode_wallpaper(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -1133,6 +1151,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_wallpaper(
+    Wallpaper self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_browser_event(BrowserEvent self, SseSerializer serializer);
@@ -1484,6 +1508,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_wallpaper(
+    Wallpaper? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_call_person(
     List<CallPerson>? self,
     SseSerializer serializer,
@@ -1563,6 +1593,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_wallpaper(Wallpaper self, SseSerializer serializer);
 }
 
 // Section: wire_class

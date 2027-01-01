@@ -313,6 +313,25 @@ class RemoteTacita implements Tacita {
   Future<void> setPlace({required String chat, required Place place}) =>
       _ask('setPlace', [chat, place]);
 
+  @override
+  Future<void> setWallpaper({required String chat, String? design}) =>
+      _ask('setWallpaper', [chat, design]);
+
+  @override
+  Future<void> setWallpaperPhoto({
+    required String chat,
+    required List<int> photo,
+  }) => _ask('setWallpaperPhoto', [chat, _bytes(photo)]);
+
+  @override
+  Future<Picture?> wallpaperPhoto({
+    required String chat,
+    required int side,
+  }) async {
+    final file = await _ask<Uint8List?>('wallpaperPhoto', [chat, side]);
+    return file == null ? null : preview(data: file, side: side);
+  }
+
   // The file would be on the device. A page does not offer it.
   @override
   Future<String> backUp({

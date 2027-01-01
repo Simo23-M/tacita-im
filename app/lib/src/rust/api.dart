@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `browser_code`, `browser_event`, `call_id`, `call_phase`, `called`, `change_group`, `change`, `code`, `draft`, `event`, `file`, `find`, `from_core`, `from_media`, `from_messenger`, `from_picture`, `from_relay`, `global`, `guest`, `hex`, `host`, `introduce_on`, `keep_sticker`, `lasting`, `message`, `new`, `nickname_relay`, `parse_domain`, `parse_invite`, `parse_relay`, `people`, `qr`, `quote`, `reactions`, `relay_name`, `relay_of`, `seconds`, `short_code`, `shown`, `summary`, `tally`, `to_format`, `to_kind`, `unhex`, `with_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Where the core has stopped by mistake since the app started, if ever. Nothing about what
 /// it was doing.
@@ -478,6 +478,16 @@ abstract class Tacita implements RustOpaqueInterface {
   /// Notes whether this device's owner has compared the codes with the other person.
   Future<void> setVerified({required String chat, required bool verified});
 
+  /// Puts one of the designs of the app behind the messages of a chat, or nothing. Only this
+  /// device's owner sees it.
+  Future<void> setWallpaper({required String chat, String? design});
+
+  /// The same with a photo made for [`PictureUse::Wallpaper`].
+  Future<void> setWallpaperPhoto({
+    required String chat,
+    required List<int> photo,
+  });
+
   /// Who is speaking in the call of a group. There is no update about it: ask while it is
   /// on the screen.
   List<String> speaking();
@@ -519,6 +529,9 @@ abstract class Tacita implements RustOpaqueInterface {
     required int message,
     required List<int> choices,
   });
+
+  /// The photo behind the messages of a chat, at most `side` pixels long.
+  Future<Picture?> wallpaperPhoto({required String chat, required int side});
 }
 
 /// When the app locks, and what opens it besides a code.
@@ -1045,6 +1058,9 @@ class ChatSummary {
   final int lasting;
   final Place place;
 
+  /// What this device's owner sees behind the messages, if anything.
+  final Wallpaper? wallpaper;
+
   /// Whether something not yet looked at mentions this device's owner.
   final bool mentioned;
 
@@ -1072,6 +1088,7 @@ class ChatSummary {
     this.mutedUntil,
     required this.lasting,
     required this.place,
+    this.wallpaper,
     required this.mentioned,
     this.revised,
     required this.restored,
@@ -1096,6 +1113,7 @@ class ChatSummary {
       mutedUntil.hashCode ^
       lasting.hashCode ^
       place.hashCode ^
+      wallpaper.hashCode ^
       mentioned.hashCode ^
       revised.hashCode ^
       restored.hashCode ^
@@ -1122,6 +1140,7 @@ class ChatSummary {
           mutedUntil == other.mutedUntil &&
           lasting == other.lasting &&
           place == other.place &&
+          wallpaper == other.wallpaper &&
           mentioned == other.mentioned &&
           revised == other.revised &&
           restored == other.restored &&
@@ -1914,6 +1933,9 @@ enum PictureUse {
 
   /// Small and square, to pass to [`Tacita::set_profile_picture`].
   profile,
+
+  /// To pass to [`Tacita::set_wallpaper_photo`].
+  wallpaper,
 }
 
 /// Where a chat is in the list.
@@ -2402,4 +2424,26 @@ enum UserState {
 
   /// They are on another device now, with their recovery key. This one can only be read.
   moved,
+}
+
+/// What is behind the messages of a chat. One of the two is there.
+class Wallpaper {
+  /// The name of one that comes with the app.
+  final String? design;
+
+  /// Which photo it is. It changes with the photo: see [`Tacita::wallpaper_photo`].
+  final String? photo;
+
+  const Wallpaper({this.design, this.photo});
+
+  @override
+  int get hashCode => design.hashCode ^ photo.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Wallpaper &&
+          runtimeType == other.runtimeType &&
+          design == other.design &&
+          photo == other.photo;
 }

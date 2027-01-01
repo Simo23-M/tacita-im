@@ -12,6 +12,7 @@ use tacita_core::backup::BackupKey;
 use tacita_core::client::backup::Restored;
 use tacita_core::client::files::{FileState, Manner};
 use tacita_core::client::place::Place;
+use tacita_core::client::wallpaper::{MAX_WALLPAPER, Wallpaper};
 use tacita_core::client::{Chat, Client, Event, Message};
 use tacita_core::content::Content;
 use tacita_core::device::ConversationId;
@@ -715,4 +716,58 @@ fn votes_follow_a_person_on_every_device_and_in_a_copy() {
     assert_eq!(tally(&mut reader, ANN, &chat), agreed);
     let queue = chat.queue;
     reader.clients[ANN].delete_chat(queue).unwrap();
+}
+
+#[test]
+fn each_chat_has_its_own_wallpaper_which_goes_away_with_it() {
+    let mut world = World::new(4);
+    world.connect(ANN, BOB);
+    world.connect(ANN, CARL);
+    let (bob, carl) = (world.chat(ANN, BOB).queue, world.chat(ANN, CARL).queue);
+    let shown = |world: &mut World| {
+        let chats = world.clients[ANN].chats().unwrap();
+        [bob, carl].map(|queue| {
+            let chat = chats.iter().find(|chat| chat.queue == queue);
+            chat.and_then(|chat| chat.wallpaper.clone())
+        })
+    };
+    assert_eq!(shown(&mut world), [None, None]);
+
+    let ann = &mut world.clients[ANN];
+    ann.set_wallpaper(bob, Some("sea")).unwrap();
+    ann.set_wallpaper_photo(carl, b"photo").unwrap();
+    assert_eq!(ann.wallpaper_photo(bob).unwrap(), None);
+    assert_eq!(ann.wallpaper_photo(carl).unwrap().unwrap(), b"photo");
+    let [design, photo] = shown(&mut world);
+    assert_eq!(design, Some(Wallpaper::Design("sea".into())));
+    assert!(matches!(photo, Some(Wallpaper::Photo(_))));
+
+    // Another photo is told from the first, and one takes the place of the other.
+    let ann = &mut world.clients[ANN];
+    ann.set_wallpaper_photo(carl, b"another").unwrap();
+    ann.set_wallpaper_photo(bob, b"photo").unwrap();
+    let [same, other] = shown(&mut world);
+    assert!(same == photo && other != photo && other.is_some());
+    let ann = &mut world.clients[ANN];
+    ann.set_wallpaper(carl, Some("sea")).unwrap();
+    assert_eq!(ann.wallpaper_photo(carl).unwrap(), None);
+    ann.set_wallpaper(carl, None).unwrap();
+    assert_eq!(shown(&mut world), [photo.clone(), None]);
+
+    let ann = &mut world.clients[ANN];
+    let heavy = vec![0; MAX_WALLPAPER + 1];
+    assert_eq!(ann.set_wallpaper_photo(bob, &heavy), Err(Error::TooLong));
+    let long = "a".repeat(100);
+    assert_eq!(ann.set_wallpaper(bob, Some(&long)), Err(Error::TooLong));
+
+    // It stays on this device, also when the person has another one.
+    world.link(ANN, PC);
+    assert_eq!(shown(&mut world)[0], photo);
+    assert_eq!(world.chat(PC, BOB).wallpaper, None);
+
+    let ann = &mut world.clients[ANN];
+    ann.delete_chat(bob).unwrap();
+    assert_eq!(ann.wallpaper_photo(bob).unwrap(), None);
+    let gone = Err(Error::UnknownConversation);
+    assert_eq!(ann.set_wallpaper(bob, Some("sea")), gone);
 }

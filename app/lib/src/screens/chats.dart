@@ -72,7 +72,14 @@ class ChatList extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 24,
-        title: Text(strings.appName),
+        title: Text(
+          strings.appName,
+          style: const TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.8,
+          ),
+        ),
         actions: [
           if (model.browser.active)
             IconButton(
@@ -95,12 +102,6 @@ class ChatList extends StatelessWidget {
                     : Icons.notifications_off_outlined,
               ),
               onPressed: () => navigate().open(const NotificationsScreen()),
-            ),
-          if (all != null && all.isNotEmpty)
-            IconButton(
-              tooltip: strings.newChat,
-              icon: const Icon(Icons.add),
-              onPressed: () => navigate().open(const NewChatScreen()),
             ),
           IconButton(
             tooltip: strings.profile,
@@ -136,6 +137,15 @@ class ChatList extends StatelessWidget {
           const SizedBox(width: 8),
         ],
       ),
+      floatingActionButton: all == null || all.isEmpty
+          ? null
+          : FloatingActionButton(
+              // This list can be beside the navigator, where nothing flies.
+              heroTag: null,
+              tooltip: strings.newChat,
+              onPressed: () => navigate().open(const NewChatScreen()),
+              child: const Icon(Icons.add),
+            ),
       body: SafeArea(
         child: Column(
           children: [
@@ -169,7 +179,8 @@ class ChatList extends StatelessWidget {
                         onTap: () => navigate().open(const ArchivedScreen()),
                       ),
                     Padding(
-                      padding: const EdgeInsets.all(24),
+                      // The button must not cover it.
+                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
                       child: _Warning(strings),
                     ),
                   ],
@@ -464,9 +475,10 @@ class _ChatRow extends StatelessWidget {
     final tile = ListTile(
       leading: Avatar.of(chat, ModelScope.read(context).tacita),
       selected: selected,
-      selectedTileColor: Palette.of(context).received,
+      selectedTileColor: Palette.of(context).sent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       selectedColor: Theme.of(context).colorScheme.onSurface,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       title: Row(
         children: [
           Flexible(
@@ -506,8 +518,15 @@ class _ChatRow extends StatelessWidget {
               children: [
                 Text(
                   _when(last.time, Localizations.localeOf(context).toString()),
-                  style: TextStyle(color: muted, fontSize: 13),
+                  style: TextStyle(
+                    color: unread
+                        ? Theme.of(context).colorScheme.primary
+                        : muted,
+                    fontSize: 13,
+                    fontWeight: unread ? FontWeight.w600 : null,
+                  ),
                 ),
+                const SizedBox(height: 4),
                 if (unread)
                   _Unread(chat.unread, called: chat.mentioned)
                 else if (chat.revised case final revised?)
@@ -524,7 +543,11 @@ class _ChatRow extends StatelessWidget {
     return GestureDetector(
       onLongPressStart: (press) => onMenu(press.globalPosition),
       onSecondaryTapUp: (tap) => onMenu(tap.globalPosition),
-      child: tile,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        // For the colour of the one that is open.
+        child: Material(type: MaterialType.transparency, child: tile),
+      ),
     );
   }
 }
@@ -538,17 +561,29 @@ class _Unread extends StatelessWidget {
   final bool called;
 
   @override
-  Widget build(BuildContext context) => Text(
-    '${called ? '@ ' : ''}${count > 99 ? '99+' : '$count'}',
-    semanticsLabel: called
-        ? Strings.of(context).unreadCalled(count)
-        : Strings.of(context).unread(count),
-    style: TextStyle(
-      color: Theme.of(context).colorScheme.primary,
-      fontSize: 15,
-      fontWeight: FontWeight.w700,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 22),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: ShapeDecoration(
+        color: colors.primary,
+        shape: const StadiumBorder(),
+      ),
+      child: Text(
+        '${called ? '@ ' : ''}${count > 99 ? '99+' : '$count'}',
+        semanticsLabel: called
+            ? Strings.of(context).unreadCalled(count)
+            : Strings.of(context).unread(count),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: colors.onPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
 }
 
 String chatName(ChatSummary? chat, Strings strings) {

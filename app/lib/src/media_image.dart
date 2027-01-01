@@ -71,6 +71,16 @@ class MediaImage extends ImageProvider<MediaImage> {
         null,
       );
 
+  /// What is behind the messages of a chat. [photo] says which one it is.
+  MediaImage.wallpaper(Tacita tacita, String chat, String photo)
+    : this._(
+        (tacita, 'wallpaper', chat, photo),
+        (() async =>
+            await tacita.wallpaperPhoto(chat: chat, side: _wallpaperSide) ??
+            (throw Problem.noFile)),
+        null,
+      );
+
   /// A picture that is already in memory.
   MediaImage.data(Tacita tacita, Uint8List data, {required int side})
     : this._(
@@ -80,6 +90,9 @@ class MediaImage extends ImageProvider<MediaImage> {
       );
 
   static const _previewSide = 160;
+
+  /// As long as it is saved.
+  static const _wallpaperSide = 1920;
 
   /// Two with the same key are the same picture.
   final Object _key;
